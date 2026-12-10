@@ -4,6 +4,7 @@ import {
   maxRunListPage,
   runActionReviewedSha,
   type SandboxPublishPolicy,
+  type RunFilters,
 } from "@daggler/ci-contracts";
 import {
   MAX_WORKFLOW_SOURCE_LENGTH,
@@ -42,6 +43,34 @@ function summarizeRepo(repository: Repository) {
     defaultBranch: repository.default_branch,
     url: `https://github.com/${repository.owner.login}/${repository.name}`,
   };
+}
+
+function checkPageUrl(
+  target: RepositoryTarget,
+  value: string | null | undefined,
+) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    const repositoryPath = `/${target.owner}/${target.repo}/`.toLowerCase();
+    if (
+      url.origin !== "https://github.com" ||
+      url.username ||
+      url.password ||
+      !url.pathname.toLowerCase().startsWith(repositoryPath)
+    )
+      return null;
+    const relative = url.pathname.slice(repositoryPath.length);
+    if (
+      !/^(?:runs\/[1-9]\d*|actions\/runs\/[1-9]\d*(?:\/job\/[1-9]\d*)?)\/?$/.test(
+        relative,
+      )
+    )
+      return null;
+    return url.origin + url.pathname;
+  } catch {
+    return null;
+  }
 }
 
 function summarizeRun(target: RepositoryTarget, run: Run) {
@@ -605,43 +634,82 @@ export class GitHubActions {
     return { repositoryId: repository.id };
   }
 
-  async listRuns({
-    owner,
-    repo,
-    branch,
-    status,
-    page,
-    expectedRepositoryId,
-  }: RepositoryTarget & {
-    branch?: string;
-    status?: "failure" | "in_progress" | "completed";
-    page: number;
-    expectedRepositoryId?: number;
-  }) {
-    const { repositoryId, ...target } = await this.resolveRepository({
-      owner,
-      repo,
-    });
+  async #browseRepository(
+    request: RepositoryTarget & { expectedRepositoryId?: number },
+  ) {
+    const { repositoryId, ...target } = await this.resolveRepository(request);
     if (
-      expectedRepositoryId !== undefined &&
-      expectedRepositoryId !== repositoryId
+      request.expectedRepositoryId !== undefined &&
+      request.expectedRepositoryId !== repositoryId
     ) {
       throw new GitHubToolError(
-        "The default repository has changed. Choose a connected repository to continue.",
+        "The selected repository has changed. Choose a connected repository to continue.",
       );
     }
-    const { data, headers } =
-      await this.#api.rest.actions.listWorkflowRunsForRepo({
-        ...target,
-        branch,
-        status,
-        page,
-        per_page: 20,
-      });
     return {
+      target,
+      repositoryId,
       repository: { owner: target.owner, name: target.repo },
-      runs: data.workflow_runs.map((run) => summarizeRun(target, run)),
+    };
+  }
+
+  async listWorkflows(
+    request: RepositoryTarget & { page: number; expectedRepositoryId?: number },
+  ) {
+    const { target, repositoryId, repository } =
+      await this.#browseRepository(request);
+    const { data, headers } = await this.#api.rest.actions.listRepoWorkflows({
+      ...target,
+      page: request.page,
+      per_page: 20,
+    });
+    return {
+      repository,
+      expectedRepositoryId: repositoryId,
+      workflows: data.workflows.map(({ id, name, path, state }) => ({
+        id,
+        name,
+        path,
+        state,
+      })),
       total: data.total_count,
+      page: request.page,
+      hasNextPage:
+        request.page < maxRunListPage &&
+        (headers.link?.includes('rel="next"') ?? false),
+    };
+  }
+
+  async listRuns(
+    request: RepositoryTarget &
+      RunFilters & { page: number; expectedRepositoryId?: number },
+  ) {
+    const { target, repositoryId, repository } =
+      await this.#browseRepository(request);
+    const { branch, status, workflowId, pullRequestNumber, page } = request;
+    const params = { ...target, branch, status, page, per_page: 20 };
+    const { data, headers } =
+      workflowId === undefined
+        ? await this.#api.rest.actions.listWorkflowRunsForRepo(params)
+        : await this.#api.rest.actions.listWorkflowRuns({
+            ...params,
+            workflow_id: workflowId,
+          });
+    // A matching branch or SHA alone cannot identify a PR. Fork runs may have an empty association list.
+    const runs =
+      pullRequestNumber === undefined
+        ? data.workflow_runs
+        : data.workflow_runs.filter((run) =>
+            associatedPullRequestNumbers(
+              run.pull_requests,
+              repositoryId,
+            ).includes(pullRequestNumber),
+          );
+    return {
+      repository,
+      expectedRepositoryId: repositoryId,
+      runs: runs.map((run) => summarizeRun(target, run)),
+      total: pullRequestNumber === undefined ? data.total_count : null,
       page,
       hasNextPage:
         page < maxRunListPage &&
@@ -700,6 +768,7 @@ export class GitHubActions {
         id: check.id,
         name: check.name,
         app: check.app?.name ?? null,
+        url: checkPageUrl(target, check.html_url),
         status: check.status,
         conclusion: check.conclusion,
       })),

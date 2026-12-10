@@ -54,6 +54,49 @@ try {
   await app.getByLabel("suite").selectOption("1");
   await app.getByRole("button", { name: "Review dispatch" }).click();
   await app.getByText("full", { exact: true }).waitFor();
+  await page.goto(url + "?scene=scoped");
+  await app
+    .locator(".inline-card")
+    .getByText(/Workflow #34 · PR #17 · main/)
+    .waitFor();
+  assert.equal(await app.getByRole("button", { name: /#88/ }).count(), 0);
+  assert.equal(
+    await app.getByRole("button", { name: "Browse repositories" }).count(),
+    0,
+  );
+  await app.getByRole("button", { name: "Explore runs" }).click();
+  const list = app.getByRole("region", { name: "Workflow runs" });
+  await list.getByText("Workflow #34 · PR #17 · main").waitFor();
+  await list.getByRole("button", { name: "Next", exact: true }).click();
+  await list.getByText("1 verified on page 2").waitFor();
+  await list.getByText("CI · release candidate", { exact: true }).waitFor();
+  await list.getByRole("button", { name: "Inspect", exact: true }).click();
+  await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
+  await app.getByRole("button", { name: "Run history" }).click();
+  await list.getByText("Workflow #34 · PR #17 · main").waitFor();
+  await list.getByText("1 verified on page 2").waitFor();
+  await list.getByText("CI · release candidate", { exact: true }).waitFor();
+  assert.equal(await list.getByRole("listitem").count(), 1);
+  await list.getByRole("button", { name: "Browse workflows" }).click();
+  const catalog = app.getByRole("region", { name: "Repository workflows" });
+  await catalog.getByText(".github/workflows/nightly.yml").waitFor();
+  await shot("workflow-catalog", app.locator(".viewer"));
+  await catalog
+    .getByRole("button", { name: "View runs for Nightly checks · workflow 78" })
+    .click();
+  await list
+    .getByText("No verified runs for PR #17 on this provider page.")
+    .waitFor();
+  await list.getByText("Workflow #78 · PR #17 · main").waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await catalog
+    .getByRole("button", { name: "View runs across workflows", exact: true })
+    .click();
+  await list.getByText("PR #17 · main", { exact: true }).waitFor();
+  await list.getByText("Change run scope").click();
+  await list.getByLabel("Pull request", { exact: true }).fill("");
+  await list.getByRole("button", { name: "Apply filters" }).click();
+  await list.getByText("Showing 20 of 21").waitFor();
   await page.goto(url + "?scene=passed");
   await shot("passed", app.locator(".inline-card:has(h1)"));
   await page.goto(url + "?scene=checks");
@@ -70,7 +113,7 @@ try {
   await page.goto(url + "?scene=checks&theme=dark");
   await shot("mobile", app.locator(".inline-card:has(h1)"));
   console.log(
-    "Verified exact step log, search, error jump, history, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
+    "Verified scoped chat entry, workflow discovery, exact attempt return, explicit scope changes, exact step log, search, error jump, history, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
   );
 } finally {
   await browser.close();

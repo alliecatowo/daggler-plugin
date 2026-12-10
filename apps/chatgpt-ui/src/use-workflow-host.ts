@@ -5,8 +5,7 @@ import {
   publishPreviewSchema,
   publishReceiptSchema,
   receiptSchema,
-  repositoryInput,
-  runInput,
+  parseGitHubAppPath,
   type GitHubView,
 } from "@daggler/ci-contracts";
 import {
@@ -57,6 +56,7 @@ type GitHubRequest = {
 const retryableGitHubReads = new Set([
   "list_repositories",
   "list_workflow_runs",
+  "list_repository_workflows",
   "get_workflow_run",
   "get_failed_job_log",
   "get_job_log",
@@ -73,33 +73,12 @@ type ViewerState =
   | { kind: "error"; message: string; retry?: GitHubRequest };
 
 function deepLinkTool(path: string): GitHubRequest | undefined {
-  const match =
-    /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
-      path,
-    );
-  if (!match) return;
-  try {
-    const [, owner, repo, runId, attempt] = match;
-    const repository = {
-      owner: decodeURIComponent(owner),
-      repo: decodeURIComponent(repo),
+  const target = parseGitHubAppPath(path);
+  if (target)
+    return {
+      name: "runId" in target ? "get_workflow_run" : "list_workflow_runs",
+      arguments: target,
     };
-    return runId
-      ? {
-          name: "get_workflow_run",
-          arguments: runInput.parse({
-            ...repository,
-            runId: Number(runId),
-            attempt: Number(attempt),
-          }),
-        }
-      : {
-          name: "list_workflow_runs",
-          arguments: repositoryInput.parse(repository),
-        };
-  } catch {
-    return undefined;
-  }
 }
 
 function toolView(
@@ -445,12 +424,30 @@ export function useWorkflowHost() {
   async function openGitHubTool(
     name: string,
     args: Record<string, unknown>,
-    { retainPrevious = true }: { retainPrevious?: boolean } = {},
+    {
+      retainPrevious = true,
+      restoreRuns = false,
+    }: { retainPrevious?: boolean; restoreRuns?: boolean } = {},
   ) {
     const host = activeHost.current;
     if (!host) return;
     const tool = { name, arguments: args };
     const id = ++requestId.current;
+    if (restoreRuns && name === "list_workflow_runs") {
+      for (let index = history.current.length - 1; index >= 0; index--) {
+        const prior = history.current[index];
+        if (
+          prior.kind === "github" &&
+          prior.view.kind === "github-runs" &&
+          prior.view.repository.owner === args.owner &&
+          prior.view.repository.name === args.repo
+        ) {
+          history.current.splice(index);
+          setState(prior);
+          return;
+        }
+      }
+    }
     if (retainPrevious) history.current.push(state);
     setState({ kind: "loading" });
     try {

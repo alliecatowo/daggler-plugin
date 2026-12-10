@@ -23,6 +23,7 @@ import {
   runInput,
   runListFiltersSchema,
   runListSchema,
+  workflowListSchema,
   type LiveRun,
   type SandboxControls,
 } from "@daggler/ci-contracts";
@@ -164,11 +165,37 @@ export function registerGitHubTools(
 
   registerAppTool(
     server,
+    "list_repository_workflows",
+    {
+      title: "Browse repository workflows",
+      description:
+        "List provider workflow IDs, names, paths and states, including workflows without runs. Use the repository explicitly selected in the thread. A supplied run filter is carried into the next run selection.",
+      inputSchema: repositoryInput.extend({
+        page: githubId.max(maxRunListPage).default(1),
+        expectedRepositoryId: githubId.optional(),
+        filters: runListFiltersSchema.optional(),
+      }),
+      outputSchema: workflowListSchema,
+      annotations: readOnly,
+      _meta: cardMetadata,
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const data = await github.listWorkflows(input);
+        return message(
+          `GitHub returned ${data.workflows.length} workflows on page ${data.page}.`,
+          { kind: "github-workflows", ...data, filters: input.filters },
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
     "list_workflow_runs",
     {
       title: "List GitHub Actions runs",
       description:
-        "Show GitHub Actions runs for an accessible repository, optionally filtered by branch or status.",
+        "Show runs for an explicitly selected repository. Preserve the workflow ID, pull request number, branch and status supplied by the user or linked thread context. For pull requests return only GitHub-associated runs on this provider page; continue paging for older matches.",
       inputSchema: repositoryInput.extend(runListFiltersSchema.shape).extend({
         page: githubId.max(maxRunListPage).default(1),
         expectedRepositoryId: githubId.optional(),
@@ -186,8 +213,7 @@ export function registerGitHubTools(
             kind: "github-runs",
             evidence: "github-actions",
             ...data,
-            expectedRepositoryId: input.expectedRepositoryId,
-            filters: { branch: input.branch, status: input.status },
+            filters: runListFiltersSchema.parse(input),
           },
         );
       }),

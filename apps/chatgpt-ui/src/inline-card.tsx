@@ -11,6 +11,7 @@ import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import type { WorkflowDocument } from "./workflow-document";
 
 import "./investigation.css";
+import { runScopeLabel } from "./workflow-browser";
 import { CheckList } from "./check-list";
 
 type CardSummary = {
@@ -88,10 +89,27 @@ function summarizeGitHub(view: GitHubView): CardSummary {
     };
   }
   const repository = `${view.repository.owner}/${view.repository.name}`;
+  if (view.kind === "github-workflows")
+    return {
+      title: repository,
+      metadata: count(view.total, "workflow"),
+      evidence: "GitHub Actions",
+      detail: view.workflows
+        .slice(0, 3)
+        .map((workflow) => workflow.name)
+        .join(" · "),
+    };
   if (view.kind === "github-runs") {
     return {
       title: repository,
-      metadata: count(view.total, "workflow run"),
+      metadata: [
+        runScopeLabel(view.filters),
+        view.total === null
+          ? `${view.runs.length} verified on page ${view.page}`
+          : count(view.total, "workflow run"),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       evidence: "GitHub Actions",
     };
   }
@@ -220,12 +238,14 @@ export function InlineCard({
           : github?.kind === "github-run"
             ? "Inspect attempt"
             : github?.kind === "github-runs"
-              ? "Browse all runs"
-              : github?.kind === "github-repositories"
-                ? "Browse repositories"
-                : result.kind === "error"
-                  ? "View details"
-                  : "Explore workflow";
+              ? "Explore runs"
+              : github?.kind === "github-workflows"
+                ? "Browse workflows"
+                : github?.kind === "github-repositories"
+                  ? "Browse repositories"
+                  : result.kind === "error"
+                    ? "View details"
+                    : "Explore workflow";
   const askLabel =
     failedJob || log
       ? "Investigate failure"

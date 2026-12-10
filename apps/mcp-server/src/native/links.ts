@@ -1,7 +1,14 @@
-import { githubId, repositoryInput, runInput } from "@daggler/ci-contracts";
+import {
+  githubId,
+  repositoryInput,
+  parseGitHubAppPath,
+  runListFiltersSchema,
+  type GitHubAppTarget,
+} from "@daggler/ci-contracts";
 import { z } from "zod";
 
 export const githubLinkInput = repositoryInput
+  .extend(runListFiltersSchema.shape)
   .extend({
     runId: githubId.optional(),
     attempt: githubId.optional(),
@@ -11,12 +18,18 @@ export const githubLinkInput = repositoryInput
     {
       message: "An attempt requires a run ID.",
     },
+  )
+  .refine(
+    (input) =>
+      input.runId === undefined ||
+      !Object.values(runListFiltersSchema.parse(input)).some(
+        (value) => value !== undefined,
+      ),
+    { message: "Choose an exact run or a filtered run list." },
   );
 
 export type GitHubLinkInput = z.infer<typeof githubLinkInput>;
-export type ReferenceTarget =
-  | z.infer<typeof repositoryInput>
-  | (z.infer<typeof runInput> & { attempt: number });
+export type ReferenceTarget = GitHubAppTarget;
 export interface HostedApplication {
   pluginId: string;
   entrypointTool: string;
@@ -35,9 +48,15 @@ export type GitHubReference = z.infer<typeof referenceSchema>;
 
 export function appPath(target: ReferenceTarget): string {
   const base = `/repositories/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
-  return "runId" in target
-    ? `${base}/runs/${target.runId}/attempts/${target.attempt}`
-    : base;
+  if ("runId" in target)
+    return `${base}/runs/${target.runId}/attempts/${target.attempt}`;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(
+    runListFiltersSchema.parse(target),
+  )) {
+    if (value !== undefined) query.set(key, String(value));
+  }
+  return query.size ? base + "?" + query : base;
 }
 
 export function referenceUri(target: ReferenceTarget): string {
@@ -54,7 +73,9 @@ export function makeReference(
   const githubUrl =
     "runId" in target
       ? `${githubRepo}/actions/runs/${target.runId}/attempts/${target.attempt}`
-      : `${githubRepo}/actions`;
+      : target.pullRequestNumber
+        ? `${githubRepo}/pull/${target.pullRequestNumber}/checks`
+        : `${githubRepo}/actions`;
 
   if (!hostedApp) return { title, path, githubUrl };
   const app = `plugins/${encodeURIComponent(hostedApp.pluginId)}/app/${encodeURIComponent(hostedApp.entrypointTool)}?path=${encodeURIComponent(path)}`;
@@ -75,37 +96,11 @@ export function parseReference(uri: URL): ReferenceTarget | undefined {
     uri.port ||
     uri.username ||
     uri.password ||
-    uri.search ||
     uri.hash
   )
     return undefined;
 
-  const parts = uri.pathname.split("/");
-  if (parts[0] !== "" || parts[1] !== "repositories") return undefined;
-  try {
-    const [owner, repo] = parts.slice(2, 4).map(decodeURIComponent);
-    if (parts.length === 4) {
-      return repositoryInput.parse({ owner, repo });
-    }
-
-    if (
-      parts.length === 8 &&
-      parts[4] === "runs" &&
-      parts[6] === "attempts" &&
-      /^[1-9]\d*$/.test(parts[5] ?? "") &&
-      /^[1-9]\d*$/.test(parts[7] ?? "")
-    ) {
-      return runInput.required().parse({
-        owner,
-        repo,
-        runId: Number(parts[5]),
-        attempt: Number(parts[7]),
-      });
-    }
-  } catch {
-    // Malformed or out-of-scope URIs are not valid resource references.
-  }
-  return undefined;
+  return parseGitHubAppPath(uri.pathname + uri.search);
 }
 
 export function hostedApplication(

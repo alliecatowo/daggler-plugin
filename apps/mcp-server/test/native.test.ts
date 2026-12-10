@@ -43,9 +43,32 @@ test("native links put an exact verified target in one encoded app-path paramete
   assert.equal(makeReference(repo, "CI").chatgptUrl, undefined);
   assert.deepEqual(parseReference(new URL(runUri)), target);
 
+  const scoped = {
+    ...repo,
+    branch: "feature/a+&b",
+    pullRequestNumber: 17,
+    status: "failure" as const,
+  };
+  const scopedReference = makeReference(scoped, "PR #17", app);
+  assert.deepEqual(
+    parseReference(new URL("daggler://github" + scopedReference.path)),
+    scoped,
+  );
+  assert.equal(
+    new URL(scopedReference.chatgptUrl!).searchParams.get("path"),
+    scopedReference.path,
+  );
+  assert.equal(
+    scopedReference.githubUrl,
+    "https://github.com/Acme/pipeline/pull/17/checks",
+  );
   for (const uri of [
     "https://github.com/repositories/Acme/pipeline",
     `${runUri}?redirect=https://untrusted.test`,
+    `${repoUri}?pullRequestNumber=17&pullRequestNumber=18`,
+    `${repoUri}?workflowId=1.5`,
+    `${repoUri}?branch=`,
+    `${repoUri}?workflow=some-name`,
     `${runUri}/trailing`,
     `${repoUri}/runs/0/attempts/2`,
     `${repoUri}/runs/9007199254740993/attempts/2`,
@@ -228,6 +251,30 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
   assert.match(
     JSON.stringify(link),
     /https:\/\/chatgpt.com\/plugins\/plugin_daggler_test/,
+  );
+  const scoped = await client.callTool({
+    name: "get_github_link",
+    arguments: { ...repo, branch: "release/a", pullRequestNumber: 17 },
+  });
+  assert.equal(scoped.isError, undefined);
+  assert.equal(
+    scoped.structuredContent?.path,
+    "/repositories/Acme/pipeline?pullRequestNumber=17&branch=release%2Fa",
+  );
+  const scopedResource = await client.readResource({
+    uri: repoUri + "?pullRequestNumber=17&branch=release%2Fa",
+  });
+  const data = JSON.parse(String(scopedResource.contents[0]?.text));
+  assert.equal(data.pullRequestNumber, 17);
+  assert.equal(data.branch, "release/a");
+  assert.equal(
+    (
+      await client.callTool({
+        name: "get_github_link",
+        arguments: { ...target, pullRequestNumber: 17 },
+      })
+    ).isError,
+    true,
   );
   const resource = await client.readResource({ uri: runUri });
   const text = resource.contents[0]?.text;

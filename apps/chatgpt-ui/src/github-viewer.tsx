@@ -5,6 +5,14 @@ import {
 } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 
+import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
+import {
+  ScopeForm,
+  WorkflowBrowser,
+  BrowsePages,
+  runScopeLabel,
+} from "./workflow-browser";
+import "./workflow-browser.css";
 import { SandboxRunControls } from "./sandbox-controls";
 import { CheckList } from "./check-list";
 import { LogReader } from "./log-reader";
@@ -13,36 +21,14 @@ import "./investigation.css";
 type GitHubProps = {
   view: GitHubView;
   defaultRepositoryUnavailable?: boolean;
-  openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
+  canChangeScope: boolean;
+  openTool: (
+    name: string,
+    args: Record<string, unknown>,
+    options?: { restoreRuns?: boolean },
+  ) => Promise<void>;
   openLink: (url: string) => void;
 };
-
-function Status({
-  status,
-  conclusion,
-}: {
-  status: string;
-  conclusion: string | null;
-}) {
-  const result = conclusion ?? status;
-  return (
-    <span className="ci-status" data-status={result}>
-      {result.replaceAll("_", " ")}
-    </span>
-  );
-}
-
-function RunMeta({ run }: { run: LiveRun }) {
-  return (
-    <span className="ci-run-meta">
-      {run.branch && <span>{run.branch}</span>}
-      <code>{run.headSha.slice(0, 8)}</code>
-      <span>
-        Run {run.id} · Attempt {run.attempt}
-      </span>
-    </span>
-  );
-}
 
 const runFilters = [
   ["All", undefined],
@@ -54,9 +40,18 @@ const runFilters = [
 export function GitHubViewer({
   view,
   defaultRepositoryUnavailable,
+  canChangeScope,
   openTool,
   openLink,
 }: GitHubProps) {
+  if (view.kind === "github-workflows")
+    return (
+      <WorkflowBrowser
+        view={view}
+        canChangeScope={canChangeScope}
+        openTool={openTool}
+      />
+    );
   if (view.kind === "github-checks")
     return (
       <section className="ci-view" aria-label="Commit checks">
@@ -88,12 +83,17 @@ export function GitHubViewer({
                     <span>{isPrivate ? "Private" : "Public"}</span>
                   </div>
                   <Button
+                    disabled={!canChangeScope}
                     color="secondary"
                     variant="soft"
                     size="sm"
                     aria-label={`View runs for ${owner}/${name}`}
                     onClick={() =>
-                      void openTool("list_workflow_runs", { owner, repo: name })
+                      void openTool("list_workflow_runs", {
+                        owner,
+                        repo: name,
+                        expectedRepositoryId: id,
+                      })
                     }
                   >
                     View runs
@@ -125,35 +125,59 @@ export function GitHubViewer({
 
   if (view.kind === "github-runs") {
     const { filters, page, hasNextPage, expectedRepositoryId } = view;
-    const fetchRuns = (
-      targetPage: number,
-      status: NonNullable<typeof filters>["status"],
-    ) => {
+    const list = (page: number, next = filters) =>
       void openTool("list_workflow_runs", {
         ...repository,
-        ...(filters?.branch && { branch: filters.branch }),
-        ...(status && { status }),
+        ...next,
         ...(expectedRepositoryId && { expectedRepositoryId }),
-        page: targetPage,
+        page,
       });
-    };
-
+    const scopeLabel = runScopeLabel(filters);
     return (
       <section className="ci-view" aria-label="Workflow runs">
         <header className="ci-section-title">
           <h2>Workflow runs</h2>
           <span>
-            Showing {view.runs.length} of {view.total}
+            {view.total === null
+              ? `${view.runs.length} verified on page ${page}`
+              : `Showing ${view.runs.length} of ${view.total}`}
           </span>
         </header>
-        <Button
-          color="secondary"
-          variant="ghost"
-          size="sm"
-          onClick={() => void openTool("list_repositories", {})}
-        >
-          Browse repositories
-        </Button>
+        {scopeLabel && <p className="ci-run-meta">{scopeLabel}</p>}
+        {canChangeScope && (
+          <>
+            <div className="ci-actions">
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void openTool("list_repository_workflows", {
+                    ...repository,
+                    expectedRepositoryId,
+                    filters,
+                    page: 1,
+                  })
+                }
+              >
+                Browse workflows
+              </Button>
+              <Button
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                onClick={() => void openTool("list_repositories", {})}
+              >
+                Browse repositories
+              </Button>
+            </div>
+            <ScopeForm
+              key={JSON.stringify([repository, filters])}
+              filters={filters ?? {}}
+              onChange={(next) => list(1, next)}
+            />
+          </>
+        )}
         <div
           className="ci-actions"
           role="group"
@@ -168,8 +192,9 @@ export function GitHubViewer({
                 variant={active ? "soft" : "ghost"}
                 size="sm"
                 aria-pressed={active}
+                disabled={!canChangeScope && !active}
                 onClick={() => {
-                  if (!active) fetchRuns(1, status);
+                  if (!active) list(1, { ...filters, status });
                 }}
               >
                 {label}
@@ -178,53 +203,24 @@ export function GitHubViewer({
           })}
         </div>
         {view.runs.length ? (
-          <ul className="ci-rows">
+          <ul className="atlas-run-list">
             {view.runs.map((run) => (
-              <li key={run.id}>
-                <div className="ci-row-name">
-                  <strong>{run.name}</strong>
-                  <RunMeta run={run} />
-                </div>
-                <Status {...run} />
-                <Button
-                  color="secondary"
-                  variant="soft"
-                  size="sm"
-                  onClick={() => openRun(run)}
-                >
-                  Inspect
-                </Button>
-              </li>
+              <RunRow key={run.id} run={run} onInspect={() => openRun(run)} />
             ))}
           </ul>
         ) : (
-          <p>No runs match this request.</p>
+          <p>
+            {filters?.pullRequestNumber
+              ? `No verified runs for PR #${filters.pullRequestNumber} on this provider page.`
+              : "No runs match this request."}
+          </p>
         )}
-        {(page > 1 || hasNextPage) && (
-          <nav className="ci-actions" aria-label="Workflow run pages">
-            <Button
-              type="button"
-              color="secondary"
-              variant="ghost"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => fetchRuns(page - 1, filters?.status)}
-            >
-              Previous
-            </Button>
-            <span aria-current="page">Page {page}</span>
-            <Button
-              type="button"
-              color="secondary"
-              variant="ghost"
-              size="sm"
-              disabled={!hasNextPage}
-              onClick={() => fetchRuns(page + 1, filters?.status)}
-            >
-              Next
-            </Button>
-          </nav>
-        )}
+        <BrowsePages
+          page={page}
+          next={Boolean(hasNextPage)}
+          label="Workflow run pages"
+          onPage={(p) => list(p)}
+        />
       </section>
     );
   }
@@ -245,15 +241,19 @@ export function GitHubViewer({
           <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
           <RunMeta run={run} />
         </div>
-        <Status {...(view.kind === "github-run" ? run : view.job)} />
+        <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
       </header>
       <div className="ci-actions">
-        {view.kind === "github-run" && (
+        {canChangeScope && view.kind === "github-run" && (
           <Button
             color="secondary"
             variant="ghost"
             size="sm"
-            onClick={() => void openTool("list_workflow_runs", repository)}
+            onClick={() =>
+              void openTool("list_workflow_runs", repository, {
+                restoreRuns: true,
+              })
+            }
           >
             Run history
           </Button>
@@ -334,7 +334,7 @@ export function GitHubViewer({
                         {job.steps.length === 1 ? "step" : "steps"}
                       </span>
                     </div>
-                    <Status {...job} />
+                    <RunStatus {...job} />
                     {canReadLog && (
                       <Button
                         color="secondary"

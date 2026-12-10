@@ -71,6 +71,8 @@ export const liveLogSchema = z.object({
 export const maxRunListPage = 50;
 
 export const runListFiltersSchema = z.object({
+  workflowId: githubId.optional(),
+  pullRequestNumber: githubId.optional(),
   branch: z.string().trim().min(1).max(255).optional(),
   status: z.enum(["failure", "in_progress", "completed"]).optional(),
 });
@@ -91,11 +93,80 @@ export const runListSchema = z.object({
   evidence: z.literal("github-actions"),
   repository: repositorySchema,
   runs: z.array(liveRunSchema),
-  total: z.number().int().nonnegative(),
+  // GitHub supplies a repository/workflow total before PR association filtering.
+  total: z.number().int().nonnegative().nullable(),
   page: githubId,
   expectedRepositoryId: githubId.optional(),
   filters: runListFiltersSchema.optional(),
   hasNextPage: z.boolean().optional(),
+});
+
+export type RunFilters = z.infer<typeof runListFiltersSchema>;
+
+export type GitHubAppTarget =
+  | (z.infer<typeof repositoryInput> & RunFilters)
+  | (z.infer<typeof runInput> & { attempt: number });
+
+export function parseGitHubAppPath(path: string): GitHubAppTarget | undefined {
+  const queryAt = path.indexOf("?");
+  const pathname = queryAt === -1 ? path : path.slice(0, queryAt);
+  const match =
+    /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
+      pathname,
+    );
+  if (!match || path.includes("#")) return;
+  try {
+    const [, owner, repo, runId, attempt] = match;
+    const repository = repositoryInput.parse({
+      owner: decodeURIComponent(owner),
+      repo: decodeURIComponent(repo),
+    });
+    if (runId) {
+      if (queryAt !== -1) return;
+      return runInput.required().parse({
+        ...repository,
+        runId: Number(runId),
+        attempt: Number(attempt),
+      });
+    }
+    const filters: Record<string, unknown> = Object.create(null);
+    if (queryAt !== -1) {
+      for (const [key, value] of new URLSearchParams(path.slice(queryAt + 1))) {
+        if (
+          !Object.hasOwn(runListFiltersSchema.shape, key) ||
+          Object.hasOwn(filters, key)
+        )
+          return;
+        if (key === "workflowId" || key === "pullRequestNumber") {
+          if (!/^[1-9]\d*$/.test(value)) return;
+          filters[key] = Number(value);
+        } else {
+          filters[key] = value;
+        }
+      }
+    }
+    return { ...repository, ...runListFiltersSchema.parse(filters) };
+  } catch {
+    return undefined;
+  }
+}
+
+export const workflowListSchema = z.object({
+  kind: z.literal("github-workflows"),
+  repository: repositorySchema,
+  expectedRepositoryId: githubId,
+  workflows: z.array(
+    z.object({
+      id: githubId,
+      name: z.string(),
+      path: z.string(),
+      state: z.string(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  page: githubId,
+  hasNextPage: z.boolean(),
+  filters: runListFiltersSchema.optional(),
 });
 
 export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
@@ -179,6 +250,10 @@ export const commitChecksSchema = z.object({
       id: githubId,
       name: z.string(),
       app: z.string().nullable(),
+      url: z
+        .url({ protocol: /^https$/, hostname: /^github\.com$/ })
+        .nullable()
+        .optional(),
       status: z.string(),
       conclusion: z.string().nullable(),
     }),
@@ -189,6 +264,7 @@ export const commitChecksSchema = z.object({
 export const githubViewSchema = z.discriminatedUnion("kind", [
   repositoryListSchema,
   runListSchema,
+  workflowListSchema,
   runDetailsSchema,
   jobLogSchema,
   commitChecksSchema,

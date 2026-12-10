@@ -63,6 +63,7 @@ const checks = {
   checks: [
     {
       id: 301,
+      url: "https://github.com/sample/sandbox/runs/301",
       name: "Typecheck",
       app: "GitHub Actions",
       status: "completed",
@@ -70,6 +71,7 @@ const checks = {
     },
     {
       id: 302,
+      url: "https://github.com/sample/sandbox/runs/302",
       name: "Test",
       app: "GitHub Actions",
       status: "completed",
@@ -84,18 +86,64 @@ const checks = {
     },
   ],
 };
-function history(status) {
-  const runs = [run, passed].filter(
-    (r) => !status || r.conclusion === status || r.status === status,
+const workflows = [
+  { id: 34, name: "CI", path: ".github/workflows/ci.yml", state: "active" },
+  {
+    id: 51,
+    name: "Publish package",
+    path: ".github/workflows/publish.yml",
+    state: "active",
+  },
+  {
+    id: 78,
+    name: "Nightly checks",
+    path: ".github/workflows/nightly.yml",
+    state: "disabled_manually",
+  },
+];
+const fixtures = [
+  { run, workflowId: 34, pullRequests: [17] },
+  { run: passed, workflowId: 34, pullRequests: [] },
+];
+const scopedFixtures = Array.from({ length: 21 }, (_, index) => ({
+  run: {
+    ...run,
+    id: run.id - index,
+    name: index === 20 ? "CI · release candidate" : "CI",
+  },
+  workflowId: 34,
+  pullRequests: index === 0 || index === 20 ? [17] : [],
+}));
+function history({
+  workflowId,
+  pullRequestNumber,
+  branch,
+  status,
+  page = 1,
+} = {}) {
+  const filtered = (scene === "scoped" ? scopedFixtures : fixtures).filter(
+    (row) =>
+      (!workflowId || row.workflowId === workflowId) &&
+      (!branch || row.run.branch === branch) &&
+      (!status || row.run.status === status || row.run.conclusion === status),
   );
+  const runs = filtered
+    .slice((page - 1) * 20, page * 20)
+    .filter(
+      (row) =>
+        !pullRequestNumber || row.pullRequests.includes(pullRequestNumber),
+    )
+    .map((row) => row.run);
   return {
     kind: "github-runs",
     evidence: "github-actions",
     repository,
+    expectedRepositoryId: 21,
     runs,
-    total: runs.length,
-    page: 1,
-    filters: { status },
+    total: pullRequestNumber ? null : filtered.length,
+    page,
+    hasNextPage: filtered.length > page * 20,
+    filters: { workflowId, pullRequestNumber, branch, status },
   };
 }
 const file = {
@@ -136,6 +184,7 @@ const prompts = {
   passed: "Did the previous run pass?",
   checks: "Which checks reported on this commit?",
   history: "Show recent runs.",
+  scoped: "Show CI for pull request #17.",
   file: "Open ci.yml",
 };
 const frame = document.querySelector("iframe"),
@@ -163,8 +212,11 @@ function result(structuredContent, _meta) {
   return { content: [], structuredContent, _meta };
 }
 function readTool(name, args) {
-  const selected =
-    args.runId === 88 ? passed : { ...run, attempt: args.attempt ?? 2 };
+  const recorded =
+    (scene === "scoped" ? scopedFixtures : fixtures).find(
+      (row) => row.run.id === args.runId,
+    )?.run ?? run;
+  const selected = { ...recorded, attempt: args.attempt ?? recorded.attempt };
   switch (name) {
     case "list_repositories":
       return result({
@@ -179,8 +231,19 @@ function readTool(name, args) {
           },
         ],
       });
+    case "list_repository_workflows":
+      return result({
+        kind: "github-workflows",
+        repository,
+        expectedRepositoryId: 21,
+        workflows,
+        total: workflows.length,
+        page: 1,
+        hasNextPage: false,
+        filters: args.filters,
+      });
     case "list_workflow_runs":
-      return result(history(args.status));
+      return result(history(args));
     case "get_workflow_run":
       return result(details(selected));
     case "get_commit_checks":
@@ -303,6 +366,11 @@ window.addEventListener("message", (e) => {
         hostContext: {
           theme: query.get("theme") === "dark" ? "dark" : "light",
           displayMode: mode,
+          ...(scene === "scoped" && {
+            "openai/deepLink": {
+              url: "/repositories/sample/sandbox?workflowId=34&pullRequestNumber=17&branch=main",
+            },
+          }),
           availableDisplayModes: ["inline", "fullscreen"],
         },
       },

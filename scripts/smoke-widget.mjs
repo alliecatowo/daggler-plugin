@@ -540,6 +540,10 @@ try {
   };
   const openOther = {
     name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "other", expectedRepositoryId: 71 },
+  };
+  const linkedOther = {
+    name: "list_workflow_runs",
     arguments: { owner: "Acme", repo: "other" },
   };
   assert.deepEqual(await githubToolCalls(), [
@@ -589,11 +593,11 @@ try {
 
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await otherRuns.waitFor();
-  assert.deepEqual(await githubToolCalls(), [openOther]);
+  assert.deepEqual(await githubToolCalls(), [linkedOther]);
   await page.evaluate(() => window.openAppPath("/"));
   await exampleHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), [
-    openOther,
+    linkedOther,
     { name: "open_example_workflow", arguments: {} },
   ]);
 

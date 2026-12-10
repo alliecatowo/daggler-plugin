@@ -1,4 +1,8 @@
-import { repositoryInput, type liveRunSchema } from "@daggler/ci-contracts";
+import {
+  repositoryInput,
+  runListFiltersSchema,
+  type liveRunSchema,
+} from "@daggler/ci-contracts";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import {
   type McpServer,
@@ -183,9 +187,23 @@ async function resolveReference(
 ) {
   if (target.runId === undefined) {
     await github.resolveEventScope(target);
+    const filters = runListFiltersSchema.parse(target);
+    const scope = [
+      target.owner + "/" + target.repo,
+      filters.workflowId && "Workflow #" + filters.workflowId,
+      filters.pullRequestNumber && "PR #" + filters.pullRequestNumber,
+      filters.branch,
+      filters.status,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return {
-      reference: makeReference(target, `${target.owner}/${target.repo}`, app),
-      data: { owner: target.owner, repo: target.repo },
+      reference: makeReference(
+        { owner: target.owner, repo: target.repo, ...filters },
+        scope,
+        app,
+      ),
+      data: { owner: target.owner, repo: target.repo, ...filters },
     };
   }
 
@@ -286,7 +304,7 @@ export function registerGitHubNativeExtensions(
     {
       title: "Get a verified GitHub Actions link",
       description:
-        "Get a verified link to an accessible repository’s Actions page or an exact run attempt. Where available, includes links to open this scope inside the Daggler plugin.",
+        "Open an authorized repository’s runs, optionally scoped by workflow ID, pull request number, branch or status, or open one exact attempt. Preserve scope supplied in the thread. Hosted Daggler links reopen the same selection.",
       inputSchema: githubLinkInput,
       outputSchema: referenceSchema,
       annotations,
@@ -299,7 +317,11 @@ export function registerGitHubNativeExtensions(
           content: [
             {
               type: "text",
-              text: `${reference.title}\n${reference.chatgptUrl ?? reference.githubUrl}`,
+              text: reference.chatgptUrl
+                ? `${reference.title}\n${reference.chatgptUrl}`
+                : reference.path.includes("?")
+                  ? `${reference.title}\nDaggler view: ${reference.path}\nGitHub page: ${reference.githubUrl}`
+                  : `${reference.title}\n${reference.githubUrl}`,
             },
           ],
           structuredContent: reference,
@@ -336,6 +358,15 @@ export function registerGitHubNativeExtensions(
     }
   }
 
+  server.registerResource(
+    "Filtered GitHub Actions run list",
+    new ResourceTemplate(repositoryUri + "?{+filters}", { list: undefined }),
+    {
+      mimeType,
+      description: "Run scope attached to a linked Daggler repository.",
+    },
+    (uri, _, { authInfo }) => readReference(uri, authInfo),
+  );
   server.registerResource(
     "GitHub Actions repository reference",
     new ResourceTemplate(repositoryUri, { list: undefined }),
