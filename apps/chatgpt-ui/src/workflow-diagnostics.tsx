@@ -10,13 +10,19 @@ import type { WorkflowDocument } from "./workflow-document";
 export function WorkflowDiff({
   diff,
   label = "Unified workflow diff",
+  compact = false,
 }: {
   diff: string;
   label?: string;
+  compact?: boolean;
 }) {
+  const lines = diff.split("\n");
+  const firstHunk = compact
+    ? lines.findIndex((line) => line.startsWith("@@ "))
+    : 0;
   return (
     <pre className="source-view review-diff" tabIndex={0} aria-label={label}>
-      {diff.split("\n").map((line, index) => (
+      {lines.slice(Math.max(0, firstHunk)).map((line, index) => (
         <span
           key={index}
           data-change={
@@ -97,7 +103,11 @@ function RepairDisclosure({
               Remove <code>{preview.command.need}</code> from the dependencies
               of <code>{preview.command.jobId}</code>.
             </p>
-            <WorkflowDiff diff={preview.diff} label="Proposed YAML change" />
+            <WorkflowDiff
+              diff={preview.diff}
+              label="Proposed YAML change"
+              compact
+            />
             <Button
               color="primary"
               variant="soft"

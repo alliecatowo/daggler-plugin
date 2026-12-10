@@ -2,12 +2,13 @@ import { hasFailureConclusion, type GitHubView } from "@daggler/ci-contracts";
 import { Badge } from "@openai/apps-sdk-ui/components/Badge";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
-  Chat,
+  ChevronDown,
   Expand,
   FileCode,
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useState } from "react";
+import { useId, useState } from "react";
+import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import type { WorkflowDocument } from "./workflow-document";
 
 type CardSummary = {
@@ -19,7 +20,6 @@ type CardSummary = {
     label: string;
     tone: "danger" | "success" | "secondary" | "warning";
   };
-  prompt?: string;
 };
 
 function count(value: number, singular: string, plural = `${singular}s`) {
@@ -37,13 +37,6 @@ function summarizeWorkflow(document: WorkflowDocument): CardSummary {
       : document.sourceKind === "draft"
         ? `Draft revision ${document.revision} · Static analysis`
         : "Static analysis";
-  let prompt: string | undefined;
-  if (document.sourceKind === "draft") {
-    prompt = `Review Daggler draft ${document.documentId} at revision ${document.revision}. Explain the static findings and suggest a fix. Keep any proposed change in the draft for review.`;
-  } else if (document.sourceKind === "example") {
-    prompt =
-      "Explain what the Daggler example workflow does and how its job dependencies work.";
-  }
   return {
     title: name || "Workflow validation",
     metadata: [document.path, count(jobs.length, "job")]
@@ -63,7 +56,6 @@ function summarizeWorkflow(document: WorkflowDocument): CardSummary {
       : kind === "workflow"
         ? "No issues found"
         : undefined,
-    prompt,
   };
 }
 
@@ -94,10 +86,6 @@ function summarizeGitHub(view: GitHubView): CardSummary {
     view.kind === "github-run"
       ? view.jobs.find(({ conclusion }) => hasFailureConclusion(conclusion))
       : undefined;
-  const jobPrompt =
-    view.kind === "github-job-log"
-      ? `, job ${view.job.id}${view.log.stepNumber ? `, step ${view.log.stepNumber}` : ""}`
-      : "";
   return {
     title: view.kind === "github-run" ? run.name : view.job.name,
     metadata: [repository, `#${run.id}`, `Attempt ${run.attempt}`].join(" · "),
@@ -112,10 +100,49 @@ function summarizeGitHub(view: GitHubView): CardSummary {
         : firstFailedJob
           ? `Failed job: ${firstFailedJob.name}`
           : count(view.jobs.length, "job"),
-    prompt: failure
-      ? `Investigate the failure in ${repository} GitHub Actions run ${run.id}, attempt ${run.attempt}${jobPrompt}. Read the exact attempt and its redacted logs, then explain the evidence and propose a fix for review.`
-      : `Summarize ${repository} GitHub Actions run ${run.id}, attempt ${run.attempt} using GitHub’s recorded results.`,
   };
+}
+
+function InlineLogEvidence({
+  lines,
+}: {
+  lines: Extract<GitHubView, { kind: "github-job-log" }>["log"]["lines"];
+}) {
+  const disclosureId = useId();
+  const [open, setOpen] = useState(false);
+  const recent = [...lines].reverse();
+  const line =
+    recent.find(({ text }) => text.includes("##[error]")) ??
+    recent.find(({ text }) => text.trim());
+  if (!line) return null;
+  const characters = Array.from(line.text);
+  const excerpt =
+    characters.length > 128
+      ? characters.slice(0, 128).join("") + "…"
+      : line.text;
+
+  return (
+    <div className="inline-log-evidence">
+      <Button
+        color="secondary"
+        variant="ghost"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={disclosureId}
+        onClick={() => setOpen((previous) => !previous)}
+      >
+        Redacted log excerpt <ChevronDown aria-hidden="true" />
+      </Button>
+      <div id={disclosureId} hidden={!open}>
+        {open && (
+          <pre aria-label="Redacted GitHub Actions log evidence">
+            <small>Line {line.number}</small>
+            <code>{excerpt}</code>
+          </pre>
+        )}
+      </div>
+    </div>
+  );
 }
 
 type InlineResult =
@@ -132,33 +159,35 @@ type InlineCardProps = {
 };
 
 export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
-  const [pending, setPending] = useState<"open" | "ask">();
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [opening, setOpening] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
   const summary =
     result.kind === "ready"
       ? summarizeWorkflow(result.document)
       : result.kind === "github"
         ? summarizeGitHub(result.view)
         : undefined;
-  const prompt = summary?.prompt;
+  const prompt = contextualPrompt(
+    result.kind === "ready" ? result.document : null,
+    result.kind === "github" ? result.view : null,
+  );
   const Icon = result.kind === "github" ? Terminal : FileCode;
+  const log =
+    result.kind === "github" &&
+    result.view.kind === "github-job-log" &&
+    hasFailureConclusion(result.view.job.conclusion)
+      ? result.view.log
+      : null;
 
-  async function act(action: "open" | "ask") {
-    setPending(action);
-    setFeedback(undefined);
+  async function openWorkspace() {
+    setOpening(true);
+    setOpenFailed(false);
     try {
-      if (action === "open") await onOpen();
-      else if (onAsk && prompt) setFeedback({ text: await onAsk(prompt) });
+      await onOpen();
     } catch {
-      setFeedback({
-        text:
-          action === "open"
-            ? "Couldn’t open the workspace."
-            : "Couldn’t open a follow-up in chat.",
-        error: true,
-      });
+      setOpenFailed(true);
     } finally {
-      setPending(undefined);
+      setOpening(false);
     }
   }
 
@@ -197,38 +226,32 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
           )}
         </>
       )}
+      {log && <InlineLogEvidence lines={log.lines} />}
       {result.kind !== "loading" && (
         <div className="inline-card-actions">
           <Button
             color="secondary"
             variant="soft"
             size="sm"
-            loading={pending === "open"}
-            disabled={Boolean(pending)}
-            onClick={() => void act("open")}
+            loading={opening}
+            disabled={opening}
+            onClick={() => void openWorkspace()}
           >
             <Expand aria-hidden="true" /> Open workspace
           </Button>
           {onAsk && prompt && (
-            <Button
-              color="secondary"
-              variant="ghost"
-              size="sm"
-              loading={pending === "ask"}
-              disabled={Boolean(pending)}
-              onClick={() => void act("ask")}
-            >
-              <Chat aria-hidden="true" /> Ask ChatGPT
-            </Button>
+            <AskChatGPTAction
+              key={prompt}
+              prompt={prompt}
+              onAsk={onAsk}
+              disabled={opening}
+            />
           )}
         </div>
       )}
-      {feedback && (
-        <p
-          className="inline-card-feedback"
-          role={feedback.error ? "alert" : "status"}
-        >
-          {feedback.text}
+      {openFailed && (
+        <p className="inline-card-feedback" role="alert">
+          Couldn’t open the workspace.
         </p>
       )}
     </main>
