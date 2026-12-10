@@ -24,6 +24,14 @@ export const runInput = repositoryInput.extend({
   attempt: githubId.optional(),
 });
 
+export const runDetailsInputSchema = runInput.extend({
+  workflowId: githubId.optional(),
+  headSha: z
+    .string()
+    .regex(/^[a-f\d]{40}$/i)
+    .optional(),
+});
+
 export const runWorkflowOriginSchema = runInput.extend({
   attempt: githubId,
   headSha: z.string().regex(/^[a-f\d]{40}$/i),
@@ -88,6 +96,9 @@ export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
 
 export const liveRunSchema = z.object({
   id: githubId,
+  runNumber: githubId.optional(),
+  workflowId: githubId.optional(),
+  path: repositoryWorkflowPath.optional(),
   name: z.string(),
   status: z.string(),
   conclusion: z.string().nullable(),

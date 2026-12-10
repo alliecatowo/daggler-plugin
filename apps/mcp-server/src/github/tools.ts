@@ -25,6 +25,7 @@ import {
   repositoryWorkflowOriginSchema,
   repositoryWorkflowPath,
   runDetailsSchema,
+  runDetailsInputSchema,
   runInput,
   runListInputSchema,
   runListFiltersSchema,
@@ -243,7 +244,7 @@ export function registerGitHubTools(
       title: "Inspect a GitHub Actions run",
       description:
         "Show GitHub’s status, conclusion, commit and jobs for one exact run attempt. Omit attempt to use the latest attempt.",
-      inputSchema: runInput,
+      inputSchema: runDetailsInputSchema,
       outputSchema: runDetailsSchema,
       annotations: readOnly,
       _meta: cardMetadata,

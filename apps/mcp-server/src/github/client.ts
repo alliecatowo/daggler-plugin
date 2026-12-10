@@ -20,6 +20,7 @@ import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
 
 type RepositoryTarget = { owner: string; repo: string };
 type RunTarget = RepositoryTarget & { runId: number; attempt?: number };
+type VerifiedRunTarget = RunTarget & { workflowId?: number; headSha?: string };
 type Run =
   RestEndpointMethodTypes["actions"]["getWorkflowRun"]["response"]["data"];
 type Job =
@@ -78,8 +79,12 @@ function checkPageUrl(
 }
 
 function summarizeRun(target: RepositoryTarget, run: Run) {
+  const path = repositoryWorkflowPath.safeParse(run.path?.split("@", 1)[0]);
   return {
     id: run.id,
+    ...(run.run_number && { runNumber: run.run_number }),
+    ...(run.workflow_id && { workflowId: run.workflow_id }),
+    ...(path.success && { path: path.data }),
     name: run.name?.trim() || "Workflow run",
     status: run.status ?? "unknown",
     conclusion: run.conclusion,
@@ -795,7 +800,7 @@ export class GitHubActions {
     };
   }
 
-  async #getRun(request: RunTarget) {
+  async #getRun(request: VerifiedRunTarget) {
     const target = await this.#authorizeRepo(request);
     const runId = { ...target, run_id: request.runId };
     const { data: run } =
@@ -805,6 +810,19 @@ export class GitHubActions {
             ...runId,
             attempt_number: request.attempt,
           });
+    if (
+      run.id !== request.runId ||
+      (request.attempt !== undefined &&
+        (run.run_attempt ?? 1) !== request.attempt) ||
+      (request.workflowId !== undefined &&
+        run.workflow_id !== request.workflowId) ||
+      (request.headSha !== undefined &&
+        run.head_sha.toLowerCase() !== request.headSha.toLowerCase())
+    ) {
+      throw new GitHubRunFilterMismatch(
+        "GitHub did not verify the selected workflow run and attempt.",
+      );
+    }
     return {
       target,
       repository: { owner: target.owner, name: target.repo },
@@ -861,7 +879,7 @@ export class GitHubActions {
     };
   }
 
-  async getRunDetails(request: RunTarget) {
+  async getRunDetails(request: VerifiedRunTarget) {
     const { target, repository, run, summary } = await this.#getRun(request);
     return { repository, run: summary, ...(await this.#runJobs(target, run)) };
   }
