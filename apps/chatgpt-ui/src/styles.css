@@ -4,6 +4,7 @@
 
 :root {
   font-family: var(--font-sans, system-ui, sans-serif);
+  --color-border-default: var(--color-border);
 }
 
 :root[data-theme="dark"] {
