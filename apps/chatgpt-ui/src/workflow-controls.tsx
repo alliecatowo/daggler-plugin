@@ -57,11 +57,13 @@ function newStep(step?: WorkflowEditStep): JobStepFields {
 
 export function AddJob({
   prerequisite,
+  insertBefore,
   jobs,
   commit,
   close,
 }: {
   prerequisite?: string;
+  insertBefore?: string;
   jobs: WorkflowJob[];
   commit: Commit;
   close: () => void;
@@ -75,7 +77,9 @@ export function AddJob({
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   const pendingFocus = useRef<string | null>(null);
-  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
+  const optionalNeeds = jobs.filter(
+    ({ id }) => id !== prerequisite && id !== insertBefore,
+  );
   const [saving, setSaving] = useState(false);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
@@ -115,6 +119,10 @@ export function AddJob({
     name: name.trim() || undefined,
     runsOn: runner,
     needs: prerequisite ? [prerequisite, ...needs] : needs,
+    ...(prerequisite &&
+      insertBefore && {
+        insertOn: { source: prerequisite, target: insertBefore },
+      }),
     steps: steps.map(({ kind, run, uses, inputs }) =>
       kind === "run"
         ? { type: "run", run }
@@ -160,7 +168,13 @@ export function AddJob({
       className="edit-form"
       onSubmit={(event) => void submit(event)}
     >
-      <h2>{prerequisite ? `Add job after ${prerequisite}` : "Add job"}</h2>
+      <h2>
+        {insertBefore
+          ? `Insert job between ${prerequisite} and ${insertBefore}`
+          : prerequisite
+            ? `Add job after ${prerequisite}`
+            : "Add job"}
+      </h2>
       <label>
         Job ID
         <Input
@@ -396,6 +410,13 @@ export function AddJob({
           Add step
         </Button>
       </div>
+      {insertBefore && (
+        <p>
+          <code>{insertBefore}.needs</code> will replace{" "}
+          <code>{prerequisite}</code> with{" "}
+          <code>{command.jobId || "the new job"}</code>.
+        </p>
+      )}
       <details className="author-preview">
         <summary>Preview job YAML</summary>
         {command.jobId ? (
@@ -407,7 +428,7 @@ export function AddJob({
       {feedback && <p role="alert">{feedback}</p>}
       <div className="edit-actions">
         <Button type="submit" color="primary" size="sm" disabled={saving}>
-          Add job
+          {insertBefore ? "Insert job" : "Add job"}
         </Button>
         <Button
           type="button"

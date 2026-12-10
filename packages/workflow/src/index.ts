@@ -1,3 +1,9 @@
+import {
+  inspectActionRef,
+  inspectJobExpressions,
+  workflowInputNames,
+  type Report,
+} from "./inspection-rules.ts";
 import { dependencyStages } from "./dependency-stages.ts";
 import { LineCounter, isNode, parseDocument } from "yaml";
 
@@ -25,13 +31,6 @@ export {
 export const MAX_WORKFLOW_SOURCE_LENGTH = 256 * 1024;
 
 type Mapping = Map<unknown, unknown>;
-type Report = (
-  code: string,
-  message: string,
-  path: (string | number)[],
-  options?: Partial<Pick<WorkflowDiagnostic, "severity" | "repair">>,
-) => void;
-
 const YAML_MESSAGES: Record<string, string> = {
   BAD_INDENT: "Check the indentation at this location.",
   DUPLICATE_KEY: "This YAML mapping contains a duplicate key.",
@@ -73,23 +72,6 @@ function inspectPermissions(
       "SEC_WRITE_ALL",
       "This scope requests write access for every available token permission. Grant only the scopes its jobs need.",
       [...path, "permissions"],
-      { severity: "warning" },
-    );
-}
-
-function inspectActionRef(
-  value: unknown,
-  path: (string | number)[],
-  report: Report,
-) {
-  if (typeof value !== "string" || value.startsWith("./")) return;
-  // Local actions and container image references have different pinning rules.
-  const match = /^[\w.-]+\/[\w.-]+(?:\/[^@]+)?@([^@]+)$/.exec(value);
-  if (match && !/^[a-f0-9]{40}$/i.test(match[1]!))
-    report(
-      "SEC_MUTABLE_REF",
-      "This action or reusable workflow uses a mutable ref. Pin a reviewed commit SHA.",
-      path,
       { severity: "warning" },
     );
 }
@@ -302,6 +284,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
         ["on"],
       );
 
+    const inputs = workflowInputNames(trigger);
     const rawJobs = workflow.get("jobs");
     if (!isMapping(rawJobs) || rawJobs.size === 0) {
       report("WORKFLOW_JOBS", "Define at least one job in a jobs mapping.", [
@@ -328,6 +311,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
       }
 
       inspectPermissions(job, path, report);
+      inspectJobExpressions(id, job, inputs, report);
       inspectActionRef(job.get("uses"), [...path, "uses"], report);
       const runsOn = describeRunner(job.get("runs-on"));
       const callsWorkflow = nonEmptyText(job.get("uses"));
@@ -395,6 +379,24 @@ export {
 } from "./edits.ts";
 
 export { sandboxPublicationTriggers } from "./triggers.ts";
+export {
+  workflowFields,
+  fieldScopes,
+  type FieldValue,
+  type FieldMap,
+  type FieldScalar,
+  type FieldSpec,
+} from "./field-catalog.ts";
+export {
+  fieldBinding,
+  fieldFragment,
+  fieldValueError,
+  readFieldValues,
+  resolveFieldPath,
+  valueAtPath,
+  workflowFieldValue,
+  type FieldTarget,
+} from "./field-values.ts";
 
 export {
   workflowYaml,

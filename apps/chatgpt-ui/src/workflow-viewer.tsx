@@ -20,14 +20,16 @@ import { useWorkflowHost } from "./use-workflow-host";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
 import { WorkflowBlocks } from "./workflow-blocks";
+import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
-import { WorkflowGraph } from "./workflow-graph";
+import { JOB_DRAG_TYPE, WorkflowGraph, type JobPlacement } from "./workflow-graph";
 import { WorkflowSource } from "./workflow-source";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
-type View = "graph" | "blocks" | "source" | "diff" | "validate" | "simulate";
+type View =
+  "graph" | "fields" | "blocks" | "source" | "diff" | "validate" | "simulate";
 type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
@@ -54,9 +56,13 @@ function WorkflowContent({
   refreshDraft,
 }: DocumentViewProps) {
   const [view, setView] = useState<View>(document.initialView ?? "graph");
-  const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
-    null,
-  );
+  const [addingJob, setAddingJob] = useState<{
+    prerequisite?: string;
+    insertBefore?: string;
+    position?: JobPlacement["position"];
+    revision: number;
+  } | null>(null);
+  const [placement,setPlacement] = useState<JobPlacement | null>(null);
   const [movingStep, setMovingStep] = useState(false);
   const stepsList = useRef<HTMLOListElement>(null);
   const moveFocus = useRef<{
@@ -100,7 +106,9 @@ function WorkflowContent({
     .map((edge) => edge.target);
 
   const contextJob =
-    view === "graph" && !addingJob ? (selectedJob?.id ?? null) : null;
+    (view === "graph" || view === "fields") && !addingJob
+      ? (selectedJob?.id ?? null)
+      : null;
   useEffect(() => {
     shareSelection(document, contextJob);
   }, [document, contextJob, shareSelection]);
@@ -142,10 +150,21 @@ function WorkflowContent({
   }
 
   async function commit(command: WorkflowEditCommand) {
+    if (
+      command.type === "job.add" &&
+      addingJob &&
+      addingJob.revision !== document.revision
+    ) {
+      setFeedback(
+        "This workflow changed. Reopen Add job to review its current dependencies.",
+      );
+      return false;
+    }
     const failure = await onEdit(command);
     setFeedback(failure);
     if (!failure && command.type === "job.add") {
       focusJob.current = command.jobId;
+      if (addingJob?.position) setPlacement({jobId:command.jobId,position:addingJob.position});
       select(command.jobId);
     }
     return !failure;
@@ -218,6 +237,17 @@ function WorkflowContent({
           >
             <Branch aria-hidden="true" /> Graph
           </Button>
+          {kind === "workflow" && (
+            <Button
+              color="secondary"
+              variant={view === "fields" ? "soft" : "ghost"}
+              size="sm"
+              aria-pressed={view === "fields"}
+              onClick={() => setView("fields")}
+            >
+              Fields
+            </Button>
+          )}
           <Button
             color="secondary"
             variant={view === "blocks" ? "soft" : "ghost"}
@@ -304,7 +334,9 @@ function WorkflowContent({
               variant="outline"
               size="sm"
               ref={addJobButton}
-              onClick={() => setAddingJob({})}
+              draggable
+              onDragStart={event=>{event.dataTransfer.setData(JOB_DRAG_TYPE,"job");event.dataTransfer.effectAllowed="copy";}}
+              onClick={() => setAddingJob({ revision: document.revision })}
             >
               Add job
             </Button>
@@ -352,6 +384,15 @@ function WorkflowContent({
             }}
           />
         </div>
+      )}
+      {view === "fields" && (
+        <WorkflowFields
+          document={document}
+          jobId={selectedJobId}
+          onJob={select}
+          onEdit={editable ? onEdit : undefined}
+          onSource={() => setView("source")}
+        />
       )}
       {view === "blocks" && (
         <WorkflowBlocks
@@ -490,9 +531,26 @@ function WorkflowContent({
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
+              onCreateAt={editable ? (position,prerequisite)=>setAddingJob({position,prerequisite,revision:document.revision}) : undefined}
+              placement={placement}
+              onPlacementApplied={()=>setPlacement(null)}
               onAddDependent={
                 editable
-                  ? (prerequisite) => setAddingJob({ prerequisite })
+                  ? (prerequisite) =>
+                      setAddingJob({
+                        prerequisite,
+                        revision: document.revision,
+                      })
+                  : undefined
+              }
+              onInsertBetween={
+                editable
+                  ? (prerequisite, insertBefore) =>
+                      setAddingJob({
+                        prerequisite,
+                        insertBefore,
+                        revision: document.revision,
+                      })
                   : undefined
               }
               onDisconnect={
@@ -516,8 +574,12 @@ function WorkflowContent({
               >
                 {addingJob ? (
                   <AddJob
-                    key={addingJob.prerequisite ?? ""}
+                    key={JSON.stringify([
+                      addingJob.prerequisite,
+                      addingJob.insertBefore,
+                    ])}
                     prerequisite={addingJob.prerequisite}
+                    insertBefore={addingJob.insertBefore}
                     jobs={jobs}
                     commit={commit}
                     close={() => {
@@ -557,6 +619,14 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      <Button
+                        size="xs"
+                        color="secondary"
+                        variant="outline"
+                        onClick={() => setView("fields")}
+                      >
+                        Workflow fields
+                      </Button>
                     </div>
                     <dl>
                       <div>
@@ -1076,7 +1146,7 @@ export function WorkflowViewer() {
               >
                 Retry GitHub read
               </Button>
-              {retry.name !== "list_repositories" && (
+              {nativeWorkspace && retry.name !== "list_repositories" && (
                 <Button
                   color="secondary"
                   variant="outline"
@@ -1092,6 +1162,7 @@ export function WorkflowViewer() {
       )}
       {github && (
         <GitHubViewer
+          canChangeScope={nativeWorkspace}
           view={github}
           defaultRepositoryUnavailable={
             state.kind === "github" && state.defaultRepositoryUnavailable

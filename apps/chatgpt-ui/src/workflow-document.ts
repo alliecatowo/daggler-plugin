@@ -22,7 +22,7 @@ export type WorkflowDocument = {
   diff: string;
   newFile?: boolean;
   hostFile?: { uri: string; etag: string };
-  initialView?: "source" | "diff";
+  initialView?: "source" | "diff" | "fields";
   githubAvailable?: boolean;
   githubSnapshot?: { origin: RunWorkflowOrigin; privateDrafts: boolean };
   origin?: RunWorkflowOrigin;
@@ -76,6 +76,8 @@ export function parseToolDocument(result?: Record<string, unknown>) {
     result.source,
   );
   const snapshot = result.githubSnapshot;
+  if (result.view === "fields" && document.inspection.kind === "workflow")
+    document.initialView = "fields";
   const origin = runWorkflowOriginSchema.safeParse(snapshot);
   if (result.sourceKind === "provided" && origin.success) {
     document.githubSnapshot = {

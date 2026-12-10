@@ -1,6 +1,14 @@
 import { createTwoFilesPatch } from "diff";
 import { jobValue, stepValue } from "./authoring.ts";
 import {
+  fieldValueError,
+  lookupField,
+  resolveFieldPath,
+  workflowFieldCommandSchema,
+  valueAtPath,
+} from "./field-values.ts";
+import type { FieldSpec, FieldValue } from "./field-catalog.ts";
+import {
   isMap,
   isNode,
   isScalar,
@@ -74,12 +82,14 @@ export const workflowStepConversionSchema = z.discriminatedUnion("type", [
 
 export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   yamlScalarEdit,
+  workflowFieldCommandSchema,
   z.strictObject({
     type: z.literal("job.add"),
     jobId,
     name: nonEmpty(256).optional(),
     runsOn: runnerLabel,
     needs: z.array(jobId).max(50).optional(),
+    insertOn: z.strictObject({ source: jobId, target: jobId }).optional(),
     steps: z.array(stepSchema).min(1).max(50),
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
@@ -217,7 +227,12 @@ function appendBlock(
 ) {
   const [, end] = range(node);
   const newline = source.match(/\r?\n/)?.[0] ?? "\n";
-  const indent = indentation(source, firstChildOffset);
+  const lineStart = source.lastIndexOf("\n", firstChildOffset - 1) + 1;
+  const prefix = source.slice(lineStart, firstChildOffset);
+  const indent =
+    isMap(node) && /^ *- +$/.test(prefix)
+      ? " ".repeat(prefix.length)
+      : indentation(source, firstChildOffset);
   const block = content
     .split("\n")
     .map((line) => (line ? indent + line : line))
@@ -476,7 +491,222 @@ function replaceYamlScalar(
   return replace(source, start, end, before + replacement + after);
 }
 
-function applyCommand(source: string, command: WorkflowEditCommand) {
+function fieldProblem(message: string): never {
+  throw new EditRejected("UNSUPPORTED_TARGET", message);
+}
+
+function directFieldReplacement(
+  source: string,
+  node: unknown,
+  value: unknown,
+): string {
+  if (!isNode(node) || (!isScalar(node) && !isSeq(node) && !isMap(node)))
+    return unsupported();
+  const [start, end] = range(node);
+  const queue: unknown[] = [node];
+  while (queue.length) {
+    const child = queue.pop();
+    if (!isNode(child) || (!isScalar(child) && !isSeq(child) && !isMap(child)))
+      return unsupported();
+    requireDirect(child);
+    if (child !== node && (child.comment || child.commentBefore))
+      return unsupported();
+    if (isMap(child))
+      for (const pair of child.items) queue.push(pair.key, pair.value);
+    if (isSeq(child)) queue.push(...child.items);
+  }
+  if (isScalar(node) && node.srcToken?.type === "block-scalar") {
+    if (typeof value !== "string") return unsupported();
+    return replaceStepValue(source, node, value);
+  }
+  const previous = source.slice(start, end);
+  const newline = previous.endsWith("\r\n")
+    ? "\r\n"
+    : previous.endsWith("\n")
+      ? "\n"
+      : "";
+  const before =
+    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
+  const after = start === end && source[end] === "#" ? " " : "";
+  return replace(
+    source,
+    start,
+    end,
+    before + encode(value, true) + newline + after,
+  );
+}
+
+function nestField(path: (number | string)[], value: unknown): unknown {
+  let nested = value;
+  for (const key of [...path].reverse()) {
+    if (typeof key === "number" && key !== 0) return unsupported();
+    nested = typeof key === "number" ? [nested] : { [key]: nested };
+  }
+  return nested;
+}
+
+function fieldContext(
+  spec: FieldSpec,
+  model: unknown,
+  path: (number | string)[],
+  value: FieldValue,
+) {
+  if (path[0] === "jobs") {
+    const jobPath = path.slice(0, 2);
+    const job = valueAtPath(model, jobPath);
+    if (!job || typeof job !== "object" || Array.isArray(job))
+      return fieldProblem("Choose an existing job.");
+    const caller = Object.hasOwn(job, "uses");
+    if (spec.scope === "Workflow call" && !caller)
+      return fieldProblem("Select a job that calls a reusable workflow.");
+    if (
+      caller &&
+      spec.scope !== "Workflow call" &&
+      ![
+        "name",
+        "if",
+        "needs",
+        "permissions",
+        "concurrency",
+        "strategy",
+      ].includes(String(path[2]))
+    )
+      return fieldProblem("This property requires a runner job.");
+    if (spec.scope === "Step") {
+      const step = valueAtPath(model, path.slice(0, 4));
+      if (!step || typeof step !== "object" || Array.isArray(step))
+        return fieldProblem("Select an existing step.");
+      if (
+        (Object.hasOwn(step, "run") &&
+          (path[4] === "with" || path[4] === "uses")) ||
+        (Object.hasOwn(step, "uses") &&
+          ["run", "shell", "working-directory"].includes(String(path[4])))
+      )
+        return fieldProblem(
+          "Choose a compatible step, or convert this step first.",
+        );
+      if (
+        ["wait", "wait-all", "cancel", "parallel"].includes(String(path[4])) &&
+        !Object.hasOwn(step, path[4]!)
+      )
+        return fieldProblem("This directive requires its own step in YAML.");
+    }
+    if (
+      spec.scope === "Services" &&
+      path[4] !== "image" &&
+      !valueAtPath(model, [...path.slice(0, 4), "image"])
+    )
+      return fieldProblem("Add an image for this service first.");
+    if (
+      spec.scope === "Container" &&
+      path[3] !== "image" &&
+      !valueAtPath(model, [...jobPath, "container", "image"])
+    )
+      return fieldProblem("Add the job container image first.");
+  }
+  if (path[0] === "on" && path.length >= 3) {
+    const leaf = String(path.at(-1));
+    if (/^(branches|paths|tags)(-ignore)?$/.test(leaf)) {
+      const other = leaf.endsWith("-ignore")
+        ? leaf.slice(0, -7)
+        : leaf + "-ignore";
+      if (valueAtPath(model, [...path.slice(0, -1), other]) !== undefined)
+        return fieldProblem(
+          "Remove the conflicting " + other + " filter in YAML first.",
+        );
+    }
+    if (path[2] === "inputs" && leaf !== "type") {
+      const type = valueAtPath(model, [...path.slice(0, 4), "type"]);
+      if (type === undefined) return fieldProblem("Set the input type first.");
+      if (leaf === "options" && type !== "choice")
+        return fieldProblem("Set the input type to choice first.");
+      if (
+        leaf === "default" &&
+        type !== "choice" &&
+        type !== "environment" &&
+        typeof value !== type
+      )
+        return fieldProblem("Use a default matching this input’s type.");
+    }
+  }
+}
+
+function applyField(
+  source: string,
+  doc: ReturnType<typeof parseDocument>,
+  cmd: z.infer<typeof workflowFieldCommandSchema>,
+) {
+  const spec = lookupField(cmd.field);
+  if (!spec) return unsupported();
+  const problem = fieldValueError(spec, cmd.value);
+  if (problem) return fieldProblem(problem);
+  if (spec.path.startsWith("jobs.") && !cmd.jobId)
+    return fieldProblem("Select a job.");
+  const path = resolveFieldPath(spec, cmd);
+  const model = doc.toJS({ maxAliasCount: 32 });
+  fieldContext(spec, model, path, cmd.value);
+  const previous = valueAtPath(model, path);
+  if (JSON.stringify(previous) === JSON.stringify(cmd.value)) return source;
+  let parent: unknown = doc.contents;
+  for (const [index, key] of path.entries()) {
+    if (!isMap(parent) && !isSeq(parent)) return unsupported();
+    requireDirect(parent);
+    if (isMap(parent) && parent.has("<<")) return unsupported();
+    const child: unknown = parent.get(key, true);
+    const remaining = path.slice(index + 1);
+    if (!parent.has(key)) {
+      if (isMap(parent) && typeof key === "string")
+        return appendPair(source, parent, key, nestField(remaining, cmd.value));
+      return unsupported();
+    }
+    if (remaining.length === 0) {
+      if (spec.path === "on" && isMap(child))
+        return fieldProblem(
+          "Edit the named event filters to preserve existing event configuration.",
+        );
+      if (spec.path.endsWith("strategy.matrix") && isMap(child))
+        return fieldProblem(
+          "Replace the defined matrix with an expression in YAML after reviewing its axes.",
+        );
+      if (
+        typeof cmd.value !== "object" &&
+        isScalar(child) &&
+        child.srcToken?.type !== "block-scalar"
+      )
+        return replaceYamlScalar(source, doc.contents, {
+          type: "yaml.setScalar",
+          path,
+          value: cmd.value,
+        });
+      return directFieldReplacement(source, child, cmd.value);
+    }
+    // Common event shorthand can be expanded without discarding existing triggers.
+    if (index === 0 && key === "on" && (isScalar(child) || isSeq(child))) {
+      const old = valueAtPath(model, ["on"]);
+      const events = Array.isArray(old) ? old : [old];
+      if (!events.every((name) => typeof name === "string"))
+        return unsupported();
+      const expanded = Object.fromEntries(events.map((name) => [name, null]));
+      Object.assign(expanded, nestField(remaining, cmd.value));
+      return directFieldReplacement(source, child, expanded);
+    }
+    if (
+      index === 1 &&
+      path[0] === "on" &&
+      isScalar(child) &&
+      child.value === null
+    )
+      return directFieldReplacement(
+        source,
+        child,
+        nestField(remaining, cmd.value),
+      );
+    parent = child;
+  }
+  return unsupported();
+}
+
+function applyCommand(source: string, command: WorkflowEditCommand): string {
   const document = parseDocument(source, {
     keepSourceTokens: true,
     prettyErrors: false,
@@ -485,6 +715,8 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
   const root = document.contents;
   if (command.type === "yaml.setScalar")
     return replaceYamlScalar(source, root, command);
+  if (command.type === "field.set")
+    return applyField(source, document, command);
   const jobs = document.get("jobs", true);
   if (!isMap(root) || !isMap(jobs)) return unsupported();
   requireDirect(root);
@@ -497,7 +729,41 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
     const needs = [...new Set(command.needs)];
     for (const need of needs) validateDependency(jobs, jobId, need);
-    return appendPair(source, jobs, jobId, jobValue(command));
+    if (!command.insertOn)
+      return appendPair(source, jobs, jobId, jobValue(command));
+    const edge = command.insertOn;
+    const target = jobs.get(edge.target, true);
+    if (!isMap(target) || !needs.includes(edge.source))
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        "Choose an existing dependency to insert this job.",
+      );
+    const previous = target.get("needs", true);
+    const path: (string | number)[] = ["jobs", edge.target, "needs"];
+    if (isSeq(previous)) {
+      const positions = previous.items.flatMap((item, index) =>
+        isScalar(item) && item.value === edge.source ? [index] : [],
+      );
+      if (positions.length !== 1)
+        throw new EditRejected(
+          "INVALID_DEPENDENCY",
+          "The dependency changed. Select the connection again.",
+        );
+      path.push(positions[0]!);
+    } else if (!isScalar(previous) || previous.value !== edge.source) {
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        "The dependency changed. Select the connection again.",
+      );
+    }
+    // Replace only this edge's scalar, preserving its position, comments and sibling prerequisites.
+    const rewired = replaceYamlScalar(source, root, {
+      type: "yaml.setScalar",
+      path,
+      value: jobId,
+    });
+    const { insertOn: _, ...addition } = command;
+    return applyCommand(rewired, addition);
   }
 
   if (!jobs.has(jobId))
