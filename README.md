@@ -34,7 +34,15 @@ The packing task uses Node 24 and the system `zip` command. To reproduce the cre
 
 ## Try the product design
 
-Run `mise run design:preview` to open the design gallery at the printed loopback URL. The working demo loads the built widget with in-memory workflow files, attempt history, commit checks, step logs and sandbox approval fixtures. The linked studies cover extension surfaces, workflow field editors and run destinations. The paired local runner is a design study. `mise run design:smoke` exercises the demo in Chromium.
+Run `mise run design:preview` to open the design gallery at the printed loopback URL. The working demo loads the built widget with in-memory workflow files, attempt history, commit checks, step logs and sandbox approval fixtures. Open **Workspace** to use the production field controls on one workflow and **Component library** for the same controls across desktop, touch, light and dark. In **Pull request runs**, inspect an attempt, open its step log and historical YAML, create a private draft, edit its matrix and review the revision diff. The preview supplies GitHub fixtures and uses the production SQLite draft store. `mise run design:smoke` exercises those flows in Chromium.
+
+## Work with local workflow files
+
+The packaged stdio plugin checks the unsaved editor buffer with the pinned `actionlint` binary. The Lint view shows the engine version and revision. A connected HTTP server with actionlint installed offers an explicit **Run actionlint** action. The host file entrypoint supports `.yml` and `.yaml`. In a host that opens the file with Daggler, **Save file** writes against the original version. The exact installed Codex file-tree route is tracked in [#36](https://github.com/alliecatowo/daggler-plugin/issues/36).
+
+For a paired local checkout, set `DAGGLER_LOCAL_WORKSPACE` to its absolute path in the local stdio server environment. Start that server with `act` 0.2.99 on its executable path and Docker running. Pull the runner image once with `docker pull node:24-bookworm-slim`, or provide a preloaded image in `DAGGLER_ACT_IMAGE`. **Create file** writes new workflows exclusively under the paired checkout’s `.github/workflows` directory. **Run locally** reviews the selected file, source digest, Git commit, event, jobs and image before executing a supported Ubuntu workflow. Review the actual output in the widget. `mise run local:smoke` exercises the packaged plugin against a disposable checkout and Docker.
+
+For a new workflow in chat, ask Daggler to open the workflow builder, or use **New workflow** in the global sidebar on supported hosts. Choose the file name, trigger, runner and steps. You can keep editing the draft, use **Download YAML** on a host with downloads, or create a private revision for collaborative editing.
 
 ## Open the plugin
 

@@ -1215,8 +1215,18 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
+  if (state.kind === "cancelled")
+    return (
+      <section className="viewer" data-theme={theme}>
+        <div className="viewer-message">
+          <p>Workflow creation cancelled.</p>
+          <NewWorkflow onCreate={createWorkflow} />
+        </div>
+      </section>
+    );
   if (
     showInlineCard &&
+    !document?.builder &&
     document?.initialView !== "source" &&
     state.kind !== "run-action" &&
     state.kind !== "publish"
@@ -1308,7 +1318,12 @@ export function WorkflowViewer() {
               </div>
             </details>
           )}
-          {(document || github) && <NewWorkflow onCreate={createWorkflow} />}
+          {(document || github) && (
+            <NewWorkflow
+              launchKey={document?.builder ? document.documentId : undefined}
+              onCreate={createWorkflow}
+            />
+          )}
           {changeTheme && (
             <Button
               color="secondary"
@@ -1481,6 +1496,7 @@ export function WorkflowViewer() {
       )}
       {publish && (
         <PublishApproval
+          readTool={callWorkflowTool}
           view={publish}
           confirm={(approvalToken) =>
             void openGitHubTool(

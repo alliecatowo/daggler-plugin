@@ -18,6 +18,10 @@ import {
   OpenAIUiToolMetadataSchema,
 } from "@openai/mcp-extensions";
 import { z } from "zod";
+import {
+  newWorkflowShortcut,
+  registerWorkflowBuilder,
+} from "./workflow-builder.ts";
 import { registerCreateWorkflowFile } from "./workflow-file.ts";
 import { registerLocalRunTools } from "./local/tools.ts";
 import {
@@ -81,6 +85,7 @@ export function createMcpServer({
       image: process.env.DAGGLER_ACT_IMAGE,
     });
   }
+  registerWorkflowBuilder(server, WORKFLOW_RESOURCE_URI, Boolean(drafts));
   registerWorkflowEnvironment(server, local, Boolean(workspaceRoot));
 
   registerAppResource(
@@ -142,7 +147,10 @@ export function createMcpServer({
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
-          entrypoints: [{ type: "global" }, { type: "thread" }],
+          entrypoints: [
+            { type: "global", quickAction: newWorkflowShortcut },
+            { type: "thread" },
+          ],
         }),
       },
     },

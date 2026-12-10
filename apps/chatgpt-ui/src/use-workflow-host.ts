@@ -64,6 +64,7 @@ function initialTheme(): Theme {
 }
 
 type ViewerState =
+  | { kind: "cancelled" }
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView }
@@ -99,6 +100,8 @@ function toolView(
       retry,
     };
   }
+  if (result.structuredContent?.kind === "workflow-builder-cancelled")
+    return { kind: "cancelled" };
   const github = githubViewSchema.safeParse(result.structuredContent);
   if (github.success) return { kind: "github", view: github.data };
   const receipt = receiptSchema.safeParse(result.structuredContent);

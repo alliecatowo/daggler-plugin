@@ -14,7 +14,7 @@ import {
   Plus,
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { checkout, nodeCheckSteps } from "./workflow-templates";
 import "./workflow-authoring.css";
 import { WorkflowSource } from "./workflow-source";
@@ -75,12 +75,21 @@ function starterJobs(
 
 export function NewWorkflow({
   onCreate,
+  launchKey,
 }: {
   onCreate: (path: string, source: string) => void;
+  launchKey?: string;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const title = useId();
+
+  useEffect(() => {
+    if (launchKey && dialog.current && !dialog.current.open) {
+      setOpen(true);
+      dialog.current.showModal();
+    }
+  }, [launchKey]);
 
   function close() {
     dialog.current?.close();
@@ -134,14 +143,14 @@ function WorkflowForm({
   const [trigger, setTrigger] = useState<Trigger>("workflow_dispatch");
   const [runner, setRunner] = useState("ubuntu-latest");
   const [command, setCommand] = useState('echo "Workflow ready"');
-  const path =
-    ".github/workflows/" +
+  const [filename, setFilename] = useState<string>();
+  const suggested =
     (name
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "workflow") +
-    ".yml";
+      .replace(/^-|-$/g, "") || "workflow") + ".yml";
+  const path = ".github/workflows/" + (filename ?? suggested);
   const jobs = starterJobs(starter, runner, command);
   const source = workflowYaml(name.trim(), trigger, jobs);
 
@@ -170,6 +179,17 @@ function WorkflowForm({
               maxLength={100}
               value={name}
               onChange={(e) => setName(e.currentTarget.value)}
+            />
+          </label>
+          <label>
+            Workflow file
+            <input
+              aria-label="Workflow filename"
+              value={filename ?? suggested}
+              required
+              pattern="[A-Za-z0-9_\-][A-Za-z0-9_.\-]*\.ya?ml"
+              maxLength={100}
+              onChange={(e) => setFilename(e.currentTarget.value)}
             />
           </label>
           <fieldset className="starter-options">
