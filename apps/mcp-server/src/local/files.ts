@@ -6,7 +6,7 @@ import {
   renameSync,
   type BigIntStats,
 } from "node:fs";
-import { open, realpath, unlink } from "node:fs/promises";
+import { open, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { z } from "zod";
@@ -26,17 +26,37 @@ function fileIdentity(stat: BigIntStats) {
     .join(":");
 }
 
+function directoryKey(path: string) {
+  const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory()) throw new Error("The directory is unavailable.");
+  return [stat.dev, stat.ino].join(":");
+}
+
 function directoryIdentity(root: string, directory: string) {
   if (realpathSync(directory) !== directory)
     throw new Error("The workflow directory contains a symbolic link.");
-  return [root, join(root, ".github"), directory]
-    .map((part) => {
-      const stat = lstatSync(part, { bigint: true });
-      if (!stat.isDirectory())
-        throw new Error("The workflow directory is unavailable.");
-      return `${stat.dev}:${stat.ino}`;
-    })
-    .join("/");
+  return [root, join(root, ".github"), directory].map(directoryKey).join("/");
+}
+
+function pinCheckout(workspace: string) {
+  let pinned: { root: string; identity: string } | undefined;
+  if (isAbsolute(workspace)) {
+    try {
+      const root = realpathSync(workspace);
+      pinned = { root, identity: directoryKey(root) };
+    } catch {
+      // Keep the local tools available to report an unpaired checkout.
+    }
+  }
+  return () => {
+    if (
+      !pinned ||
+      realpathSync(workspace) !== pinned.root ||
+      directoryKey(pinned.root) !== pinned.identity
+    )
+      throw new Error("The paired checkout changed. Pair it again.");
+    return pinned.root;
+  };
 }
 
 function readIdentity(stat: BigIntStats) {
@@ -46,14 +66,13 @@ function readIdentity(stat: BigIntStats) {
 }
 
 export function createLocalWorkflowFiles(workspace: string) {
+  const checkoutRoot = pinCheckout(workspace);
   const key = randomBytes(32);
   const writes = new Map<string, Promise<unknown>>();
 
   async function read(path: string) {
     localWorkflowPath.parse(path);
-    if (!isAbsolute(workspace))
-      throw new Error("Pair an absolute checkout path first.");
-    const root = await realpath(workspace);
+    const root = checkoutRoot();
     const file = join(root, path);
     const directory = dirname(file);
     const identity = directoryIdentity(root, directory);
@@ -80,6 +99,7 @@ export function createLocalWorkflowFiles(workspace: string) {
         throw new Error("Open a workflow file under 256 KiB.");
       if (
         readIdentity(await handle.stat({ bigint: true })) !== version ||
+        checkoutRoot() !== root ||
         directoryIdentity(root, directory) !== identity ||
         readIdentity(lstatSync(file, { bigint: true })) !== version
       )
@@ -120,6 +140,11 @@ export function createLocalWorkflowFiles(workspace: string) {
 
     const temporary = join(current.directory, `.daggler-${randomUUID()}.tmp`);
     try {
+      if (
+        checkoutRoot() !== current.root ||
+        directoryIdentity(current.root, current.directory) !== current.identity
+      )
+        throw new Error("The workflow directory changed. Refresh the file.");
       const handle = await open(temporary, "wx", 0o600);
       try {
         await handle.writeFile(bytes);
@@ -132,6 +157,7 @@ export function createLocalWorkflowFiles(workspace: string) {
       if (latest.fileVersion.etag !== ifMatch)
         return { outcome: "conflict" as const, snapshot: latest };
       if (
+        checkoutRoot() !== latest.root ||
         directoryIdentity(latest.root, latest.directory) !== latest.identity ||
         readIdentity(lstatSync(latest.file, { bigint: true })) !==
           latest.version
@@ -164,5 +190,5 @@ export function createLocalWorkflowFiles(workspace: string) {
       if (writes.get(path) === result) writes.delete(path);
     }
   }
-  return { read, save };
+  return { checkoutRoot, read, save };
 }

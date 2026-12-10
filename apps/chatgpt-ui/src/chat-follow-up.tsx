@@ -71,11 +71,14 @@ export function failureRepairPrompt(github?: GitHubView | null) {
   const conclusion =
     github.kind === "github-job-log" ? github.job.conclusion : run.conclusion;
   if (!hasFailureConclusion(conclusion)) return;
+  const failedSteps = job?.steps.filter(({ conclusion }) =>
+    hasFailureConclusion(conclusion),
+  );
+  const selectedStep =
+    github.kind === "github-job-log" ? github.log.stepNumber : null;
   const stepNumber =
-    github.kind === "github-job-log"
-      ? github.log.stepNumber
-      : job?.steps.find(({ conclusion }) => hasFailureConclusion(conclusion))
-          ?.number;
+    failedSteps?.find(({ number }) => number === selectedStep)?.number ??
+    failedSteps?.[0]?.number;
   const scope = job
     ? `, job ${job.id}${stepNumber ? `, step ${stepNumber}` : ""}`
     : "";

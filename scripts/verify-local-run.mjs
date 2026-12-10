@@ -215,7 +215,10 @@ try {
   await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
   const editor = app.getByRole("textbox", { name: "Workflow YAML" });
   await editor.waitFor();
-  const fix = app.getByRole("button", { name: "Fix with GPT", exact: true });
+  const fix = app.getByRole("button", {
+    name: "Fix and save with GPT",
+    exact: true,
+  });
   assert.equal(await fix.count(), 0);
 
   const broken = [

@@ -130,6 +130,16 @@ export function createMcpServer({
     },
   );
 
+  const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
+  const openWorkspace = async () => ({
+    content: [{ type: "text" as const, text: "Opened Daggler." }],
+    structuredContent: { kind: "workspace-home" },
+    _meta: {
+      githubAvailable: Boolean(auth),
+      privateDraftsAvailable: Boolean(drafts),
+    },
+  });
+
   registerAppTool(
     server,
     "open_daggler_workspace",
@@ -138,7 +148,7 @@ export function createMcpServer({
       description:
         "Open Daggler to browse an authorized GitHub repository, work with local workflow files, or create a workflow.",
       inputSchema: z.object({}),
-      outputSchema: z.object({ kind: z.literal("workspace-home") }),
+      outputSchema: workspaceHomeSchema,
       annotations: readOnly,
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
@@ -151,14 +161,24 @@ export function createMcpServer({
         }),
       },
     },
-    async () => ({
-      content: [{ type: "text", text: "Opened Daggler." }],
-      structuredContent: { kind: "workspace-home" },
+    openWorkspace,
+  );
+
+  // Older installed catalogs can still invoke this name.
+  registerAppTool(
+    server,
+    "open_example_workflow",
+    {
+      title: "Open Daggler",
+      description: "Open the current Daggler workspace from an existing link.",
+      inputSchema: z.object({}),
+      outputSchema: workspaceHomeSchema,
+      annotations: readOnly,
       _meta: {
-        githubAvailable: Boolean(auth),
-        privateDraftsAvailable: Boolean(drafts),
+        ui: { resourceUri: WORKFLOW_RESOURCE_URI, visibility: ["app"] },
       },
-    }),
+    },
+    openWorkspace,
   );
 
   registerAppTool(

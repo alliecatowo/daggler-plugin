@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -39,21 +39,22 @@ const unavailable = () => ({
 export function registerLocalCatalog(server: McpServer, workspace: string) {
   const files = createLocalWorkflowFiles(workspace);
   async function catalog(ref?: string) {
-    if (!isAbsolute(workspace)) throw new Error();
-    const root = await realpath(workspace);
-    const git = async (...args: string[]) =>
-      (
-        await exec(
-          "git",
-          ["--no-optional-locks", "--no-replace-objects", ...args],
-          {
-            cwd: root,
-            timeout: 4000,
-            maxBuffer: MAX_WORKFLOW_SOURCE_LENGTH + 4096,
-            encoding: "utf8",
-          },
-        )
-      ).stdout;
+    const root = files.checkoutRoot();
+    const git = async (...args: string[]) => {
+      files.checkoutRoot();
+      const { stdout } = await exec(
+        "git",
+        ["--no-optional-locks", "--no-replace-objects", ...args],
+        {
+          cwd: root,
+          timeout: 4000,
+          maxBuffer: MAX_WORKFLOW_SOURCE_LENGTH + 4096,
+          encoding: "utf8",
+        },
+      );
+      files.checkoutRoot();
+      return stdout;
+    };
     if ((await git("rev-parse", "--show-toplevel")).trim() !== root)
       throw new Error();
     const branch = (
@@ -97,8 +98,8 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
             .map((entry) => ".github/workflows/" + entry.name)
         : [];
     }
+    files.checkoutRoot();
     return {
-      root,
       git,
       branch: branch || null,
       branches,
@@ -196,10 +197,12 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     "save_local_workflow",
     {
       ...options,
-      title: "Save the paired workflow at its reviewed file version",
+      title: "Overwrite the paired workflow at its reviewed file version",
+      description:
+        "Replace the existing local workflow with the reviewed YAML. A newer file version requires a fresh review.",
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
       },
       inputSchema: z.strictObject({

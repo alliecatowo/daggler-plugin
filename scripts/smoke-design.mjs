@@ -47,6 +47,19 @@ try {
       .innerText(),
     /^Updated /,
   );
+  const build = runDetails.locator(".ci-job").filter({
+    has: app.getByText("Build", { exact: true }),
+  });
+  const steps = build.locator(".step-log-list");
+  const firstStep = steps.getByRole("button", { name: "Read log for Build" });
+  assert.equal(await steps.evaluate((details) => details.open), false);
+  await steps.locator("summary").press("Enter");
+  await firstStep.press("Enter");
+  await app.getByRole("region", { name: "Redacted log reader" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await firstStep.and(steps.locator("button:focus")).waitFor();
+  assert.equal(await steps.evaluate((details) => details.open), true);
+  await runDetails.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
   assert.equal(
     await runDetails

@@ -59,7 +59,16 @@ import {
 
 const embedded = window.parent !== window;
 const themePreferenceKey = "daggler:theme";
+const hostColorAliases = {
+  "--color-surface": "--color-background-primary",
+  "--color-surface-secondary": "--color-background-secondary",
+  "--color-surface-tertiary": "--color-background-tertiary",
+  "--color-text": "--color-text-primary",
+  "--color-border": "--color-border-primary",
+  "--color-border-subtle": "--color-border-secondary",
+} as const;
 type Theme = "light" | "dark";
+export type JobLogSelection = { jobId: number; stepNumber?: number };
 
 function initialTheme(): Theme {
   try {
@@ -76,7 +85,7 @@ type ViewerState =
   | { kind: "loading" }
   | { kind: "home"; githubAvailable: boolean }
   | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView }
+  | { kind: "github"; view: GitHubView; logReturn?: JobLogSelection }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "publish"; view: PublishView }
   | { kind: "error"; message: string; retry?: GitHubReadRequest };
@@ -253,8 +262,16 @@ export function useWorkflowHost() {
     }
 
     const applyHostContext = (context?: McpUiHostContext) => {
-      if (context?.styles?.variables)
-        applyHostStyleVariables(context.styles.variables);
+      const variables = context?.styles?.variables;
+      if (variables) {
+        applyHostStyleVariables(variables);
+        const { style } = document.documentElement;
+        for (const [sdkColor, hostColor] of Object.entries(hostColorAliases)) {
+          const value = variables[hostColor];
+          if (value !== undefined)
+            style.setProperty(sdkColor, value ? `var(${hostColor})` : "");
+        }
+      }
       if (context?.theme) {
         setTheme(context.theme);
       }
@@ -290,13 +307,19 @@ export function useWorkflowHost() {
         setState(interruptedReadView(retry));
         return;
       }
+      savePendingGitHubRead(
+        linkedRead ? { entrypoint: link, request: linkedRead } : undefined,
+      );
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
         if (disposed || id !== requestId.current) return;
         if (result._meta?.privateDraftsAvailable === true)
           setPrivateDraftsAvailable(true);
-        setState(toolView(result, linkedRead));
+        const next = toolView(result, linkedRead);
+        if (linkedRead && next.kind !== "error")
+          savePendingGitHubRead(undefined);
+        setState(next);
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
@@ -569,7 +592,26 @@ export function useWorkflowHost() {
         }
       }
     }
-    if (retainPrevious) history.current.push(state);
+    if (retainPrevious) {
+      if (state.kind === "github" && state.view.kind === "github-run") {
+        const { run, repository } = state.view;
+        const log =
+          retry?.name === "get_job_log" || retry?.name === "get_failed_job_log"
+            ? retry.arguments
+            : undefined;
+        const logReturn =
+          log &&
+          log.runId === run.id &&
+          log.attempt === run.attempt &&
+          log.owner === repository.owner &&
+          log.repo === repository.name
+            ? { jobId: log.jobId, stepNumber: log.stepNumber }
+            : undefined;
+        history.current.push({ ...state, logReturn });
+      } else {
+        history.current.push(state);
+      }
+    }
     savePendingGitHubRead(
       retry
         ? {

@@ -39,7 +39,15 @@ test("MCP opens the workspace and exposes file handling and static validation", 
   );
   assert(workspace);
   assert.equal(workspace.title, "Open Daggler");
-  assert(!tools.some((tool) => tool.name === "open_example_workflow"));
+  const compatibility = tools.find(
+    (tool) => tool.name === "open_example_workflow",
+  );
+  assert(compatibility);
+  assert.deepEqual(compatibility._meta?.ui, {
+    resourceUri: WORKFLOW_RESOURCE_URI,
+    visibility: ["app"],
+  });
+  assert.equal(compatibility._meta?.["openai/ui"], undefined);
   assert.equal(workspace.annotations?.readOnlyHint, true);
   assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
   assert.deepEqual(workspace._meta?.["openai/ui"], {
@@ -59,6 +67,11 @@ test("MCP opens the workspace and exposes file handling and static validation", 
     kind: "workspace-home",
   });
   assert.equal(workspaceResult._meta?.githubAvailable, false);
+  const compatibilityResult = await client.callTool({
+    name: compatibility.name,
+    arguments: {},
+  });
+  assert.deepEqual(compatibilityResult, workspaceResult);
   const inspection = inspectWorkflow(WORKFLOW_EXAMPLE);
 
   const resource = await client.readResource({ uri: WORKFLOW_RESOURCE_URI });
