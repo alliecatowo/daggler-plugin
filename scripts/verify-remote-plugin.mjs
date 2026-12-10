@@ -202,44 +202,48 @@ export async function verifyRemotePlugin({ origin, anonymous, events }) {
   try {
     await client.connect(transport, options);
     const { tools } = await client.listTools({}, options);
-    const example = tools.find(({ name }) => name === "open_example_workflow");
-    assert.ok(example, "The public example tool is missing");
-    assert.equal(example.annotations?.readOnlyHint, true);
-    const uri = example._meta?.ui?.resourceUri;
-    assert.equal(
-      typeof uri,
-      "string",
-      "The public example tool has no UI resource",
+    const workspace = tools.find(
+      ({ name }) => name === "open_daggler_workspace",
     );
+    assert.ok(workspace, "The public workspace tool is missing");
+    assert.equal(workspace.annotations?.readOnlyHint, true);
+    const uri = workspace._meta?.ui?.resourceUri;
+    assert.equal(typeof uri, "string", "The workspace tool has no UI resource");
 
     const { resources } = await client.listResources({}, options);
     assert.ok(
       resources.some(({ uri: resource }) => uri === resource),
-      "The example UI is not registered",
+      "The workspace UI is not registered",
     );
     const { contents } = await client.readResource({ uri }, options);
     assert.equal(contents[0]?.mimeType, "text/html;profile=mcp-app");
     assert.match(contents[0]?.text, /<html[ >]/);
 
     const result = await client.callTool(
-      { name: example.name, arguments: {} },
+      { name: workspace.name, arguments: {} },
       undefined,
       options,
     );
-    assert.equal(
-      result.isError,
+    assert.equal(result.isError, undefined, "The workspace did not open");
+    assert.deepEqual(result.structuredContent, { kind: "workspace-home" });
+
+    const validation = await client.callTool(
+      {
+        name: "validate_workflow",
+        arguments: {
+          source:
+            "name: Smoke\non: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ready\n",
+        },
+      },
       undefined,
-      "The public example tool returned an error",
+      options,
     );
-    assert.equal(result.structuredContent?.sourceKind, "example");
-    assert.equal(result.structuredContent?.inspection?.evidence, "static");
-    assert.ok(
-      result.structuredContent?.inspection?.jobs?.length,
-      "The example graph contains no jobs",
-    );
+    assert.equal(validation.isError, undefined);
+    assert.equal(validation.structuredContent?.evidence, "static");
+    assert.equal(validation.structuredContent?.jobs?.[0]?.id, "check");
 
     console.log(
-      `Verified public workflow example, static inspection, and MCP Apps resource at ${endpoint.href}`,
+      `Verified the public workspace, static inspection, and MCP Apps resource at ${endpoint.href}`,
     );
     if (anonymous) {
       assert.ok(

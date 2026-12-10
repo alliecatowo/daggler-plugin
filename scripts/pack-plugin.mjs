@@ -1,16 +1,29 @@
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const staging = join(root, "dist", "daggler");
+const output = process.argv[2] ? resolve(process.argv[2]) : join(root, "dist");
+if (
+  process.argv.length > 3 ||
+  (process.argv[2] && (await readdir(output)).length > 0)
+)
+  throw new Error("An alternate package output must be an empty directory.");
+const staging = join(output, "daggler");
 
 const serverSource = "apps/mcp-server/dist/stdio.js";
 const serverBundle = "apps/mcp-server/dist/stdio.mjs";
 const uiBundle = "apps/chatgpt-ui/dist/index.html";
-const archive = join(root, "dist", "daggler.zip");
+const archive = join(output, "daggler.zip");
 
 await rm(staging, { force: true, recursive: true });
 await rm(archive, { force: true });

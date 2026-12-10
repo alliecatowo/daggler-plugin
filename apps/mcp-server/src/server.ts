@@ -2,7 +2,6 @@ import { readFile } from "node:fs/promises";
 import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
-  WORKFLOW_EXAMPLE,
   workflowInspectionSchema,
 } from "@daggler/workflow";
 import {
@@ -73,7 +72,7 @@ export function createMcpServer({
     { name: "daggler", version: "0.1.0" },
     {
       instructions:
-        "Daggler inspects GitHub Actions workflow definitions. Example data is a fixture. " +
+        "Daggler inspects GitHub Actions workflow definitions. " +
         "Validation is static and provides no evidence of a GitHub run.",
     },
   );
@@ -131,24 +130,30 @@ export function createMcpServer({
     },
   );
 
+  const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
+  const openWorkspace = async () => ({
+    content: [{ type: "text" as const, text: "Opened Daggler." }],
+    structuredContent: { kind: "workspace-home" },
+    _meta: {
+      githubAvailable: Boolean(auth),
+      privateDraftsAvailable: Boolean(drafts),
+    },
+  });
+
   registerAppTool(
     server,
-    "open_example_workflow",
+    "open_daggler_workspace",
     {
-      title: "Open example workflow",
+      title: "Daggler",
       description:
-        "Open the workflow graph with a labeled example and static diagnostics. Useful for exploring Daggler without GitHub access.",
+        "Open Daggler to browse an authorized GitHub repository, work with local workflow files, or create a workflow.",
       inputSchema: z.object({}),
-      outputSchema: z.object({
-        sourceKind: z.literal("example"),
-        path: z.string(),
-        source: z.string(),
-        inspection: workflowInspectionSchema,
-      }),
+      outputSchema: workspaceHomeSchema,
       annotations: readOnly,
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
+          preferredModelDisplayMode: "fullscreen",
           entrypoints: [
             { type: "global", quickAction: newWorkflowShortcut },
             { type: "thread" },
@@ -156,26 +161,24 @@ export function createMcpServer({
         }),
       },
     },
-    async () => ({
-      content: [
-        {
-          type: "text",
-          text: "Opened an example GitHub Actions workflow with static diagnostics.",
-        },
-      ],
-      structuredContent: {
-        sourceKind: "example",
-        path: ".github/workflows/ci.yml",
-        source: WORKFLOW_EXAMPLE,
-        inspection: inspectWorkflow(WORKFLOW_EXAMPLE),
+    openWorkspace,
+  );
+
+  // Older installed catalogs can still invoke this name.
+  registerAppTool(
+    server,
+    "open_example_workflow",
+    {
+      title: "Open Daggler",
+      description: "Open the current Daggler workspace from an existing link.",
+      inputSchema: z.object({}),
+      outputSchema: workspaceHomeSchema,
+      annotations: readOnly,
+      _meta: {
+        ui: { resourceUri: WORKFLOW_RESOURCE_URI, visibility: ["app"] },
       },
-      ...(auth && {
-        _meta: {
-          githubAvailable: true,
-          privateDraftsAvailable: Boolean(drafts),
-        },
-      }),
-    }),
+    },
+    openWorkspace,
   );
 
   registerAppTool(

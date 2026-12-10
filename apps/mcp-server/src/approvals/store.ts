@@ -71,7 +71,7 @@ export class ApprovalStore<Target> {
       );
     if (changes !== 1)
       throw new Error(
-        "Review or let some of your pending sandbox approvals expire before preparing another action.",
+        "Review or let some of your pending GitHub approvals expire before preparing another action.",
       );
     return { approvalId, approvalToken, expires, target };
   }

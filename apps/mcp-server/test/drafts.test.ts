@@ -233,7 +233,7 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     assert.deepEqual(editTool._meta?.ui, { resourceUri: workflowResourceUri });
     const unauthorized = await client.callTool({
       name: "create_workflow_draft",
-      arguments: { example: true },
+      arguments: { source: WORKFLOW_EXAMPLE },
     });
     assert.equal(unauthorized.isError, true);
     assert.match(

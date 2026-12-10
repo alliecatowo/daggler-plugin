@@ -62,7 +62,7 @@ const publishedDispatch = {
   publicationApprovalId: publication.approvalId,
 };
 
-function provider() {
+function provider(repoName = repo.repo) {
   const calls: { path: string; method: string; body: unknown }[] = [];
   const state = {
     attempt: rerun.attempt,
@@ -80,6 +80,30 @@ function provider() {
     publishedRunSha: publishedSha,
     publishedRunAttempt: 1,
     publishedTag: false,
+    sameNameTag: false,
+    dispatchedRef: undefined as string | undefined,
+    manualSource: `name: CI
+on:
+  workflow_dispatch:
+    inputs:
+      profile:
+        type: choice
+        options: [smoke, full]
+        default: smoke
+      fresh:
+        type: boolean
+        default: false
+      repeat:
+        type: number
+        required: true
+      note:
+        type: string
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ready
+`,
     private: true,
   };
   const fetch = (async (input, init) => {
@@ -100,7 +124,11 @@ function provider() {
       "2026-03-10",
     );
     let response: Response;
-    switch (`${method} ${path}`) {
+    const providerPath = path.replace(
+      `/repos/acme/${repoName.toLowerCase()}`,
+      "/repos/acme/sandbox",
+    );
+    switch (`${method} ${providerPath}`) {
       case "GET /user/installations":
         response = Response.json({
           installations: [
@@ -119,7 +147,7 @@ function provider() {
             {
               id: policy.repositoryId,
               owner: { login: "Acme" },
-              name: "sandbox",
+              name: repoName,
             },
           ],
           total_count: 1,
@@ -151,6 +179,30 @@ function provider() {
           path: publishPath,
         });
         break;
+      case "GET /repos/acme/sandbox/git/ref/heads/demo":
+        response = Response.json({
+          ref: "refs/heads/demo",
+          object: { type: "commit", sha: state.revision },
+        });
+        break;
+      case "GET /repos/acme/sandbox/git/ref/tags/demo":
+        response = state.sameNameTag
+          ? Response.json({
+              ref: "refs/tags/demo",
+              object: { type: "commit", sha: state.revision },
+            })
+          : new Response(null, { status: 404 });
+        break;
+      case "GET /repos/acme/sandbox/contents/.github/workflows/ci.yml":
+        assert.equal(url.searchParams.get("ref"), state.revision);
+        response = Response.json({
+          path: ".github/workflows/ci.yml",
+          type: "file",
+          encoding: "base64",
+          content: Buffer.from(state.manualSource).toString("base64"),
+          size: Buffer.byteLength(state.manualSource),
+        });
+        break;
       case `GET /repos/acme/sandbox/git/ref/tags/${publishBranch}`:
         response = state.publishedTag
           ? Response.json({ ref: "refs/tags/" + publishBranch })
@@ -170,7 +222,7 @@ function provider() {
           repository: { id: policy.repositoryId },
           head_repository: { id: state.originRepo },
           workflow_id: policy.workflowId,
-          head_branch: publishBranch,
+          head_branch: state.dispatchedRef ?? publishBranch,
           head_sha: state.publishedRunSha,
         });
         break;
@@ -199,6 +251,7 @@ function provider() {
         response = new Response(null, { status: state.rerunStatus });
         break;
       case "POST /repos/acme/sandbox/actions/workflows/155/dispatches":
+        state.dispatchedRef = JSON.parse(String(init?.body)).ref;
         response =
           state.dispatchStatus === 200
             ? Response.json({ workflow_run_id: 815 })
@@ -333,22 +386,11 @@ test("published dispatch requires an owned exact receipt and independent approva
   });
 });
 
-test("disabled without a sandbox config; rejects off-target runs, arbitrary inputs and read-only accounts", async (context) => {
-  assert.equal(
-    createSandboxRunActions({
-      allowlist: parseSandboxRunAllowlist(undefined),
-      databasePath: ":memory:",
-    }),
-    undefined,
-  );
+test("preserves configured dispatch limits and rejects read-only or fork reruns", async (context) => {
   assert.throws(() =>
     parseSandboxRunAllowlist(JSON.stringify([policy, policy])),
   );
   const { actions, state, calls, writes } = setup(context);
-  await assert.rejects(
-    actions.prepare(auth, { ...rerun, repo: "production" }),
-    /outside the configured sandbox/,
-  );
   await assert.rejects(
     actions.prepare(auth, { ...dispatch, ref: "production" }),
     /not approved for sandbox dispatch/,
@@ -373,7 +415,7 @@ test("disabled without a sandbox config; rejects off-target runs, arbitrary inpu
   state.originRepo = 875;
   await assert.rejects(
     actions.prepare(auth, rerun),
-    /original run does not match/,
+    /could not verify the original run/,
   );
   assert.deepEqual(writes(), []);
 });
@@ -648,4 +690,124 @@ test("rerun a selected exact failed job using the job endpoint and one-use appro
     actions.confirm(auth, approved.approvalToken),
     /expired|used/,
   );
+});
+
+test("ordinary repository reruns require live permission and the exact failed job without an allowlist", async (context) => {
+  const api = provider("ordinary-ci");
+  const actions = createSandboxRunActions({
+    databasePath: ":memory:",
+    allowlist: [],
+    fetch: api.fetch,
+  });
+  context.after(() => actions.close());
+  const request = { ...rerun, repo: "ordinary-ci", jobId: 123 };
+
+  api.state.actionsPermission = "read";
+  await assert.rejects(actions.prepare(auth, request), /not available/);
+  api.state.actionsPermission = "write";
+  api.state.userCanPush = false;
+  await assert.rejects(actions.prepare(auth, request), /cannot run Actions/);
+  api.state.userCanPush = true;
+  await assert.rejects(
+    actions.prepare(auth, { ...request, jobId: 456 }),
+    /did not verify a failed job/,
+  );
+
+  const stale = await actions.prepare(auth, request);
+  api.state.attempt++;
+  await assert.rejects(
+    actions.confirm(auth, stale.approvalToken),
+    /no longer the latest/,
+  );
+  api.state.attempt--;
+  const lostWrite = await actions.prepare(auth, request);
+  api.state.userCanPush = false;
+  await assert.rejects(
+    actions.confirm(auth, lostWrite.approvalToken),
+    /cannot run Actions/,
+  );
+  api.state.userCanPush = true;
+  const approved = await actions.prepare(auth, request);
+  assert.deepEqual(api.writes(), []);
+  assert.equal(approved.preview.target.headSha, sha);
+  assert.equal(
+    (await actions.confirm(auth, approved.approvalToken)).status,
+    "accepted",
+  );
+  assert.deepEqual(
+    api.writes().map(({ path }) => path),
+    ["/repos/acme/ordinary-ci/actions/jobs/123/rerun"],
+  );
+});
+
+test("ordinary workflow dispatch rechecks a declared branch, inputs, and commit before posting", async (context) => {
+  const api = provider("ordinary-ci");
+  const actions = createSandboxRunActions({
+    databasePath: ":memory:",
+    allowlist: [],
+    fetch: api.fetch,
+  });
+  context.after(() => actions.close());
+  const request = {
+    ...dispatch,
+    repo: "ordinary-ci",
+    ref: "refs/heads/demo",
+    inputs: { profile: "full", fresh: true, repeat: 2, note: "reviewed" },
+  };
+  await assert.rejects(
+    actions.prepare(auth, { ...request, inputs: { invented: "argument" } }),
+    /not declared/,
+  );
+  await assert.rejects(
+    actions.prepare(auth, { ...request, inputs: { repeat: "2" } }),
+    /declared type/,
+  );
+  await assert.rejects(
+    actions.prepare(auth, { ...request, inputs: {} }),
+    /required workflow input/,
+  );
+  api.state.sameNameTag = true;
+  await assert.rejects(
+    actions.prepare(auth, request),
+    /branch and a tag share/,
+  );
+  api.state.sameNameTag = false;
+
+  const before = await actions.prepare(auth, request);
+  api.state.revision = "b".repeat(40);
+  await assert.rejects(
+    actions.confirm(auth, before.approvalToken),
+    /target changed after review/,
+  );
+  api.state.revision = sha;
+
+  const approval = await actions.prepare(auth, request);
+  assert.equal(approval.preview.target.action, "dispatch");
+  assert.deepEqual(approval.preview.target.inputs, request.inputs);
+  assert.equal(approval.preview.target.ref, "refs/heads/demo");
+  assert.equal(approval.preview.target.headSha, sha);
+  assert.deepEqual(api.writes(), []);
+
+  api.state.publishedRunSha = sha;
+  const receipt = await actions.confirm(auth, approval.approvalToken);
+  assert.equal(receipt.status, "accepted");
+  assert.equal(receipt.attempt, 1);
+  assert.equal(receipt.runId, 815);
+  assert.deepEqual(
+    api.writes().map(({ path, body }) => [path, body]),
+    [
+      [
+        "/repos/acme/ordinary-ci/actions/workflows/155/dispatches",
+        { ref: "demo", inputs: request.inputs },
+      ],
+    ],
+  );
+
+  api.state.dispatchStatus = 204;
+  const accepted = await actions.prepare(auth, request);
+  const unverified = await actions.confirm(auth, accepted.approvalToken);
+  assert.equal(unverified.status, "accepted");
+  assert.equal(unverified.runId, null);
+  assert.equal(unverified.attempt, undefined);
+  assert.match(unverified.message, /Match the resulting run and commit/);
 });

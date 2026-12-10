@@ -93,6 +93,7 @@ const server = createServer(async (request, response) => {
         metadata: "read",
         contents: "read",
         checks: "read",
+        pull_requests: "read",
       },
     };
     response.writeHead(200, {

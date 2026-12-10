@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const root = fileURLToPath(new URL("../dist/daggler/", import.meta.url));
+const root = process.argv[2]
+  ? resolve(process.argv[2])
+  : fileURLToPath(new URL("../dist/daggler/", import.meta.url));
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["apps/mcp-server/dist/stdio.mjs"],
@@ -16,12 +19,21 @@ try {
   const options = { timeout: 10_000 };
   await client.connect(transport, options);
   const { tools } = await client.listTools({}, options);
-  const example = tools.find(({ name }) => name === "open_example_workflow");
-  assert.ok(example, "Example tool was not registered");
-  assert.equal(example.annotations?.readOnlyHint, true);
+  const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
+  assert.ok(workspace, "Workspace tool was not registered");
+  const compatibility = tools.find(
+    ({ name }) => name === "open_example_workflow",
+  );
+  assert.ok(compatibility, "Workspace compatibility alias was not registered");
+  assert.equal(workspace.annotations?.readOnlyHint, true);
 
-  const uri = example._meta?.ui?.resourceUri;
-  assert.equal(typeof uri, "string", "Example tool has no MCP Apps resource");
+  const uri = workspace._meta?.ui?.resourceUri;
+  assert.equal(typeof uri, "string", "Workspace tool has no MCP Apps resource");
+  assert.deepEqual(compatibility._meta?.ui, {
+    resourceUri: uri,
+    visibility: ["app"],
+  });
+  assert.equal(compatibility._meta?.["openai/ui"], undefined);
   const { resources } = await client.listResources({}, options);
   assert.ok(resources.some((resource) => resource.uri === uri));
   const { contents } = await client.readResource({ uri }, options);
@@ -29,14 +41,20 @@ try {
   assert.match(contents[0]?.text, /<html[ >]/);
 
   const result = await client.callTool(
-    { name: example.name },
+    { name: workspace.name },
     undefined,
     options,
   );
   assert.equal(result.isError, undefined);
-  assert.ok(result.structuredContent, "Example returned no UI data");
+  assert.deepEqual(result.structuredContent, { kind: "workspace-home" });
+  const legacyResult = await client.callTool(
+    { name: compatibility.name },
+    undefined,
+    options,
+  );
+  assert.deepEqual(legacyResult, result);
   console.log(
-    "Packaged MCP server exposes the example tool and its HTML resource.",
+    "Packaged MCP server exposes the workspace tool and its HTML resource.",
   );
 } finally {
   await client.close();

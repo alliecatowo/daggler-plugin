@@ -22,6 +22,8 @@ import {
   repositoryWorkflowInput,
   repositoryBranchesInput,
   repositoryBranchesSchema,
+  repositoryPullRequestsInput,
+  repositoryPullRequestsSchema,
   repositoryWorkflowOriginSchema,
   repositoryWorkflowPath,
   runDetailsSchema,
@@ -367,6 +369,30 @@ export function registerGitHubTools(
         return message(
           `GitHub returned ${branches.branches.length} branches.`,
           branches,
+        );
+      }),
+  );
+  registerAppTool(
+    server,
+    "list_repository_pull_requests",
+    {
+      title: "List open repository pull requests",
+      description:
+        "List open pull request numbers and titles for the selected authorized repository.",
+      inputSchema: repositoryPullRequestsInput,
+      outputSchema: repositoryPullRequestsSchema,
+      annotations: readOnly,
+      _meta: {
+        ...cardMetadata,
+        ui: { ...cardMetadata.ui, visibility: ["app"] },
+      },
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const page = await github.listPullRequests(input);
+        return message(
+          `GitHub returned ${page.pullRequests.length} open pull requests.`,
+          page,
         );
       }),
   );

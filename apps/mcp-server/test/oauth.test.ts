@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createDagglerAuth } from "../src/auth/index.ts";
 import type { SandboxRunPolicy } from "../src/run-actions/policy.ts";
+import { AuthStore, now, opaque } from "../src/auth/storage.ts";
 
 test("OAuth links the GitHub user through consent and PKCE and keeps GitHub credentials server-side", async (context) => {
   const temporary = await mkdtemp(join(tmpdir(), "daggler-oauth-"));
@@ -105,13 +106,13 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.equal(metadata.issuer, issuer);
   assert.equal(metadata.authorization_response_iss_parameter_supported, true);
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
-  assert.deepEqual(metadata.scopes_supported, ["ci:read"]);
+  assert.deepEqual(metadata.scopes_supported, ["ci:read", "ci:run"]);
   const protectedResource = await fetch(active.resourceMetadataUrl).then((r) =>
     r.json(),
   );
   assert.equal(protectedResource.resource, resource);
   assert.deepEqual(protectedResource.authorization_servers, [issuer]);
-  assert.deepEqual(protectedResource.scopes_supported, ["ci:read"]);
+  assert.deepEqual(protectedResource.scopes_supported, ["ci:read", "ci:run"]);
 
   function register(redirect: string, scope?: string) {
     return fetch(metadata.registration_endpoint, {
@@ -125,7 +126,8 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
     });
   }
   assert.equal((await register("https://local.example/callback")).status, 400);
-  assert.equal((await register(secureRedirect, "ci:run")).status, 400);
+  assert.equal((await register(secureRedirect, "ci:run")).status, 201);
+  assert.equal((await register(secureRedirect, "ci:publish")).status, 400);
   const registered = await register(secureRedirect);
   assert.equal(registered.status, 201);
   const { client_id: clientId } = await registered.json();
@@ -280,7 +282,44 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.equal(bytes.includes(githubRefreshToken), false);
 
   await context.test(
-    "optional sandbox scope requires explicit consent and resists scope expansion",
+    "legacy run grants keep reads without gaining repository-wide write consent",
+    async () => {
+      const store = new AuthStore(databasePath, encryptionKey);
+      const connectionId = opaque();
+      const legacyAccessToken = opaque();
+      const legacyRunOnlyToken = opaque();
+      const expires = now() + 600;
+      const legacyGrant = {
+        clientId,
+        connectionId,
+        scopes: ["ci:read", "ci:run"],
+        sandboxPolicyFingerprint: "legacy-policy",
+      };
+      try {
+        store.set("connection", connectionId, identity, expires);
+        store.set("access", legacyAccessToken, legacyGrant, expires);
+        store.set(
+          "access",
+          legacyRunOnlyToken,
+          { ...legacyGrant, scopes: ["ci:run"] },
+          expires,
+        );
+      } finally {
+        store.close();
+      }
+      const verified = await active.verifyAccessToken(legacyAccessToken);
+      assert.deepEqual(verified.scopes, ["ci:read"]);
+      assert.deepEqual(await active.githubIdentity(verified), identity);
+      assert.equal(await active.githubRunIdentity(verified), undefined);
+      await assert.rejects(
+        active.verifyAccessToken(legacyRunOnlyToken),
+        /invalid or expired/,
+      );
+    },
+  );
+
+  await context.test(
+    "GitHub Actions run permission requires explicit consent and resists scope expansion",
     async () => {
       const policy: SandboxRunPolicy = {
         owner: "example",
@@ -388,7 +427,7 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
 
       const defaultGrant = await link(bothScopesClient.client_id);
       assert.equal(defaultGrant.tokens.scope, "ci:read");
-      assert.doesNotMatch(defaultGrant.review, /Approved sandbox runs/);
+      assert.doesNotMatch(defaultGrant.review, /GitHub Actions run approvals/);
       const upgrade = await refresh(
         defaultGrant.tokens.refresh_token,
         bothScopesClient.client_id,
@@ -407,14 +446,11 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
       );
       const runGrant = await link(runOnlyClient.client_id, "ci:run");
       assert.equal(runGrant.tokens.scope, "ci:run");
-      assert.match(
-        runGrant.review,
-        /repositories, workflows, refs, and reviewed commits/,
-      );
-      assert.match(runGrant.review, /configured choices/);
+      assert.match(runGrant.review, /installed GitHub App have write access/);
+      assert.match(runGrant.review, /reruns and manual runs/);
       assert.doesNotMatch(runGrant.review, /example\/test-workflows/);
       assert.doesNotMatch(runGrant.review, new RegExp(policy.headSha));
-      assert.match(runGrant.review, /separate approval/);
+      assert.match(runGrant.review, /separate confirmation/);
       assert.doesNotMatch(
         runGrant.review,
         /read workflows, runs, and job logs/,

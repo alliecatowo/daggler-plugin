@@ -82,11 +82,18 @@ try {
   await client.connect(transport);
   const { tools } = await client.listTools();
   const branch = git("symbolic-ref", "--short", "HEAD").trim();
+  git(
+    "remote",
+    "add",
+    "origin",
+    "https://sample@github.com/acme/workflow-checks.git",
+  );
   git("update-ref", "refs/remotes/origin/qa", revision);
   const catalog = await client.callTool({
     name: "list_local_workflows",
     arguments: {},
   });
+  assert.equal(catalog.structuredContent.repository, "acme/workflow-checks");
   assert.equal(catalog.structuredContent.branch, branch);
   assert.ok(
     catalog.structuredContent.branches.includes("refs/remotes/origin/qa"),
@@ -111,6 +118,24 @@ try {
     arguments: { file },
   });
   assert.equal(entrypoint.isError, undefined);
+  const homeResult = await client.callTool({
+    name: "open_daggler_workspace",
+    arguments: {},
+  });
+  assert.equal(homeResult.structuredContent.kind, "workspace-home");
+  const generatedPath = ".github/workflows/guided-check.yml";
+  const generatedSource = source
+    .replace("Project checks", "Guided check")
+    .replace("workflow_dispatch", "push");
+  const generated = await client.callTool({
+    name: "open_workflow_builder",
+    arguments: { path: generatedPath, source: generatedSource },
+  });
+  assert.equal(generated.structuredContent.view, "source");
+  assert.equal(generated._meta.workflowDocument.source, generatedSource);
+  await assert.rejects(readFile(join(fixture, generatedPath)), {
+    code: "ENOENT",
+  });
 
   const host = `<!doctype html>
 <title>Daggler local run QA host</title>
@@ -118,22 +143,38 @@ try {
 <script>
   const frame = document.querySelector("iframe").contentWindow;
   const send = (message) => frame.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
+  window.repairMessages = [];
   addEventListener("message", async ({ origin, source: sender, data: { id, method, params } }) => {
     if (origin !== location.origin || sender !== frame) return;
     if (method === "ui/initialize") {
       send({ id, result: {
         protocolVersion: params.protocolVersion,
         hostInfo: { name: "Daggler QA", version: "1.0.0" },
-        hostCapabilities: { serverResources: {}, experimental: { "openai/resource": {} } },
+        hostCapabilities: {
+          serverResources: {},
+          message: { text: {} },
+          experimental: { "openai/resource": {}, "openai/message": {} },
+        },
         hostContext: { theme: "dark", displayMode: "inline", availableDisplayModes: ["inline"] },
       } });
     }
     if (method === "ui/notifications/initialized") {
-      send({ method: "ui/notifications/tool-input", params: { arguments: { file: ${JSON.stringify(file)} } } });
-      send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(entrypoint)} });
+      const scene = new URL(location.href).searchParams;
+      if (scene.has("generated")) {
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(generated)} });
+      } else if (scene.has("home")) {
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(homeResult)} });
+      } else {
+        send({ method: "ui/notifications/tool-input", params: { arguments: { file: ${JSON.stringify(file)} } } });
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(entrypoint)} });
+      }
     }
     if (method === "resources/read" && params.uri === ${JSON.stringify(uri)}) {
       send({ id, result: { contents: [{ uri: ${JSON.stringify(uri)}, text: ${JSON.stringify(source)}, _meta: { "openai/resource": { writable: false } } }] } });
+    }
+    if (method === "ui/message") {
+      window.repairMessages.push(params);
+      send({ id, result: {} });
     }
     if (method === "tools/call") {
       const result = await window.callPackagedTool(params);
@@ -142,9 +183,10 @@ try {
   });
 </script>`;
   hostServer = createServer((request, response) => {
-    if (request.url === "/" || request.url === "/widget") {
+    const { pathname } = new URL(request.url, "http://localhost");
+    if (pathname === "/" || pathname === "/widget") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(request.url === "/widget" ? widget : host);
+      response.end(pathname === "/widget" ? widget : host);
     } else {
       response.writeHead(404).end();
     }
@@ -163,7 +205,8 @@ try {
     calls.push(params.name);
     return client.callTool(params);
   });
-  await page.goto(`http://127.0.0.1:${hostServer.address().port}/`);
+  const hostUrl = `http://127.0.0.1:${hostServer.address().port}/`;
+  await page.goto(hostUrl);
   const app = page.frameLocator('iframe[title="Daggler widget"]');
   await app.getByRole("button", { name: "Run", exact: true }).click();
   await app.getByRole("button", { name: /^Run locally/ }).click();
@@ -184,14 +227,34 @@ try {
   assert.match(output, /Job succeeded/);
   assert.equal(calls.filter((name) => name === "execute_local_run").length, 1);
   assert.ok(calls.includes("get_local_run"));
+  await page.goto(hostUrl + "?home");
+  const checkout = app.getByRole("region", { name: "Paired checkout" });
+  await checkout
+    .getByRole("heading", { name: "acme/workflow-checks" })
+    .waitFor();
+  await checkout
+    .getByText(`Local checkout · ${branch}`, { exact: true })
+    .waitFor();
+  await checkout
+    .getByRole("button", { name: "project-checks.yml", exact: true })
+    .waitFor();
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
   const form = app.getByRole("dialog");
   await form.getByLabel("Workflow filename").fill("paired-new.yml");
   await form
-    .getByRole("button", { name: "Create workflow", exact: true })
+    .getByRole("button", { name: "Review workflow", exact: true })
     .click();
-  await app.getByRole("button", { name: "YAML", exact: true }).click();
-  await app.getByRole("button", { name: "Create file", exact: true }).click();
+  const createFile = app.getByRole("button", {
+    name: "Create file",
+    exact: true,
+  });
+  await createFile.waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  const pending = app.getByRole("region", { name: "Unsaved workflow" });
+  await pending.getByRole("heading", { name: "paired-new.yml" }).waitFor();
+  assert.ok(!calls.includes("create_local_workflow_file"));
+  await pending.getByRole("button", { name: "Continue editing" }).click();
+  await createFile.click();
   await app
     .getByRole("alert")
     .filter({ hasText: "Created .github/workflows/paired-new.yml" })
@@ -200,6 +263,81 @@ try {
     await readFile(join(fixture, ".github/workflows/paired-new.yml"), "utf8"),
     /Workflow ready/,
   );
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await checkout
+    .getByRole("button", { name: "paired-new.yml", exact: true })
+    .waitFor();
+  assert.equal(await pending.count(), 0);
+  await checkout
+    .getByRole("button", { name: "project-checks.yml", exact: true })
+    .click();
+  await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
+  const editor = app.getByRole("textbox", { name: "Workflow YAML" });
+  await editor.waitFor();
+  const fix = app.getByRole("button", {
+    name: "Fix and save with GPT",
+    exact: true,
+  });
+  assert.equal(await fix.count(), 0);
+
+  const broken = [
+    source.trimEnd(),
+    "  report:",
+    "    name: Report",
+    "    needs: missing",
+    "    runs-on: ubuntu-latest",
+    "    steps: [{run: echo report}]",
+    "",
+  ].join("\n");
+  const workingFile = join(fixture, path);
+  const finding = app
+    .getByRole("group", { name: "Current lint finding" })
+    .getByText(/unknown prerequisite/);
+  await editor.fill(broken);
+  await finding.waitFor();
+  assert.equal(await fix.count(), 0);
+  assert.equal(await readFile(workingFile, "utf8"), source);
+  await editor.fill(source);
+  await finding.waitFor({ state: "hidden" });
+
+  await writeFile(workingFile, broken);
+  await finding.waitFor();
+  await fix.click();
+  await app.getByText("Follow-up sent to chat.", { exact: true }).waitFor();
+  const messages = await page.evaluate(() => window.repairMessages);
+  assert.equal(messages.length, 1);
+  const [message] = messages;
+  assert.equal(message.role, "user");
+  assert.deepEqual(message._meta["openai/message"], {
+    target: "active",
+    send: true,
+  });
+  assert.match(
+    message.content[0].text,
+    /^Fix the saved GitHub Actions workflow/,
+  );
+  assert.ok(message.content[0].text.includes(workingFile));
+  assert.equal(await readFile(workingFile, "utf8"), broken);
+  assert.equal(calls.includes("save_local_workflow"), false);
+  assert.equal(
+    calls.some((name) => /^create_.*draft$/.test(name)),
+    false,
+  );
+
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  await app.getByRole("group", { name: "Inspect Report job" }).waitFor();
+  const edge = app.getByLabel("Dependency from check to report", {
+    exact: true,
+  });
+  assert.equal(await edge.count(), 0);
+  await writeFile(
+    workingFile,
+    broken.replace("needs: missing", "needs: check"),
+  );
+  await fix.waitFor({ state: "hidden" });
+  await edge.waitFor({ state: "visible" });
+  assert.ok(calls.includes("read_local_workflow"));
+
   const picker = app.locator(".local-file-picker");
   await picker.locator("summary").click();
   await picker.getByLabel("Branch").selectOption("refs/remotes/origin/qa");
@@ -210,9 +348,31 @@ try {
     await app.getByRole("button", { name: /^Run locally/ }).isDisabled(),
     true,
   );
+  await page.goto(hostUrl + "?generated");
+  await app.getByRole("heading", { name: "guided-check.yml" }).waitFor();
+  const proposed = app.getByRole("textbox", { name: "Workflow YAML" });
+  assert.match(await proposed.textContent(), /on: push/);
+  const revisedSource = generatedSource
+    .replace("on: push", "on: pull_request")
+    .replace("Workflow ready", "Reviewed command");
+  await proposed.fill(revisedSource);
+  await assert.rejects(readFile(join(fixture, generatedPath)), {
+    code: "ENOENT",
+  });
+  await app
+    .getByRole("button", { name: "Create file", exact: true })
+    .press("Enter");
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Created " + generatedPath })
+    .waitFor();
+  assert.equal(
+    await readFile(join(fixture, generatedPath), "utf8"),
+    revisedSource,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio browsed local and origin refs, ran the reviewed starter through act/Docker, and created a new workflow file from the widget.",
+    "Packaged stdio ran through act/Docker, verified paired file repair and live graph updates, and saved the edited generated workflow only after approval.",
   );
 } finally {
   await browser?.close();

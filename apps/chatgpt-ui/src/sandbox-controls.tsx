@@ -108,7 +108,7 @@ export function SandboxRunControls({
             })
           }
         >
-          Review rerun
+          Review workflow rerun
         </Button>
       )}
       {dispatch && (

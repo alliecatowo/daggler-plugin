@@ -349,6 +349,11 @@ const hostHtml = `<!doctype html>
   let preparedPublishedDispatch = false;
   window.revealPublishedRun = () => { publishedRunAvailable = true; };
   const github = query.has("github");
+  const workspaceHome = {
+    content: [],
+    structuredContent: {kind: "workspace-home"},
+    _meta: {githubAvailable: github}
+  };
   const recoverGitHub = query.has("recoverGitHub");
   let authorized = false;
   if (recoverGitHub) frame.src = "/widget?widgetState";
@@ -418,7 +423,8 @@ const hostHtml = `<!doctype html>
           ? currentDraft
           : query.has("approval") ? ${JSON.stringify(approval)}
           : query.has("publish") ? ${JSON.stringify(publishReview)}
-          : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
+          : github ? workspaceHome
+          : {content: [], structuredContent: fixture});
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -499,8 +505,8 @@ const hostHtml = `<!doctype html>
         : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
       send({id, result: {content: [], structuredContent: result}});
     }
-    if (method === "tools/call" && params.name === "open_example_workflow") {
-      send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
+    if (method === "tools/call" && params.name === "open_daggler_workspace") {
+      send({id, result: workspaceHome});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -650,6 +656,18 @@ try {
     (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
   await yaml.click();
   await editableYaml.locator(".yaml-key").first().waitFor();
+  const yamlValue = editableYaml
+    .locator(".yaml-string")
+    .getByText("Pull request checks", { exact: true });
+  assert.ok(
+    await yamlValue.evaluate((value) => {
+      const editor = value.closest(".cm-content");
+      return (
+        editor &&
+        getComputedStyle(value).color !== getComputedStyle(editor).color
+      );
+    }),
+  );
   assert.match(await editorText(), /name: Pull request checks/);
 
   await blocks.press("Enter");
@@ -830,8 +848,17 @@ try {
   await workspace.getByRole("button", { name: "Graph", exact: true }).click();
   assert.equal(await buildJob.count(), 0);
 
+  await page.goto(`${url}/widget`);
+  const localHome = page.getByRole("region", { name: "Local workflows" });
+  await localHome.getByText(/No paired checkout/).waitFor();
+  await localHome.getByRole("button", { name: "Open YAML" }).waitFor();
+
   await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
-  const browseGitHub = app.getByRole("button", { name: "Browse GitHub" });
+  const githubHome = app.getByRole("region", { name: "GitHub Actions" });
+  await githubHome.getByRole("heading", { name: "GitHub Actions" }).waitFor();
+  const browseGitHub = githubHome.getByRole("button", {
+    name: "Browse GitHub",
+  });
   await browseGitHub.click();
   await app
     .getByRole("alert")
@@ -950,11 +977,6 @@ try {
       .filter({ hasText: "Retry your previous GitHub read" })
       .waitFor();
     assert.deepEqual(await githubToolCalls(), [...initialCalls, exactRead]);
-    await app
-      .getByRole("button", { name: "View example", exact: true })
-      .click();
-    await app.getByRole("heading", { name: "ci.yml" }).waitFor();
-    await app.getByRole("button", { name: "Back", exact: true }).click();
     await retryRead.click();
     await app
       .getByRole("region", { name: "Run details" })
@@ -1022,13 +1044,15 @@ try {
   });
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
-  const exampleHeading = app.getByRole("heading", {
-    name: "ci.yml",
+  const homeHeading = app.getByRole("heading", {
+    name: "Daggler",
+    exact: true,
   });
-  await exampleHeading.waitFor();
+  const openHome = { name: "open_daggler_workspace", arguments: {} };
+  await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
   await page.reload();
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
 
   await page.evaluate(() => window.openAppPath("/unknown"));
@@ -1036,27 +1060,26 @@ try {
     .getByRole("alert")
     .getByText("This Daggler link is invalid.")
     .waitFor();
-  await app.getByRole("button", { name: "View example" }).click();
-  await exampleHeading.waitFor();
-  assert.deepEqual(await githubToolCalls(), []);
+  await app
+    .getByRole("button", { name: "Back to workflows", exact: true })
+    .click();
+  await homeHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), [openHome]);
 
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await otherRuns.waitFor();
-  assert.deepEqual(await githubToolCalls(), [linkedOther]);
+  assert.deepEqual(await githubToolCalls(), [openHome, linkedOther]);
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
-  assert.deepEqual(await githubToolCalls(), [
-    linkedOther,
-    { name: "open_example_workflow", arguments: {} },
-  ]);
+  await homeHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), [openHome, linkedOther, openHome]);
 
   // A delayed repository result must not overwrite a newer navigation.
   await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await page.waitForFunction(() => typeof window.releaseRuns === "function");
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   await page.evaluate(() => window.releaseRuns());
   await app
     .locator("body")
@@ -1066,7 +1089,7 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         ),
     );
-  assert.ok(await exampleHeading.isVisible());
+  assert.ok(await homeHeading.isVisible());
   assert.equal(await otherRuns.count(), 0);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
@@ -1695,10 +1718,10 @@ try {
 
   await page.goto(`${url}/?approval`);
   const approvalReview = app.getByRole("region", {
-    name: "Approve sandbox action",
+    name: "Review GitHub Actions rerun",
   });
   await approvalReview
-    .getByRole("heading", { name: "Rerun sandbox workflow" })
+    .getByRole("heading", { name: "Rerun GitHub Actions workflow" })
     .waitFor();
   await approvalReview.getByText("89 · attempt 2").waitFor();
   await approvalReview
@@ -1844,14 +1867,26 @@ try {
   await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
   await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();
   await newWorkflow.getByLabel("Trigger").selectOption("pull_request");
+  await newWorkflow.getByLabel("Runner").selectOption("windows-latest");
+  await newWorkflow.getByLabel("Test command").fill("npm run test:ci");
+  await newWorkflow.getByLabel("Lint command").fill("npm run lint:ci");
   const starterYaml = await newWorkflow
     .getByLabel("Generated workflow YAML")
     .innerText();
   assert.match(starterYaml, /on: pull_request/);
   assert.match(starterYaml, /lint:[\s\S]*test:/);
-  await newWorkflow.getByRole("button", { name: "Create workflow" }).click();
+  assert.match(starterYaml, /runs-on: windows-latest/);
+  assert.match(starterYaml, /run: npm run test:ci/);
+  assert.match(starterYaml, /run: npm run lint:ci/);
+  await newWorkflow
+    .getByRole("button", { name: "Review workflow" })
+    .press("Enter");
   await app.getByRole("heading", { name: "frontend-checks.yml" }).waitFor();
   await app.getByRole("group", { name: "Inspect Test job" }).click();
+  await app
+    .getByRole("complementary", { name: "Job details" })
+    .getByText("windows-latest", { exact: true })
+    .waitFor();
   await app.getByRole("button", { name: "Add step block" }).click();
   const newBlock = app.getByRole("form", { name: "Add step block" });
   await newBlock.getByLabel("Step name").fill("Summarize");

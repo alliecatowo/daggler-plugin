@@ -17,6 +17,10 @@ Use a Render Node web service with the repository root as the build directory, N
 | `DAGGLER_OAUTH_REDIRECT_URIS`   | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                                     |
 | `DAGGLER_EVENT_CALLBACK_HOSTS`  | Optional comma-separated exact HTTPS callback hostnames. The defaults include OpenAI’s native event receiver at `connectors.api.openai.com`. |
 
+After CI passes, compare the `commit` from `/healthz` with the reviewed GitHub commit. This value comes from Render's `RENDER_GIT_COMMIT`. A healthy service can still be running a previous build.
+
+For public MCP submission, set `DAGGLER_OPENAI_APPS_CHALLENGE` to the exact text from the Platform portal and deploy it on the selected MCP origin. The service returns that text at `/.well-known/openai-apps-challenge`. Verify the domain in Platform before scanning the released tools.
+
 For the anonymous preview, configure the origin and leave all four OAuth credential and storage variables unset. Enable them together when the GitHub App is ready.
 
 ### GitHub App
@@ -33,7 +37,7 @@ Render Free loses local SQLite state on redeploy, restart, and idle spin-down. T
 
 ## Verify and package
 
-For an anonymous-only staging deployment, the preview check calls the HTTPS health route and verifies the example tool and its MCP Apps HTML. Use an origin where the GitHub OAuth tools are disabled.
+For an anonymous-only staging deployment, the preview check calls the HTTPS health route and verifies the workspace tool, static validator, and MCP Apps HTML. Use an origin where the GitHub OAuth tools are disabled.
 
 ```sh
 mise exec -- node scripts/verify-remote-plugin.mjs --anonymous https://daggler-mcp.onrender.com
@@ -61,7 +65,7 @@ The remote release archive is `dist/daggler-remote.zip`. The anonymous preview a
 
 ## Verify in ChatGPT
 
-In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm the example opens anonymously. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm Daggler opens before sign-in. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 
 ## Verify a real GitHub account independently of ChatGPT
 
@@ -73,7 +77,7 @@ mise exec -- node scripts/verify-github-account.mjs \
   alliecatowo/daggler-ci-sandbox 48622466540
 ```
 
-Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates an example draft to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.
+Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates a private draft of that exact attempt to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.
 
 ## Optional sandbox run approvals
 

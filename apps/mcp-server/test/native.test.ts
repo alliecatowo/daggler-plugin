@@ -9,7 +9,7 @@ import { makeReference, parseReference } from "../src/native/links.ts";
 
 const app = {
   pluginId: "plugin_daggler_test",
-  entrypointTool: "open_example_workflow",
+  entrypointTool: "open_daggler_workspace",
 };
 const repo = { owner: "Acme", repo: "pipeline" };
 const target = { ...repo, runId: 147, attempt: 2 };
@@ -35,7 +35,7 @@ test("native links put an exact verified target in one encoded app-path paramete
   assert.equal(web.origin, "https://chatgpt.com");
   assert.equal(
     web.pathname,
-    "/plugins/plugin_daggler_test/app/open_example_workflow",
+    "/plugins/plugin_daggler_test/app/open_daggler_workspace",
   );
   assert.equal(web.searchParams.get("path"), expectedPath);
   assert.equal(new URL(reference.desktopUrl!).protocol, "codex:");

@@ -35,7 +35,65 @@ try {
   await run.getByRole("button", { name: "Inspect" }).first().click();
   const details = app.getByRole("region", { name: "Run details" });
   assert.match(await details.innerText(), /Run 89 · Attempt 2/);
-  await details.getByRole("button", { name: /Check types/ }).click();
+  await details.getByText("Failed: Check types", { exact: true }).waitFor();
+  const failedSteps = details
+    .locator("li.ci-job")
+    .filter({ hasText: "Failed: Check types" })
+    .locator("details.step-log-list");
+  assert.equal(await failedSteps.getByRole("listitem").count(), 3);
+  await failedSteps.locator("summary").click();
+  await details.getByText("Failed: Check types", { exact: true }).waitFor();
+  assert.equal(await failedSteps.getAttribute("open"), null);
+  await failedSteps.locator("summary").click();
+
+  await page.evaluate(() => {
+    window.repairPrompt = null;
+    window.addEventListener("message", ({ data }) => {
+      if (data?.method === "ui/message") window.repairPrompt = data.params;
+    });
+  });
+  const fix = details.getByRole("button", {
+    name: "Fix with GPT",
+    exact: true,
+  });
+  await fix.click();
+  await page.waitForFunction(() => window.repairPrompt !== null);
+  const message = await page.evaluate(() => window.repairPrompt);
+  assert.equal(message._meta["openai/message"].send, true);
+  assert.match(
+    message.content[0].text,
+    /run 89, attempt 2, commit [a-f0-9]{40}, job \d+, step 3/,
+  );
+  assert.match(message.content[0].text, /private draft.*revision diff/);
+  assert.match(
+    message.content[0].text,
+    /Do not edit local files, write to GitHub, publish, or run anything/,
+  );
+  const gitHubLink = details.getByRole("button", { name: "Open on GitHub" });
+  assert.equal((await gitHubLink.innerText()).trim(), "");
+  await details
+    .getByRole("button", { name: "Read log for Checkout", exact: true })
+    .click();
+  await app
+    .getByRole("region", { name: "Redacted log reader" })
+    .getByText("Process completed with exit code 0.")
+    .waitFor();
+  await page.evaluate(() => {
+    window.repairPrompt = null;
+  });
+  await app.getByRole("button", { name: "Fix with GPT", exact: true }).click();
+  await page.waitForFunction(() => window.repairPrompt !== null);
+  const repairFromSuccessfulStep = await page.evaluate(
+    () => window.repairPrompt.content[0].text,
+  );
+  assert.match(
+    repairFromSuccessfulStep,
+    /run 89, attempt 2, commit [a-f0-9]{40}, job \d+, step 3\./,
+  );
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await details
+    .getByRole("button", { name: /Read log for Check types/ })
+    .click();
   const log = app.getByRole("region", { name: "Redacted log reader" });
   await log.getByText(/TS2322/).waitFor();
   await app.getByRole("button", { name: "Workflow at this commit" }).click();
@@ -59,7 +117,7 @@ try {
   const panel = app.locator(".atlas-field-panel");
   await app.getByRole("combobox", { name: "Target job" }).selectOption("test");
   const token = panel.getByRole("textbox", {
-    name: "New value for Axis values",
+    name: "Add Node version",
   });
   await token.fill("26");
   await token.press("Enter");

@@ -13,7 +13,7 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-const inputSchema = z.object({
+export const newWorkflowFileSchema = z.object({
   path: z
     .string()
     .max(255)
@@ -22,9 +22,9 @@ const inputSchema = z.object({
 });
 export async function createWorkflowFile(
   root: string,
-  input: z.infer<typeof inputSchema>,
+  input: z.infer<typeof newWorkflowFileSchema>,
 ) {
-  const { path, source } = inputSchema.parse(input);
+  const { path, source } = newWorkflowFileSchema.parse(input);
   if (!isAbsolute(root))
     throw new Error("Pair an absolute workspace path to create a workflow.");
   if (inspectWorkflow(source).kind !== "workflow")
@@ -72,7 +72,7 @@ export function registerCreateWorkflowFile(server: McpServer, root: string) {
       title: "Create workflow file",
       description:
         "Save the reviewed YAML as a new file in the explicitly paired checkout.",
-      inputSchema,
+      inputSchema: newWorkflowFileSchema,
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
