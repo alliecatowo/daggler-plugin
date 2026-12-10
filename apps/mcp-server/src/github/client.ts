@@ -2,6 +2,7 @@ import { hasFailureConclusion } from "@daggler/ci-contracts";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
+import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
 
 type RepositoryTarget = { owner: string; repo: string };
 type RunTarget = RepositoryTarget & { runId: number; attempt?: number };
@@ -19,6 +20,8 @@ const maxJobPages = 3;
 const requestTimeout = 8_000;
 
 export class GitHubToolError extends Error {}
+
+export class GitHubRunFilterMismatch extends GitHubToolError {}
 
 function summarizeRepo(repository: Repository) {
   return {
@@ -205,25 +208,56 @@ export class GitHubActions {
       runId?: number;
       attempt?: number;
       workflowId?: number;
+      pullRequestNumber?: number;
+      conclusion?: string;
+      headSha?: string;
     },
   ) {
     const repository = await this.#findRepository(request);
     const target = { owner: repository.owner.login, repo: repository.name };
     if (request.runId !== undefined) {
       const params = { ...target, run_id: request.runId };
-      const { data } =
+      const { data } = await (
         request.attempt === undefined
-          ? await this.#api.rest.actions.getWorkflowRun(params)
-          : await this.#api.rest.actions.getWorkflowRunAttempt({
+          ? this.#api.rest.actions.getWorkflowRun(params)
+          : this.#api.rest.actions.getWorkflowRunAttempt({
               ...params,
               attempt_number: request.attempt,
-            });
+            })
+      ).catch((error: unknown) => {
+        if (
+          request.headSha !== undefined &&
+          [404, 410].includes(requestStatus(error) ?? 0)
+        ) {
+          throw new GitHubRunFilterMismatch(
+            "GitHub did not return this run attempt for verification.",
+          );
+        }
+        throw error;
+      });
       if (
         request.workflowId !== undefined &&
         data.workflow_id !== request.workflowId
       ) {
-        throw new GitHubToolError(
+        throw new GitHubRunFilterMismatch(
           "That GitHub run belongs to a different workflow.",
+        );
+      }
+      if (
+        (request.pullRequestNumber !== undefined &&
+          !associatedPullRequestNumbers(
+            data.pull_requests,
+            repository.id,
+          ).includes(request.pullRequestNumber)) ||
+        (request.conclusion !== undefined &&
+          data.conclusion !== request.conclusion) ||
+        (request.headSha !== undefined &&
+          (data.id !== request.runId ||
+            data.run_attempt !== request.attempt ||
+            data.head_sha !== request.headSha))
+      ) {
+        throw new GitHubRunFilterMismatch(
+          "GitHub did not verify the pull request, conclusion or commit for this run attempt.",
         );
       }
     } else if (request.workflowId !== undefined) {
