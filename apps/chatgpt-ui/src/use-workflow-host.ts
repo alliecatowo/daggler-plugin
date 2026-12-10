@@ -100,7 +100,13 @@ function toolView(result: CallToolResult): ViewerState {
       : result.structuredContent,
   );
   return document
-    ? { kind: "ready", document }
+    ? {
+        kind: "ready",
+        document: {
+          ...document,
+          githubAvailable: result._meta?.githubAvailable === true,
+        },
+      }
     : {
         kind: "error",
         message: "The host did not return a readable workflow.",

@@ -370,11 +370,13 @@ export function WorkflowViewer() {
           </div>
           <div>
             <h1>
-              {github
-                ? `${github.repository.owner}/${github.repository.name}`
-                : runAction
-                  ? `${runAction.target.owner}/${runAction.target.repo}`
-                  : document?.inspection.name || "Workflow viewer"}
+              {github?.kind === "github-repositories"
+                ? "GitHub repositories"
+                : github
+                  ? `${github.repository.owner}/${github.repository.name}`
+                  : runAction
+                    ? `${runAction.target.owner}/${runAction.target.repo}`
+                    : document?.inspection.name || "Workflow viewer"}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -413,6 +415,16 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
+          {document?.githubAvailable && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => void openGitHubTool("list_repositories", {})}
+            >
+              Browse GitHub
+            </Button>
+          )}
           {!github && !runAction && (
             <Button
               color="secondary"

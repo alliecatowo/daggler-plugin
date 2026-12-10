@@ -106,7 +106,20 @@ export const jobLogSchema = z.object({
   log: liveLogSchema,
 });
 
+export const repositoryListSchema = z.object({
+  kind: z.literal("github-repositories"),
+  repositories: z.array(
+    repositorySchema.extend({
+      id: githubId,
+      private: z.boolean(),
+      defaultBranch: z.string(),
+      url: z.string(),
+    }),
+  ),
+});
+
 export const githubViewSchema = z.discriminatedUnion("kind", [
+  repositoryListSchema,
   runListSchema,
   runDetailsSchema,
   jobLogSchema,

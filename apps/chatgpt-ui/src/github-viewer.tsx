@@ -46,6 +46,45 @@ const runFilters = [
 ] as const;
 
 export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
+  if (view.kind === "github-repositories") {
+    return (
+      <section className="ci-view" aria-label="Connected repositories">
+        {view.repositories.length > 0 ? (
+          <ul className="ci-rows">
+            {view.repositories.map(
+              ({ id, owner, name, private: isPrivate }) => (
+                <li key={id}>
+                  <div className="ci-row-name">
+                    <strong>
+                      {owner}/{name}
+                    </strong>
+                    <span>{isPrivate ? "Private" : "Public"}</span>
+                  </div>
+                  <Button
+                    color="secondary"
+                    variant="soft"
+                    size="sm"
+                    aria-label={`View runs for ${owner}/${name}`}
+                    onClick={() =>
+                      void openTool("list_workflow_runs", { owner, repo: name })
+                    }
+                  >
+                    View runs
+                  </Button>
+                </li>
+              ),
+            )}
+          </ul>
+        ) : (
+          <p>
+            Install the Daggler GitHub App on a repository you can access, then
+            reopen this list.
+          </p>
+        )}
+      </section>
+    );
+  }
+
   const { owner, name } = view.repository;
   const repository = { owner, repo: name };
 
