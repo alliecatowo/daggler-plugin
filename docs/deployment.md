@@ -52,7 +52,7 @@ The complete check verifies the resource URL, issuer, registered endpoint declar
 For a deployment with MCP Events enabled, add `--events` to verify public CI event discovery, scoped completion filters, and HTTP OAuth challenges on subscribe and unsubscribe:
 
 ```sh
-mise exec -- node scripts/verify-remote-plugin.mjs --events https://daggler-mcp.onrender.com
+mise run verify:staging
 ```
 
 Use a real signed delivery and the resulting Work or Dot activity to verify execution. The transport check needs no linked GitHub account.
