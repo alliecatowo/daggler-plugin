@@ -1,4 +1,5 @@
 import { createTwoFilesPatch } from "diff";
+import { jobValue, stepValue } from "./authoring.ts";
 import {
   isMap,
   isNode,
@@ -170,13 +171,6 @@ function unsupported(): never {
     "UNSUPPORTED_TARGET",
     "This edit targets YAML syntax that cannot be changed safely. Edit the YAML source directly.",
   );
-}
-
-function stepValue(step: WorkflowEditStep) {
-  const name = step.name ? { name: step.name } : {};
-  return step.type === "run"
-    ? { ...name, run: step.run }
-    : { ...name, uses: step.uses, ...(step.with && { with: step.with }) };
 }
 
 function replace(
@@ -503,12 +497,7 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
     const needs = [...new Set(command.needs)];
     for (const need of needs) validateDependency(jobs, jobId, need);
-    return appendPair(source, jobs, jobId, {
-      ...(command.name && { name: command.name }),
-      "runs-on": command.runsOn,
-      ...(needs.length && { needs }),
-      steps: command.steps.map(stepValue),
-    });
+    return appendPair(source, jobs, jobId, jobValue(command));
   }
 
   if (!jobs.has(jobId))
@@ -1088,5 +1077,10 @@ export function previewWorkflowRepair(
     preview.inspection.diagnostics.some(matches)
   )
     return;
-  return { command, revision: snapshot.revision, diff: preview.diff };
+  return {
+    command,
+    revision: snapshot.revision,
+    source: preview.source,
+    diff: preview.diff,
+  };
 }

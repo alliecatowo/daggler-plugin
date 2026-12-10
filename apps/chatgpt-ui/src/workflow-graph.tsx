@@ -3,7 +3,7 @@ import {
   Branch,
   Expand,
   PlusSm12px,
-  Terminal,
+  Code,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useMemo, useState } from "react";
@@ -23,12 +23,14 @@ import {
   useReactFlow,
 } from "@xyflow/react";
 import { z } from "zod";
+import "./investigation.css";
 
 type WorkflowJob = WorkflowInspection["jobs"][number];
 type JobNode = Node<
   {
     job: WorkflowJob;
     selected: boolean;
+    vertical?: boolean;
     hasIncoming: boolean;
     hasOutgoing: boolean;
     editable?: boolean;
@@ -42,23 +44,42 @@ export function stepCount(count: number) {
 }
 
 function JobTile({
-  data: { job, selected, hasIncoming, hasOutgoing, editable, onAddDependent },
+  data: {
+    job,
+    selected,
+    vertical,
+    hasIncoming,
+    hasOutgoing,
+    editable,
+    onAddDependent,
+  },
 }: NodeProps<JobNode>) {
   return (
     <div className="job-tile" data-selected={selected}>
       {(hasIncoming || editable) && (
         <Handle
           type="target"
-          position={Position.Left}
+          position={vertical ? Position.Top : Position.Left}
           isConnectable={editable}
         />
       )}
-      <div className="job-tile-icon">
-        <Terminal aria-hidden="true" />
-      </div>
-      <div className="job-tile-copy">
+      <div className="node-heading">
         <strong title={job.name}>{job.name}</strong>
-        <span>{stepCount(job.steps.length)}</span>
+        <code title={job.runsOn ?? undefined}>
+          {job.runsOn ?? "Reusable workflow"}
+        </code>
+      </div>
+      <div className="node-outline">
+        {job.steps.slice(0, 2).map((step, i) => (
+          <div className="node-step" key={i}>
+            <Code aria-hidden="true" />
+            <span title={step.name}>{step.name}</span>
+          </div>
+        ))}
+        {job.steps.length > 2 && (
+          <small>+{job.steps.length - 2} more steps</small>
+        )}
+        {job.steps.length === 0 && <small>{stepCount(0)}</small>}
       </div>
       {selected && onAddDependent && (
         <Button
@@ -80,7 +101,7 @@ function JobTile({
       {(hasOutgoing || editable) && (
         <Handle
           type="source"
-          position={Position.Right}
+          position={vertical ? Position.Bottom : Position.Right}
           isConnectable={editable}
         />
       )}
@@ -182,8 +203,8 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
       type: "job",
       ariaLabel: `Inspect ${job.name} job`,
       position: {
-        x: index * 218,
-        y: (row - (groupSizes.get(index)! - 1) / 2) * 98,
+        x: index * 275,
+        y: (row - (groupSizes.get(index)! - 1) / 2) * 188,
       },
       data: {
         job,
@@ -235,6 +256,18 @@ export function WorkflowGraph({
   onDisconnect,
   onAddDependent,
 }: WorkflowGraphProps) {
+  const [vertical, setVertical] = useState(
+    () => window.matchMedia("(max-width: 600px)").matches,
+  );
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 600px)");
+    const change = () => setVertical(narrow.matches);
+    narrow.addEventListener("change", change);
+    return () => narrow.removeEventListener("change", change);
+  }, []);
+  // Keep one saved layout. A rotated projection gives narrow hosts readable stages.
+  const project = (position: XYPosition) =>
+    vertical ? { x: position.y * 0.88, y: position.x * 0.54 } : position;
   const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
   const [positions, setPositions] = useState(() => readLayout(layoutKey));
   const [measurements, setMeasurements] = useState(
@@ -323,7 +356,13 @@ export function WorkflowGraph({
       setPositions((prior) => {
         const next = new Map(prior);
         for (const { id, position } of moved) {
-          if (position) next.set(id, position);
+          if (position)
+            next.set(
+              id,
+              vertical
+                ? { x: position.y / 0.54, y: position.x / 0.88 }
+                : position,
+            );
         }
         return next;
       });
@@ -331,16 +370,22 @@ export function WorkflowGraph({
   };
 
   return (
-    <div className="graph" aria-label="GitHub Actions job dependencies">
+    <div
+      className="graph"
+      data-vertical={vertical}
+      aria-label="GitHub Actions job dependencies"
+    >
       <ReactFlow
+        key={vertical ? "vertical" : "horizontal"}
         nodes={nodes.map((node) => ({
           ...node,
-          position: positions.get(node.id) ?? node.position,
+          position: project(positions.get(node.id) ?? node.position),
           // React Flow hides nodes and their edges when controlled measurements are lost.
           measured: measurements.get(node.id),
           selected: node.id === selectedJobId,
           data: {
             ...node.data,
+            vertical,
             editable: Boolean(onConnect),
             onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
             selected: node.id === selectedJobId,

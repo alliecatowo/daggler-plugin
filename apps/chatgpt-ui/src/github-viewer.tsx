@@ -5,6 +5,11 @@ import {
 } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 
+import { SandboxRunControls } from "./sandbox-controls";
+import { CheckList } from "./check-list";
+import { LogReader } from "./log-reader";
+import "./investigation.css";
+
 type GitHubProps = {
   view: GitHubView;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
@@ -46,6 +51,16 @@ const runFilters = [
 ] as const;
 
 export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
+  if (view.kind === "github-checks")
+    return (
+      <section className="ci-view" aria-label="Commit checks">
+        <header className="ci-section-title">
+          <h2>Commit checks</h2>
+          <code>{view.headSha.slice(0, 8)}</code>
+        </header>
+        <CheckList view={view} openLink={openLink} />
+      </section>
+    );
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
@@ -211,13 +226,13 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
   const { run } = view;
   const runInput = { ...repository, runId: run.id, attempt: run.attempt };
   function readLog(jobId: number, stepNumber?: number) {
-    void openTool("get_failed_job_log", { ...runInput, jobId, stepNumber });
+    void openTool("get_job_log", { ...runInput, jobId, stepNumber });
   }
 
   return (
     <section
       className="ci-view"
-      aria-label={view.kind === "github-run" ? "Run details" : "Failed job log"}
+      aria-label={view.kind === "github-run" ? "Run details" : "Job log"}
     >
       <header className="ci-section-title">
         <div className="ci-row-name">
@@ -227,6 +242,31 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
         <Status {...(view.kind === "github-run" ? run : view.job)} />
       </header>
       <div className="ci-actions">
+        {view.kind === "github-run" && (
+          <Button
+            color="secondary"
+            variant="ghost"
+            size="sm"
+            onClick={() => void openTool("list_workflow_runs", repository)}
+          >
+            Run history
+          </Button>
+        )}
+        {view.kind === "github-run" && run.attempt > 1 && (
+          <Button
+            color="secondary"
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              void openTool("get_workflow_run", {
+                ...runInput,
+                attempt: run.attempt - 1,
+              })
+            }
+          >
+            Attempt {run.attempt - 1}
+          </Button>
+        )}
         <Button
           color="secondary"
           variant="outline"
@@ -247,16 +287,36 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
         >
           Workflow at this commit
         </Button>
+        <Button
+          color="secondary"
+          variant="ghost"
+          size="sm"
+          onClick={() => void openTool("get_commit_checks", runInput)}
+        >
+          Commit checks
+        </Button>
       </div>
+      {view.kind === "github-run" && (
+        <SandboxRunControls
+          key={[owner, name, run.id, run.attempt].join("/")}
+          view={view}
+          openTool={openTool}
+        />
+      )}
       {view.kind === "github-run" ? (
         <>
           <ul className="ci-rows">
             {view.jobs.map((job) => {
               const canReadLog =
-                job.status === "completed" &&
-                hasFailureConclusion(job.conclusion);
+                job.status === "completed" && job.conclusion !== "skipped";
               const failedSteps = job.steps.filter((step) =>
                 hasFailureConclusion(step.conclusion),
+              );
+              const otherSteps = job.steps.filter(
+                (step) =>
+                  !hasFailureConclusion(step.conclusion) &&
+                  step.status === "completed" &&
+                  step.conclusion !== "skipped",
               );
               return (
                 <li key={job.id} className="ci-job">
@@ -298,6 +358,21 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
                       ))}
                     </div>
                   )}
+                  {canReadLog && otherSteps.length > 0 && (
+                    <details className="step-log-list">
+                      <summary>Step logs ({otherSteps.length})</summary>
+                      {otherSteps.map((step) => (
+                        <button
+                          type="button"
+                          key={step.number}
+                          onClick={() => readLog(job.id, step.number)}
+                        >
+                          {step.number}. {step.name}
+                          <span>Read log ↗</span>
+                        </button>
+                      ))}
+                    </details>
+                  )}
                 </li>
               );
             })}
@@ -308,31 +383,12 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
           {view.jobsTruncated && <p>More jobs are available on GitHub.</p>}
         </>
       ) : (
-        <>
-          <header className="ci-section-title">
-            <h2>
-              {view.log.scope === "step"
-                ? `Step ${view.log.stepNumber}: ${view.job.steps.find(({ number }) => number === view.log.stepNumber)?.name ?? "Log"}`
-                : "Job log"}
-            </h2>
-            <span>
-              {view.log.truncated ? "Redacted excerpt" : "Redacted log"}
-            </span>
-          </header>
-          {view.log.lines.length ? (
-            <pre className="ci-log" aria-label="GitHub log lines" tabIndex={0}>
-              {view.log.lines.map(({ number, text }) => (
-                <span key={number}>
-                  <small aria-hidden="true">{number}</small>
-                  {text}
-                  <br />
-                </span>
-              ))}
-            </pre>
-          ) : (
-            <p>GitHub returned no log lines for this job.</p>
+        <LogReader
+          key={[run.id, run.attempt, view.job.id, view.log.stepNumber].join(
+            "/",
           )}
-        </>
+          view={view}
+        />
       )}
     </section>
   );

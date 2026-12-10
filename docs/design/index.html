@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Daggler · Product review</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #f6f6f3;
+        color: #202321;
+        font:
+          16px/1.55 system-ui,
+          -apple-system,
+          sans-serif;
+      }
+      main {
+        max-width: 1180px;
+        margin: auto;
+        padding: 24px clamp(15px, 5vw, 65px) 80px;
+      }
+      header,
+      nav,
+      .links,
+      .card {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      header {
+        justify-content: space-between;
+        border-bottom: 1px solid #cfd2cc;
+        padding-bottom: 14px;
+      }
+      header strong {
+        font-size: 19px;
+        letter-spacing: -0.04em;
+      }
+      header span,
+      small,
+      figcaption {
+        font-size: 12px;
+        color: #535b54;
+      }
+      h1 {
+        max-width: 870px;
+        font:
+          500 clamp(42px, 5.4vw, 72px)/1.04 Georgia,
+          serif;
+        letter-spacing: -0.055em;
+        margin: 36px 0 12px;
+      }
+      h2 {
+        font:
+          500 clamp(28px, 3vw, 40px)/1.12 Georgia,
+          serif;
+        letter-spacing: -0.045em;
+        margin: 0 0 16px;
+      }
+      p {
+        max-width: 72ch;
+        margin: 0 0 18px;
+      }
+      a {
+        color: inherit;
+        text-decoration-thickness: 1px;
+        text-underline-offset: 4px;
+      }
+      a:hover {
+        color: #27654e;
+      }
+      .start {
+        display: inline-block;
+        background: #212822;
+        color: white;
+        border-radius: 20px;
+        padding: 9px 16px;
+        text-decoration: none;
+      }
+      .start:hover {
+        color: white;
+        background: #364c3c;
+      }
+      section {
+        border-top: 1px solid #cfd2cc;
+        padding: 26px 0;
+        margin-top: 28px;
+      }
+      figure {
+        margin: 0;
+      }
+      img {
+        width: 100%;
+        height: auto;
+        display: block;
+        border-radius: 12px;
+      }
+      figcaption {
+        margin-top: 6px;
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .card {
+        background: white;
+        display: grid;
+        align-content: start;
+        gap: 5px;
+        border: 1px solid #d9dcd6;
+        border-radius: 15px;
+        padding: 16px 18px;
+        text-decoration: none;
+      }
+      .card span {
+        font-size: 14px;
+        color: #515852;
+      }
+      .triptych {
+        margin-top: 24px;
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        align-items: start;
+      }
+      .triptych img {
+        border: 1px solid #e0e0da;
+      }
+      .row {
+        display: grid;
+        grid-template-columns: 140px 1fr;
+        gap: 16px;
+        padding: 10px 0;
+        border-top: 1px solid #d8dbd4;
+      }
+      .row p {
+        margin: 0;
+      }
+      .links {
+        font-size: 14px;
+      }
+      details {
+        margin: 12px 0;
+      }
+      summary {
+        cursor: pointer;
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+      }
+      .two figure {
+        align-self: start;
+      }
+      nav {
+        font-size: 13px;
+        gap: 12px;
+      }
+      @media (max-width: 680px) {
+        .triptych,
+        .cards,
+        .two {
+          grid-template-columns: 1fr;
+        }
+        .row {
+          grid-template-columns: 1fr;
+          gap: 0;
+        }
+        .triptych {
+          max-width: 520px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <strong>⑂ &nbsp; Daggler</strong
+        ><span>Product review · December 10, 2026</span>
+      </header>
+      <h1>Build and debug workflows in conversation.</h1>
+      <p>
+        Start a pipeline alongside the code. When a check fails, bring its exact
+        attempt, step, and evidence into the conversation. Review the YAML
+        change before choosing where to run it.
+      </p>
+      <div class="links">
+        <a class="start" href="live/?scene=failure">Try the working widget ↗</a
+        ><a href="live/?scene=file">Open a workflow</a
+        ><a href="live/?scene=history">Browse runs</a>
+        <a
+          href="https://chatgpt.com/space/page_93a62e83e2fc8191b68d05283878208c"
+          >Workspace plan and capability matrix ↗</a
+        >
+      </div>
+      <div class="triptych">
+        <figure>
+          <a href="live/?scene=failure"
+            ><img
+              src="live/failed.png"
+              alt="Typecheck failed, with the exact step and a Read failed step button"
+          /></a>
+          <figcaption>A failed attempt</figcaption>
+        </figure>
+        <figure>
+          <a href="live/?scene=passed"
+            ><img
+              src="live/passed.png"
+              alt="Successful run and attempt details"
+          /></a>
+          <figcaption>A successful attempt</figcaption>
+        </figure>
+        <figure>
+          <a href="live/?scene=checks"
+            ><img
+              src="live/checks.png"
+              alt="Check runs from multiple providers on the same commit"
+          /></a>
+          <figcaption>Checks on a commit</figcaption>
+        </figure>
+      </div>
+      <section>
+        <h2>Four things to try</h2>
+        <div class="row">
+          <b>Build</b>
+          <p>
+            Open ci.yml and choose New workflow. Pick a starter, trigger, and
+            runner. Add a dependent job from a selected node. Preview its YAML
+            before insertion.
+          </p>
+        </div>
+        <div class="row">
+          <b>Investigate</b>
+          <p>
+            Open the failed run. Choose Read failed step, search the excerpt, or
+            jump to the error. Back returns to the attempt. Run history and the
+            previous attempt let you investigate a regression.
+          </p>
+        </div>
+        <div class="row">
+          <b>Lint & rehearse</b>
+          <p>
+            In ci.yml, Lint points to broad token permissions and a mutable
+            action reference. Follow a line to source. Simulate changes the
+            event, branch, and assumed job failure to show the dependency
+            consequences.
+          </p>
+        </div>
+        <div class="row">
+          <b>Rerun</b>
+          <p>
+            In history, select #89, attempt 2. Review rerun shows the original
+            SHA. Run workflow lets you choose approved dispatch inputs. Both
+            lead to a separate confirmation. The demo produces a fixture
+            receipt.
+          </p>
+        </div>
+      </section>
+      <section>
+        <h2>Interaction studies</h2>
+        <div class="cards">
+          <a class="card" href="surfaces/index.html"
+            ><b>Host surfaces ↗</b
+            ><span
+              >Inline chat, sidebar, thread panel, file opening, mentions,
+              approvals, and event-driven work.</span
+            ></a
+          ><a class="card" href="fields/index.html"
+            ><b>Workflow fields ↗</b
+            ><span
+              >Explore typed controls, open-ended values, generated YAML, and
+              graph projections.</span
+            ></a
+          ><a class="card" href="runners/index.html"
+            ><b>Run destinations ↗</b
+            ><span
+              >Event simulation, local runner pairing, and a GitHub execution
+              target.</span
+            ></a
+          ><a class="card" href="workbench/index.html"
+            ><b>Workbench concept ↗</b
+            ><span
+              >Inspect an attempt, build a private draft, and review a
+              change.</span
+            ></a
+          >
+        </div>
+      </section>
+      <section>
+        <h2>Component sheets</h2>
+        <div class="links">
+          <a href="surfaces/components-sheet.png">Host components</a
+          ><a href="surfaces/conversation-sheet.png">Chat results</a
+          ><a href="surfaces/file-sheet.png">File opens</a
+          ><a href="surfaces/file-editor-sheet.png">YAML editing and repair</a
+          ><a href="surfaces/file-recovery-sheet.png">File recovery</a
+          ><a href="surfaces/workspace-sheet.png">Workspace</a
+          ><a href="surfaces/controls-sheet.png">Controls</a
+          ><a href="surfaces/monitoring-sheet.png">Monitoring</a
+          ><a href="fields/component-sheet.png">Field controls</a
+          ><a href="runners/run-sheet.png">Run destinations</a>
+        </div>
+      </section>
+      <section>
+        <h2>Inside the widget</h2>
+        <details>
+          <summary>Watch a failed run investigation</summary>
+          <video
+            controls
+            preload="metadata"
+            style="max-width: 100%; border-radius: 14px"
+            aria-label="Failed inline result, log, attempt history and reviewed fixture rerun"
+            src="live/investigation.webm"
+          ></video>
+        </details>
+        <div class="two">
+          <figure>
+            <img src="live/canvas.png" alt="Editable workflow graph" />
+            <figcaption>
+              Graph with runner labels and ordered step previews.
+            </figcaption>
+          </figure>
+          <figure>
+            <img
+              src="live/log-reader.png"
+              alt="Redacted GitHub log with the error line highlighted"
+            />
+            <figcaption>Attempt-bound log evidence.</figcaption>
+          </figure>
+        </div>
+        <details>
+          <summary>Authoring states</summary>
+          <div class="two">
+            <img
+              src="workbench/create-workflow.png"
+              alt="Workflow starter and preview"
+            /><img src="workbench/add-block.png" alt="Step block editor" /><img
+              src="workbench/compose-job.png"
+              alt="Dependent job preview"
+            />
+          </div>
+        </details>
+        <details>
+          <summary>Lint and run review</summary>
+          <div class="two">
+            <img src="live/lint.png" alt="Security lint results" /><img
+              src="live/rerun.png"
+              alt="Exact sandbox rerun approval"
+            />
+          </div>
+        </details>
+      </section>
+      <section>
+        <h2>Scope &amp; evidence</h2>
+        <details>
+          <summary>File entrypoint contract</summary>
+          <pre
+            style="white-space: pre-wrap"
+          ><code>{ type: "file", extensions: [".yaml", ".yml"] }</code></pre>
+          <p>
+            The extension registers the file types. When the host opens a
+            matching file, Daggler reads its resource URI, checks the YAML
+            structure, and offers a guarded save when the host reports it
+            writable. A conflicting edit returns to review.
+            <a href="surfaces/file-sheet.png">Codex and Work examples</a>
+          </p>
+        </details>
+        <p>
+          The working demo loads the compiled plugin against an in-memory host.
+          File saves, run records, chat, and receipts in this demo are fixtures.
+          The interaction studies explore additional product and host states.
+          Local runner pairing and execution are design studies for this plugin.
+        </p>
+        <p>
+          Serve this directory and widget together using
+          <code>mise run design:preview</code>.
+        </p>
+        <div class="links">
+          <a
+            href="https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb"
+            >Canonical build spec</a
+          ><a
+            href="https://chatgpt.com/space/page_962af482a6048191b62ebcbb1e0dd223"
+            >Original primitives</a
+          ><a href="https://developers.openai.com/plugins/build/extensions"
+            >OpenAI extension reference</a
+          ><a
+            href="https://primer.style/product/ui-patterns/progressive-disclosure/"
+            >GitHub Primer</a
+          ><a
+            href="https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+            >GitHub workflow syntax</a
+          >
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

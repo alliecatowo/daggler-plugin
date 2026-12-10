@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daggler · Field explorer</title>
+    <link rel="stylesheet" href="fields.css" />
+    <script defer src="../surfaces/inspector.min.js"></script>
+    <script defer src="catalog.js"></script>
+    <script defer src="composer.js"></script>
+    <script defer src="explorer.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="../workbench/index.html">Daggler</a><span>/</span>Field
+        explorer <small>Interactive design study</small>
+      </header>
+      <div class="heading">
+        <div>
+          <h1>Workflow fields</h1>
+          <p>Build a workflow from fields, or edit the same draft in YAML.</p>
+        </div>
+        <div class="seg" aria-label="Display">
+          <button id="exploreTab" aria-pressed="true">Explorer</button
+          ><button id="draftTab" aria-pressed="false">Workflow draft</button
+          ><button id="sheetTab" aria-pressed="false">Component sheet</button>
+        </div>
+      </div>
+      <section id="explorer">
+        <aside>
+          <label for="search">Find a field</label
+          ><input
+            id="search"
+            type="search"
+            placeholder="Name, YAML key, or scope"
+          /><label for="scope">Scope</label
+          ><select id="scope"></select>
+          <div class="count" id="count"></div>
+          <nav id="results" aria-label="Workflow field catalog"></nav>
+        </aside>
+        <article>
+          <div id="map" aria-label="Semantic node map"></div>
+          <section class="inspect">
+            <div id="path"></div>
+            <h2 id="fieldName"></h2>
+            <p id="hint"></p>
+            <div id="control"></div>
+            <div id="field-placement" class="placement">
+              <div id="target-job"></div>
+              <div id="target-step"></div>
+              <button id="apply-field" class="primary-action">
+                Add to draft
+              </button>
+            </div>
+            <p id="apply-note" class="action-note" role="status"></p>
+            <div class="preview">
+              <div class="code-head">
+                <b>YAML fragment</b><button id="reset">Reset field</button>
+              </div>
+              <pre id="yaml" aria-label="Generated YAML fragment"></pre>
+            </div>
+          </section>
+        </article>
+      </section>
+      <section id="draft" hidden>
+        <div class="draft-top">
+          <div>
+            <div class="card-path">Local workflow draft</div>
+            <h2 id="draft-name"></h2>
+          </div>
+          <div class="draft-actions">
+            <button id="undo">Undo edit</button
+            ><button id="copy-draft">Copy YAML</button
+            ><button class="primary-action" id="download-draft">
+              Download YAML
+            </button>
+          </div>
+        </div>
+        <div class="draft-columns">
+          <section class="draft-outline">
+            <h3>Jobs</h3>
+            <div id="draft-jobs"></div>
+            <form id="new-job">
+              <label for="new-job-id">New job ID</label>
+              <div class="add-row">
+                <input
+                  id="new-job-id"
+                  placeholder="build"
+                  required
+                  pattern="[a-zA-Z_][a-zA-Z0-9_\-]*"
+                  maxlength="100"
+                /><button>Add job</button>
+              </div>
+            </form>
+            <button id="browse-fields">Browse field library</button>
+          </section>
+          <section class="draft-code">
+            <label for="draft-source">Workflow YAML</label
+            ><textarea
+              id="draft-source"
+              rows="18"
+              spellcheck="false"
+              autocapitalize="off"
+            ></textarea>
+            <div id="draft-diagnostics" role="status"></div>
+          </section>
+        </div>
+        <p id="draft-note" class="action-note" role="status"></p>
+      </section>
+      <section id="sheet" hidden>
+        <div class="sheet-intro">
+          <h2>Field controls</h2>
+          <p>Editable specimens from the explorer.</p>
+        </div>
+        <div id="cards"></div>
+      </section>
+      <footer>
+        <div>
+          <strong>Scope</strong> &nbsp; Your local draft stays in this page
+          until you download or copy it. Structural checks run in the browser.
+          GitHub execution requires a connected workflow.
+        </div>
+        <div>
+          Daggler’s original <code>WorkflowIR</code> supplies workflow, trigger,
+          job and step identities. Container and service fields extend that
+          model in the inspector.
+        </div>
+        <a
+          href="https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+          >GitHub workflow syntax ↗</a
+        ><a
+          href="https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+          >Event reference ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

@@ -343,3 +343,26 @@ test("the MCP confirmation tool is widget-only and read scopes never issue appro
   assert.equal(receipt.structuredContent?.status, "accepted");
   assert.equal(writes().length, 1);
 });
+
+test("only the current allowed sandbox attempt offers review controls; discovery is read-only", async (context) => {
+  const { actions, state, writes } = setup(context);
+  const run = {
+    id: 814,
+    name: "CI",
+    attempt: 2,
+    branch: "demo",
+    headSha: sha,
+    status: "completed",
+    conclusion: "failure",
+    startedAt: null,
+    updatedAt: "",
+    url: "",
+  };
+  assert.deepEqual(await actions.controlsForRun(auth, repo, run), {
+    rerun: true,
+    dispatch: { workflowId: 155, ref: "demo", choices: policy.dispatch.inputs },
+  });
+  state.attempt++;
+  assert.equal(await actions.controlsForRun(auth, repo, run), undefined);
+  assert.deepEqual(writes(), []);
+});

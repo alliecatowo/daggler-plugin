@@ -1,3 +1,4 @@
+import { dependencyStages } from "./dependency-stages.ts";
 import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
@@ -62,6 +63,37 @@ function emptyInspection(
   };
 }
 
+function inspectPermissions(
+  mapping: Mapping,
+  path: (string | number)[],
+  report: Report,
+) {
+  if (mapping.get("permissions") === "write-all")
+    report(
+      "SEC_WRITE_ALL",
+      "This scope requests write access for every available token permission. Grant only the scopes its jobs need.",
+      [...path, "permissions"],
+      { severity: "warning" },
+    );
+}
+
+function inspectActionRef(
+  value: unknown,
+  path: (string | number)[],
+  report: Report,
+) {
+  if (typeof value !== "string" || value.startsWith("./")) return;
+  // Local actions and container image references have different pinning rules.
+  const match = /^[\w.-]+\/[\w.-]+(?:\/[^@]+)?@([^@]+)$/.exec(value);
+  if (match && !/^[a-f0-9]{40}$/i.test(match[1]!))
+    report(
+      "SEC_MUTABLE_REF",
+      "This action or reusable workflow uses a mutable ref. Pin a reviewed commit SHA.",
+      path,
+      { severity: "warning" },
+    );
+}
+
 function inspectSteps(
   value: unknown,
   jobId: string,
@@ -91,6 +123,7 @@ function inspectSteps(
       fallbackName;
     const hasRun = step.has("run");
     const hasUses = step.has("uses");
+    inspectActionRef(step.get("uses"), [...path, "uses"], report);
     if (!hasUses && hasRun && nonEmptyText(step.get("run")))
       return { name, kind: "run" };
     if (!hasRun && hasUses && nonEmptyText(step.get("uses")))
@@ -184,31 +217,6 @@ function collectEdges(
   return edges;
 }
 
-function hasDependencyCycle(
-  jobs: WorkflowJob[],
-  edges: WorkflowEdge[],
-): boolean {
-  const remaining = new Map(jobs.map(({ id }) => [id, 0]));
-  const dependents = new Map(jobs.map(({ id }) => [id, [] as string[]]));
-  for (const { source, target } of edges) {
-    remaining.set(target, remaining.get(target)! + 1);
-    dependents.get(source)!.push(target);
-  }
-
-  const ready = jobs
-    .filter(({ id }) => remaining.get(id) === 0)
-    .map(({ id }) => id);
-  for (const id of ready) {
-    for (const target of dependents.get(id)!) {
-      const count = remaining.get(target)! - 1;
-      remaining.set(target, count);
-      if (count === 0) ready.push(target);
-    }
-  }
-
-  return ready.length < jobs.length;
-}
-
 /** Inspect workflow structure without evaluating expressions or running commands. */
 export function inspectWorkflow(source: string): WorkflowInspection {
   if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) {
@@ -244,7 +252,11 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     if (document.errors.length) return emptyInspection("invalid", diagnostics);
 
     const report: Report = (code, message, path, options) => {
-      const node = document.getIn(path, true);
+      // Anchor an absent required field to its nearest existing mapping.
+      let node = document.getIn(path, true);
+      for (let i = path.length - 1; i >= 0 && !isNode(node); i--) {
+        node = document.getIn(path.slice(0, i), true);
+      }
       const position =
         isNode(node) && node.range
           ? lineCounter.linePos(node.range[0])
@@ -275,6 +287,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
       return emptyInspection("unsupported", diagnostics);
     }
 
+    inspectPermissions(workflow, [], report);
     const trigger = workflow.get("on");
     const validTrigger =
       nonEmptyText(trigger) ||
@@ -314,6 +327,8 @@ export function inspectWorkflow(source: string): WorkflowInspection {
         continue;
       }
 
+      inspectPermissions(job, path, report);
+      inspectActionRef(job.get("uses"), [...path, "uses"], report);
       const runsOn = describeRunner(job.get("runs-on"));
       const callsWorkflow = nonEmptyText(job.get("uses"));
       if (callsWorkflow && (job.has("runs-on") || job.has("steps"))) {
@@ -340,7 +355,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     }
 
     const edges = collectEdges(definitions, report);
-    if (hasDependencyCycle(jobs, edges)) {
+    if (!dependencyStages(jobs, edges)) {
       report("NEEDS_CYCLE", "The job dependencies contain a cycle.", ["jobs"]);
     }
 
@@ -380,3 +395,17 @@ export {
 } from "./edits.ts";
 
 export { sandboxPublicationTriggers } from "./triggers.ts";
+
+export {
+  workflowYaml,
+  jobYaml,
+  stepYaml,
+  type JobDefinition,
+} from "./authoring.ts";
+
+export {
+  createWorkflowSimulation,
+  type SimulationFixture,
+  type SimulationJob,
+  type TriggerDecision,
+} from "./simulation.ts";

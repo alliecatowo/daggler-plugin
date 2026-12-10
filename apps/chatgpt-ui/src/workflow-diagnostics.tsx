@@ -180,7 +180,7 @@ export function WorkflowDiagnostics({
           })}
         </ul>
       ) : (
-        <p>No diagnostics from static analysis.</p>
+        <p>Lint clean.</p>
       )}
     </footer>
   );

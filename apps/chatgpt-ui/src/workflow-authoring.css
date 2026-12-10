@@ -1,0 +1,203 @@
+.author-dialog {
+  margin: auto;
+  padding: 0;
+  max-width: min(780px, calc(100% - 20px));
+  width: 100%;
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-default);
+  border-radius: 20px;
+  box-shadow: 0 30px 100px #0004;
+}
+.author-dialog::backdrop {
+  background: #101a1766;
+  backdrop-filter: blur(3px);
+}
+.author-heading,
+.author-footer,
+.author-source > div,
+.starter-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.author-heading {
+  padding: 22px 24px;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+.author-heading > svg {
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: 10px;
+  color: var(--accent-ink);
+  background: var(--accent-wash);
+}
+.author-heading h2 {
+  font-size: 20px;
+  font-weight: 620;
+  letter-spacing: -0.035em;
+}
+.author-heading p,
+.starter-option small,
+.author-footer > span {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.author-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.author-fields {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.author-columns > .author-fields {
+  padding: 20px 24px;
+}
+.author-fields label:not(.starter-option),
+.starter-options legend {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.author-fields :is(input:not([type="radio"]), select, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  padding: 7px 9px;
+  font: inherit;
+}
+.author-fields textarea {
+  font-family: var(--font-mono, monospace);
+  resize: vertical;
+}
+.starter-options {
+  display: grid;
+  gap: 5px;
+}
+.starter-options legend {
+  margin-bottom: 5px;
+}
+.starter-option {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 10px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+.starter-option svg,
+.author-source svg {
+  height: 16px;
+  width: 16px;
+  flex: none;
+}
+.starter-option span {
+  display: grid;
+}
+.starter-option strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.starter-option[data-picked="true"] {
+  background: var(--accent-wash);
+  border-color: var(--accent-ink);
+}
+.author-fields select,
+.starter-option input {
+  appearance: auto;
+}
+.starter-option input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent-ink);
+}
+.author-source {
+  background: var(--canvas);
+  border-inline-start: 1px solid var(--color-border-subtle);
+  padding: 18px 16px;
+  min-width: 0;
+}
+.author-source > div {
+  font: 500 11px var(--font-mono, monospace);
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+  margin-bottom: 14px;
+}
+.author-source pre,
+.author-preview pre {
+  font: 12px/1.65 var(--font-mono, monospace);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.author-footer {
+  position: sticky;
+  bottom: 0;
+  background: var(--color-surface);
+  padding: 13px 24px;
+  border-top: 1px solid var(--color-border-subtle);
+  flex-wrap: wrap;
+}
+.author-footer > span {
+  margin-inline-end: auto;
+}
+.author-preview {
+  font-size: 12px;
+  min-width: 0;
+}
+.author-preview summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.author-preview pre {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--color-surface-secondary);
+  margin-top: 6px;
+}
+.author-block {
+  margin: 10px 0;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--canvas);
+  text-align: start;
+}
+.author-block h3 {
+  margin: 0;
+}
+@media (max-width: 560px) {
+  .author-dialog {
+    inset: 10px 10px auto;
+    margin: 0 auto;
+    max-height: min(35rem, calc(100dvh - 20px));
+  }
+  .author-columns {
+    grid-template-columns: 1fr;
+  }
+  .author-source {
+    border-inline-start: 0;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+  .author-source pre {
+    max-height: 14rem;
+    overflow: auto;
+  }
+  .author-footer {
+    padding: 12px;
+  }
+}
+
+.author-source .source-view {
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}

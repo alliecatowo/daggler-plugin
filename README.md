@@ -32,6 +32,10 @@ In Codex Desktop, choose **Worktree** and select the **Daggler** local environme
 
 The packing task uses Node 24 and the system `zip` command. To reproduce the credential-free widget smoke check from GitHub Actions, run `mise run browser:install` once, then `mise run ci` for every CI check or `mise run browser:smoke` for the widget alone.
 
+## Try the product design
+
+Run `mise run design:preview` to open the design gallery at the printed loopback URL. The working demo loads the built widget with in-memory workflow files, attempt history, commit checks, step logs and sandbox approval fixtures. The linked studies cover extension surfaces, workflow field editors and run destinations. The paired local runner is a design study. `mise run design:smoke` exercises the demo in Chromium.
+
 ## Open the plugin
 
 Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open the example workflow in Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
