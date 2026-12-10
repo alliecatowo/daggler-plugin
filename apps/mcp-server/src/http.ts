@@ -8,6 +8,10 @@ import { WorkflowDraftStore } from "./drafts/index.ts";
 import { authenticateEventRequest } from "./events/http-auth.ts";
 import { createCiEvents } from "./events/index.ts";
 import { GITHUB_WEBHOOK_PATH } from "./github/webhooks.ts";
+import {
+  createSandboxRunActions,
+  parseSandboxRunAllowlist,
+} from "./run-actions/index.ts";
 import { createMcpServer } from "./server.ts";
 
 const inspectPort = 6274;
@@ -17,18 +21,22 @@ interface HttpOptions {
   allowedHosts?: readonly string[];
   allowedOrigins?: readonly string[];
   uiFile?: URL;
+  devPreviewPort?: number;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   events?: ReturnType<typeof createCiEvents>;
+  runActions?: ReturnType<typeof createSandboxRunActions>;
 }
 
 export function createHttpServer({
   allowedHosts = [],
   allowedOrigins = [],
   uiFile,
+  devPreviewPort,
   auth,
   drafts,
   events,
+  runActions,
 }: HttpOptions = {}) {
   const allowedLocalOrigins = new Set([
     `http://localhost:${inspectPort}`,
@@ -76,6 +84,15 @@ export function createHttpServer({
     }
 
     if (request.url === "/" && request.method === "GET") {
+      if (localHost && devPreviewPort !== undefined) {
+        response
+          .writeHead(307, {
+            Location: `http://127.0.0.1:${devPreviewPort}/`,
+            "Cache-Control": "no-store",
+          })
+          .end();
+        return;
+      }
       try {
         const html = await readFile(uiFile ?? builtUi, "utf8");
         response
@@ -98,7 +115,7 @@ export function createHttpServer({
       return;
     }
 
-    const mcp = createMcpServer({ uiFile, auth, drafts });
+    const mcp = createMcpServer({ uiFile, auth, drafts, runActions });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -177,6 +194,19 @@ if (import.meta.main) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("DAGGLER_MCP_PORT must be an integer from 1 to 65535.");
   }
+  const devPreviewPort = process.env.DAGGLER_DEV_PREVIEW_PORT
+    ? Number(process.env.DAGGLER_DEV_PREVIEW_PORT)
+    : undefined;
+  if (
+    devPreviewPort !== undefined &&
+    (!Number.isInteger(devPreviewPort) ||
+      devPreviewPort < 1 ||
+      devPreviewPort > 65535)
+  ) {
+    throw new Error(
+      "DAGGLER_DEV_PREVIEW_PORT must be an integer from 1 to 65535.",
+    );
+  }
   const auth = createDagglerAuthFromEnv({
     ...process.env,
     DAGGLER_PUBLIC_URL: endpoint?.origin,
@@ -188,6 +218,15 @@ if (import.meta.main) {
   const key = process.env.DAGGLER_AUTH_KEY;
   const databasePath = process.env.DAGGLER_AUTH_DB;
   const githubSecret = process.env.DAGGLER_GITHUB_WEBHOOK_SECRET;
+  const runActions =
+    auth && databasePath
+      ? createSandboxRunActions({
+          databasePath,
+          allowlist: parseSandboxRunAllowlist(
+            process.env.DAGGLER_SANDBOX_RUN_ACTIONS,
+          ),
+        })
+      : undefined;
   const events =
     auth && key && databasePath && githubSecret
       ? createCiEvents({
@@ -202,9 +241,11 @@ if (import.meta.main) {
         })
       : undefined;
   const server = createHttpServer({
+    devPreviewPort: endpoint ? undefined : devPreviewPort,
     auth,
     drafts,
     events,
+    runActions,
     allowedHosts: [
       ...(endpoint ? [endpoint.host] : []),
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_HOSTS) ?? []).map((host) =>
@@ -218,6 +259,7 @@ if (import.meta.main) {
   });
   server.once("close", async () => {
     await events?.close();
+    runActions?.close();
     drafts?.close();
     auth?.close();
   });

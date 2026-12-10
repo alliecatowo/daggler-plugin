@@ -24,6 +24,10 @@ import { GitHubActions, GitHubToolError } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
 import { registerRepositorySettings } from "./native/repository-settings.ts";
+import {
+  registerSandboxRunTools,
+  type createSandboxRunActions,
+} from "./run-actions/index.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
 const defaultUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
@@ -39,7 +43,13 @@ export function createMcpServer({
   uiFile = defaultUi,
   auth,
   drafts,
-}: { uiFile?: URL; auth?: DagglerAuth; drafts?: WorkflowDraftStore } = {}) {
+  runActions,
+}: {
+  uiFile?: URL;
+  auth?: DagglerAuth;
+  drafts?: WorkflowDraftStore;
+  runActions?: ReturnType<typeof createSandboxRunActions>;
+} = {}) {
   const server = new McpServer(
     { name: "daggler", version: "0.1.0" },
     {
@@ -220,6 +230,13 @@ export function createMcpServer({
           }
           return { path, source, headSha: run.headSha };
         },
+      });
+    if (runActions)
+      registerSandboxRunTools(server, {
+        actions: runActions,
+        authorize: auth.githubRunIdentity,
+        resourceMetadataUrl: auth.resourceMetadataUrl,
+        workflowResourceUri: WORKFLOW_RESOURCE_URI,
       });
   }
 

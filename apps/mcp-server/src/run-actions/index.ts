@@ -1,0 +1,451 @@
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import {
+  GitHubActions,
+  githubAuthenticationExpired,
+  githubErrorMessage,
+  githubRequestStatus,
+} from "../github/client.ts";
+import {
+  prepareRunActionSchema,
+  previewSchema,
+  receiptSchema,
+  repositoryInput,
+  githubId,
+  type BoundRunAction,
+  type PrepareRunAction,
+  type RunActionReceipt,
+} from "@daggler/ci-contracts";
+import { canonicalInputs, type SandboxRunPolicy } from "./policy.ts";
+import { RunActionStore } from "./store.ts";
+
+export { parseSandboxRunAllowlist, type SandboxRunPolicy } from "./policy.ts";
+
+const mcpScopes = ["ci:run"];
+const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+
+const dispatchShape = prepareRunActionSchema.options[1].shape;
+// MCP tool discovery requires an object at the root. The action union validates
+// the action-specific fields before a preview can be saved.
+const prepareToolInput = repositoryInput.strict().extend({
+  action: z.enum(["rerun", "dispatch"]),
+  runId: githubId.optional().describe("Required for a rerun."),
+  attempt: githubId
+    .optional()
+    .describe("Required for a rerun. The current completed attempt number."),
+  workflowId: githubId.optional().describe("Required for a dispatch."),
+  ref: dispatchShape.ref
+    .optional()
+    .describe("Required for a dispatch. The exact configured ref."),
+  inputs: dispatchShape.inputs
+    .unwrap()
+    .optional()
+    .describe("The explicitly approved values for the dispatch."),
+});
+
+interface Identity {
+  userId: number;
+  accessToken: string;
+}
+
+type ClientIdentity = Identity & { clientId: string };
+
+interface RunActionServiceOptions {
+  databasePath: string;
+  allowlist: readonly SandboxRunPolicy[];
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+interface RunActionToolOptions {
+  actions: SandboxRunActions;
+  authorize(authInfo: AuthInfo | undefined): Promise<Identity | undefined>;
+  resourceMetadataUrl: string;
+  workflowResourceUri: string;
+}
+
+class RunActionError extends Error {}
+
+function normalizedRepository(owner: string, repo: string) {
+  return { owner: owner.toLowerCase(), repo: repo.toLowerCase() };
+}
+
+function compareRepo(policy: SandboxRunPolicy, input: PrepareRunAction) {
+  return (
+    policy.owner.toLowerCase() === input.owner.toLowerCase() &&
+    policy.repo.toLowerCase() === input.repo.toLowerCase()
+  );
+}
+
+function dispatchPermitted(
+  policy: SandboxRunPolicy | undefined,
+): SandboxRunPolicy {
+  if (!policy?.dispatch)
+    throw new RunActionError(
+      "That exact repository, workflow and ref is not approved for sandbox dispatch.",
+    );
+  return policy;
+}
+
+function failureMessage(error: unknown) {
+  if (error instanceof RunActionError) return error.message;
+  return githubErrorMessage(error);
+}
+
+class SandboxRunActions {
+  readonly #store: RunActionStore;
+  readonly #allowlist: readonly SandboxRunPolicy[];
+  readonly #fetch?: typeof fetch;
+  readonly #now: () => number;
+
+  constructor(options: RunActionServiceOptions) {
+    this.#store = new RunActionStore(options.databasePath);
+    this.#allowlist = structuredClone(options.allowlist);
+    this.#fetch = options.fetch;
+    this.#now = options.now ?? Date.now;
+  }
+
+  async #resolve(
+    github: GitHubActions,
+    input: PrepareRunAction,
+  ): Promise<BoundRunAction> {
+    const repo = normalizedRepository(input.owner, input.repo);
+    const allowed = this.#allowlist.filter((policy) =>
+      compareRepo(policy, input),
+    );
+    if (!allowed.length)
+      throw new RunActionError(
+        "That repository is outside the configured sandbox.",
+      );
+
+    if (input.action === "rerun") {
+      const candidates = allowed.filter((policy) => policy.rerun);
+      if (!candidates.length)
+        throw new RunActionError(
+          "Reruns are not enabled for this sandbox repository.",
+        );
+      const run = await github.getSandboxRerunState({
+        ...repo,
+        runId: input.runId,
+      });
+      if (
+        run.runId !== input.runId ||
+        run.attempt !== input.attempt ||
+        run.status !== "completed"
+      ) {
+        throw new RunActionError(
+          "The selected attempt is no longer the latest completed attempt. Inspect the run again before requesting approval.",
+        );
+      }
+      const policy = candidates.find(
+        (candidate) =>
+          candidate.repositoryId === run.repositoryId &&
+          candidate.workflowId === run.workflowId &&
+          candidate.ref === run.ref &&
+          candidate.headSha === run.headSha,
+      );
+      if (!policy || run.sourceRepositoryId !== run.repositoryId) {
+        throw new RunActionError(
+          "The original run does not match the reviewed sandbox workflow, ref and commit.",
+        );
+      }
+      return {
+        ...repo,
+        action: "rerun",
+        repositoryId: policy.repositoryId,
+        workflowId: policy.workflowId,
+        ref: policy.ref,
+        headSha: policy.headSha,
+        runId: input.runId,
+        attempt: input.attempt,
+      };
+    }
+
+    const policy = dispatchPermitted(
+      allowed.find(
+        (candidate) =>
+          candidate.workflowId === input.workflowId &&
+          candidate.ref === input.ref,
+      ),
+    );
+    let inputs;
+    try {
+      inputs = canonicalInputs(policy, input.inputs);
+    } catch (error) {
+      throw new RunActionError(
+        error instanceof Error
+          ? error.message
+          : "The dispatch inputs are not approved.",
+      );
+    }
+    const live = await github.getSandboxDispatchState({
+      ...repo,
+      workflowId: input.workflowId,
+      ref: input.ref,
+    });
+    if (
+      live.repositoryId !== policy.repositoryId ||
+      live.workflowId !== policy.workflowId ||
+      live.headSha !== policy.headSha
+    ) {
+      throw new RunActionError(
+        "The sandbox ref no longer points to the reviewed repository, workflow and commit.",
+      );
+    }
+    return {
+      ...repo,
+      action: "dispatch",
+      repositoryId: policy.repositoryId,
+      workflowId: policy.workflowId,
+      ref: policy.ref,
+      headSha: policy.headSha,
+      inputs,
+    };
+  }
+
+  async prepare(identity: ClientIdentity, input: PrepareRunAction) {
+    const github = new GitHubActions(identity.accessToken, {
+      fetch: this.#fetch,
+    });
+    const target = await this.#resolve(github, input);
+    return this.#store.create(
+      identity.userId,
+      identity.clientId,
+      target,
+      this.#now(),
+    );
+  }
+
+  async confirm(
+    identity: ClientIdentity,
+    token: string,
+  ): Promise<RunActionReceipt> {
+    const approval = this.#store.consume(
+      token,
+      identity.userId,
+      identity.clientId,
+      this.#now(),
+    );
+    if (!approval)
+      throw new RunActionError(
+        "This sandbox approval expired, was already used, or belongs to a different GitHub connection.",
+      );
+
+    const github = new GitHubActions(identity.accessToken, {
+      fetch: this.#fetch,
+    });
+    const { approvalId, target } = approval;
+    const current = await this.#resolve(github, target);
+    if (approval.expires <= this.#now()) {
+      throw new RunActionError(
+        "The approval expired during provider verification. Prepare a new approval.",
+      );
+    }
+    // Compare semantic targets after parsing the stored schema. JSON object member order is irrelevant.
+    if (
+      current.repositoryId !== target.repositoryId ||
+      current.workflowId !== target.workflowId ||
+      current.ref !== target.ref ||
+      current.headSha !== target.headSha
+    ) {
+      throw new RunActionError(
+        "The sandbox target changed after review. Prepare a new approval.",
+      );
+    }
+    if (
+      target.action === "rerun" &&
+      !this.#store.claimRerun(target, approvalId, this.#now())
+    ) {
+      throw new RunActionError(
+        "Daggler already submitted an approval for this attempt. Inspect the current GitHub run.",
+      );
+    }
+
+    let status: RunActionReceipt["status"] = "unknown";
+    let message =
+      "The provider result could not be verified. Inspect GitHub before preparing another action.";
+    let githubStatus: number | null = null;
+    let runId: number | null = target.action === "rerun" ? target.runId : null;
+    try {
+      if (target.action === "rerun") {
+        githubStatus = await github.postSandboxRerun(target);
+        if (githubStatus === 201) {
+          status = "accepted";
+          message =
+            "GitHub accepted the rerun request for the original workflow commit.";
+        }
+      } else {
+        const response = await github.postSandboxDispatch(target);
+        githubStatus = response.status;
+        runId = response.runId ?? null;
+        if ((githubStatus === 200 && runId !== null) || githubStatus === 204) {
+          status = "accepted";
+          message = runId
+            ? "GitHub accepted the sandbox dispatch and returned a run ID."
+            : "GitHub accepted the sandbox dispatch and returned no run ID.";
+        }
+      }
+    } catch (error) {
+      githubStatus = githubRequestStatus(error) ?? null;
+      if (
+        githubStatus !== null &&
+        githubStatus >= 400 &&
+        githubStatus < 500 &&
+        ![408, 409, 425, 429].includes(githubStatus)
+      ) {
+        status = "rejected";
+        message = githubErrorMessage(error);
+        if (target.action === "rerun")
+          this.#store.releaseRerun(target, approvalId);
+      }
+    }
+
+    const repoUrl = `https://github.com/${target.owner}/${target.repo}/actions`;
+    const receipt: RunActionReceipt = {
+      kind: "github-run-action-receipt",
+      evidence: "github-actions",
+      approvalId,
+      status,
+      target,
+      githubStatus,
+      runId,
+      url: runId ? `${repoUrl}/runs/${runId}` : repoUrl,
+      observedAt: new Date(this.#now()).toISOString(),
+      message,
+    };
+    this.#store.saveReceipt(receipt);
+    return receipt;
+  }
+
+  close() {
+    this.#store.close();
+  }
+}
+
+export function createSandboxRunActions(
+  options: RunActionServiceOptions,
+): SandboxRunActions | undefined {
+  return options.allowlist.length > 0
+    ? new SandboxRunActions(options)
+    : undefined;
+}
+
+export function registerSandboxRunTools(
+  server: McpServer,
+  options: RunActionToolOptions,
+) {
+  const metadataUrl = new URL(options.resourceMetadataUrl).href;
+  const securitySchemes = [{ type: "oauth2", scopes: mcpScopes }];
+  const annotations = {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: false,
+  };
+
+  function unauthorized(): CallToolResult {
+    const text =
+      "Connect an account with permission to execute the approved sandbox workflow.";
+    return {
+      content: [{ type: "text", text }],
+      isError: true,
+      _meta: {
+        "mcp/www_authenticate": [
+          `Bearer resource_metadata="${metadataUrl}", scope="${mcpScopes.join(" ")}", error="insufficient_scope", error_description="${text}"`,
+        ],
+      },
+    };
+  }
+
+  async function authorized(
+    authInfo: AuthInfo | undefined,
+    callback: (identity: ClientIdentity) => Promise<CallToolResult>,
+  ): Promise<CallToolResult> {
+    if (
+      !authInfo?.clientId ||
+      !mcpScopes.every((scope) => authInfo.scopes.includes(scope))
+    )
+      return unauthorized();
+
+    try {
+      const identity = await options.authorize(authInfo);
+      if (!identity) return unauthorized();
+      return await callback({ ...identity, clientId: authInfo.clientId });
+    } catch (error) {
+      if (githubAuthenticationExpired(error)) return unauthorized();
+      return {
+        content: [{ type: "text", text: failureMessage(error) }],
+        isError: true,
+      };
+    }
+  }
+
+  registerAppTool(
+    server,
+    "prepare_run_action",
+    {
+      title: "Review a sandbox run action",
+      description:
+        "Prepare a preview for a configured, non-production GitHub Actions workflow. Nothing runs until the user confirms from the Daggler card.",
+      inputSchema: prepareToolInput,
+      outputSchema: previewSchema,
+      annotations,
+      _meta: {
+        securitySchemes,
+        ui: { resourceUri: options.workflowResourceUri },
+      },
+    },
+    (input, { authInfo }) =>
+      authorized(authInfo, async (identity) => {
+        const parsed = prepareRunActionSchema.safeParse(input);
+        if (!parsed.success)
+          throw new RunActionError(
+            input.action === "rerun"
+              ? "Provide the exact repository, run ID and attempt for a rerun."
+              : "Provide the exact repository, workflow ID, ref and configured inputs for a dispatch.",
+          );
+        const { preview, approvalToken } = await options.actions.prepare(
+          identity,
+          parsed.data,
+        );
+        return {
+          content: [
+            {
+              type: "text",
+              text: "Review the exact sandbox action in Daggler to approve execution.",
+            },
+          ],
+          structuredContent: preview,
+          _meta: { approvalToken },
+        };
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "confirm_run_action",
+    {
+      title: "Run the approved sandbox workflow",
+      description:
+        "Submit the reviewed action only from an explicit confirmation in the Daggler preview. An approval is single-use and cannot be changed.",
+      inputSchema: z.strictObject({ approvalToken: tokenSchema }),
+      outputSchema: receiptSchema,
+      annotations,
+      _meta: {
+        securitySchemes,
+        ui: { resourceUri: options.workflowResourceUri, visibility: ["app"] },
+      },
+    },
+    ({ approvalToken }, { authInfo }) =>
+      authorized(authInfo, async (identity) => {
+        const receipt = await options.actions.confirm(identity, approvalToken);
+        return {
+          content: [{ type: "text", text: receipt.message }],
+          structuredContent: receipt,
+        };
+      }),
+  );
+}
