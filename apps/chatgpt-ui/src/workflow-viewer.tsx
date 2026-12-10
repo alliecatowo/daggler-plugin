@@ -390,6 +390,7 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
+  const retry = state.kind === "error" ? state.retry : undefined;
   const origin = document?.githubSnapshot?.origin ?? document?.origin;
   const draftOrigin = document?.githubSnapshot?.privateDrafts
     ? document.githubSnapshot.origin
@@ -413,7 +414,7 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
-  if (showInlineCard && state.kind !== "run-action") {
+  if (showInlineCard && state.kind !== "run-action" && !retry) {
     return (
       <InlineCard
         result={state}
@@ -555,8 +556,31 @@ export function WorkflowViewer() {
         </div>
       )}
       {state.kind === "error" && (
-        <div className="viewer-message" role="alert">
-          {state.message}
+        <div className="viewer-message">
+          <p role="alert">{state.message}</p>
+          {retry && (
+            <div className="edit-actions">
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() =>
+                  void openGitHubTool(retry.name, retry.arguments, false)
+                }
+              >
+                Retry GitHub read
+              </Button>
+              {retry.name !== "list_repositories" && (
+                <Button
+                  color="secondary"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void openGitHubTool("list_repositories", {})}
+                >
+                  Choose repository
+                </Button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {github && (
