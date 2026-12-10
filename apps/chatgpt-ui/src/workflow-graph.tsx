@@ -6,7 +6,7 @@ import {
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Background,
   Handle,
@@ -17,10 +17,12 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type OnEdgesChange,
   type OnNodesChange,
   type XYPosition,
   useReactFlow,
 } from "@xyflow/react";
+import { z } from "zod";
 
 type WorkflowJob = WorkflowInspection["jobs"][number];
 type JobNode = Node<
@@ -193,43 +195,109 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
   });
 }
 
+const storedLayout = z.array(
+  z.tuple([z.string(), z.object({ x: z.number(), y: z.number() })]),
+);
+
+function readLayout(key?: string): Map<string, XYPosition> {
+  if (key) {
+    try {
+      const value = sessionStorage.getItem(key);
+      if (value) {
+        const saved = storedLayout.safeParse(JSON.parse(value));
+        if (saved.success) return new Map(saved.data);
+      }
+    } catch {
+      // Embedded hosts can disable browser storage.
+    }
+  }
+  return new Map();
+}
+
 type WorkflowGraphProps = {
   inspection: WorkflowInspection;
+  draftId?: string;
   selectedJobId: string | null;
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
   onConnect?: (from: string, to: string) => void;
+  onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
 };
 
 export function WorkflowGraph({
   inspection,
+  draftId,
   selectedJobId,
   theme,
   onSelect,
   onConnect,
+  onDisconnect,
   onAddDependent,
 }: WorkflowGraphProps) {
-  const [positions, setPositions] = useState<Map<string, XYPosition>>(
-    () => new Map(),
-  );
+  const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
+  const [positions, setPositions] = useState(() => readLayout(layoutKey));
+  const [dragging, setDragging] = useState(false);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+  useEffect(() => {
+    if (!layoutKey || dragging || positions.size === 0) return;
+    try {
+      sessionStorage.setItem(layoutKey, JSON.stringify([...positions]));
+    } catch {
+      // The graph remains usable when storage is unavailable.
+    }
+  }, [dragging, layoutKey, positions]);
   const nodes = useMemo(() => initialNodes(inspection), [inspection]);
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
-    .map(({ source, target }): Edge => ({
-      id: JSON.stringify([source, target]),
-      source,
-      target,
-      selectable: false,
-      focusable: false,
-    }));
+    .map(({ source, target }): Edge => {
+      const id = JSON.stringify([source, target]);
+      return {
+        id,
+        source,
+        target,
+        selected: Boolean(onDisconnect) && id === selectedEdgeId,
+        selectable: Boolean(onDisconnect),
+        focusable: Boolean(onDisconnect),
+      };
+    });
+  const selectedEdge = edges.find(({ selected }) => selected);
+
+  const updateEdges: OnEdgesChange<Edge> = (changes) => {
+    const selection = changes.find(
+      (change) => change.type === "select" && change.selected,
+    );
+    if (selection?.type === "select") {
+      setSelectedEdgeId(selection.id);
+      onSelect(null);
+    } else if (changes.some((change) => change.type === "select")) {
+      setSelectedEdgeId(null);
+    }
+  };
+
+  async function disconnect() {
+    if (!selectedEdge || !onDisconnect || disconnecting) return;
+    const { id, source, target } = selectedEdge;
+    setDisconnecting(true);
+    try {
+      if (await onDisconnect(source, target)) {
+        setSelectedEdgeId((prior) => (prior === id ? null : prior));
+      }
+    } finally {
+      setDisconnecting(false);
+    }
+  }
 
   const updateNodes: OnNodesChange<JobNode> = (changes) => {
     const selection = changes.find(
       (change) => change.type === "select" && change.selected,
     );
-    if (selection?.type === "select") onSelect(selection.id);
+    if (selection?.type === "select") {
+      setSelectedEdgeId(null);
+      onSelect(selection.id);
+    }
     for (const change of changes) {
       if (change.type !== "position" || !change.position) continue;
       const position = change.position;
@@ -270,14 +338,34 @@ export function WorkflowGraph({
         onConnect={({ source, target }) => onConnect?.(source, target)}
         zoomOnScroll={false}
         zoomOnDoubleClick={false}
+        onNodeDragStart={() => setDragging(true)}
+        onNodeDragStop={() => setDragging(false)}
         onNodesChange={updateNodes}
-        onPaneClick={() => onSelect(null)}
+        onEdgesChange={updateEdges}
+        onPaneClick={() => {
+          setSelectedEdgeId(null);
+          onSelect(null);
+        }}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={18} size={1.1} color="var(--color-border-default)" />
         <Panel position="top-left" className="graph-label">
           <Branch aria-hidden="true" /> Dependencies
         </Panel>
+        {selectedEdge && (
+          <Panel position="bottom-left">
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              aria-label={`Disconnect ${selectedEdge.source} from ${selectedEdge.target}`}
+              disabled={disconnecting}
+              onClick={() => void disconnect()}
+            >
+              Disconnect dependency
+            </Button>
+          </Panel>
+        )}
         <Panel position="bottom-right">
           <FitButton />
         </Panel>

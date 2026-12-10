@@ -223,7 +223,7 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
   const { createCiEvents } = await import("../src/events/index.ts");
 
   const webhookSecret = `whsec_${Buffer.alloc(32, 7).toString("base64")}`;
-  const callback = "https://chatgpt.com/events/verified";
+  const callback = "https://connectors.api.openai.com/webhook/mcp-events/test";
   const identities = { userId: 5, accessToken: "mock-ghu-token" };
   const successful: unknown[] = [];
   let incomingCapability: unknown;

@@ -229,8 +229,8 @@ export function createCiEvents(options: EventOptions) {
   const store = new EventStore(options.databasePath, options.encryptionKey);
   const now = options.now ?? Date.now;
   const allowedHosts = new Set(
-    (options.callbackHosts ?? ["chatgpt.com"]).map((host) =>
-      host.toLowerCase(),
+    (options.callbackHosts ?? ["connectors.api.openai.com", "chatgpt.com"]).map(
+      (host) => host.toLowerCase(),
     ),
   );
   const callbackTransport = options.callbackTransport ?? postCallback;
