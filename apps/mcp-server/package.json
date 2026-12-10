@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "dev": "node --watch src/http.ts",
+    "dev": "node --watch --watch-kill-signal SIGINT src/http.ts",
     "start": "node dist/http.js",
     "stdio": "node dist/stdio.js",
     "test": "node --test test/*.test.ts"
