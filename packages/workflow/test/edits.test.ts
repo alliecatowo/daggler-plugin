@@ -363,6 +363,69 @@ test("withholds a preview when the source-preserving engine cannot remove the se
   );
 });
 
+test("moves ordered steps with their comments and preserves unrelated YAML", () => {
+  const first =
+    "      # checkout first\n      - uses: actions/checkout@v4 # keep pinned";
+  const second =
+    "      # execution\n      - name: Verify\n        run: |\n          echo verify";
+  const source = base.replace(
+    "      - run: |\n          echo 'build'",
+    first + "\n" + second,
+  );
+  const result = edit(
+    [{ type: "step.move", jobId: "build", from: 1, to: 0 }],
+    source,
+  );
+  assert.ok(result.ok);
+  assert.equal(result.revision, 4);
+  assert.equal(
+    result.source,
+    source.replace(first + "\n" + second, second + "\n" + first),
+  );
+  assert.equal(applyPatch(source, result.diff), result.source);
+  assert.deepEqual(
+    result.inspection.jobs[0]?.steps.map(({ kind }) => kind),
+    ["run", "uses"],
+  );
+});
+
+test("moves inline steps and preserves CRLF and the missing final newline", () => {
+  const inline = '[{run: "pnpm build"}, {uses: actions/checkout@v4}]';
+  const source = base
+    .replace('[{run: "pnpm test"}]', inline)
+    .trimEnd()
+    .replaceAll("\n", "\r\n");
+  const result = edit(
+    [{ type: "step.move", jobId: "test", from: 0, to: 1 }],
+    source,
+  );
+  assert.ok(result.ok);
+  assert.equal(
+    result.source,
+    source.replace(
+      inline,
+      '[{uses: actions/checkout@v4}, {run: "pnpm build"}]',
+    ),
+  );
+  const missing = edit(
+    [{ type: "step.move", jobId: "test", from: 5, to: 0 }],
+    source,
+  );
+  assert.ok(!missing.ok && missing.code === "TARGET_NOT_FOUND");
+});
+
+test("rejects moving an aliased step when the result would change its binding", () => {
+  const source = base.replace(
+    "      - run: |\n          echo 'build'",
+    "      - &build-step\n        run: echo build\n      - *build-step",
+  );
+  const result = edit(
+    [{ type: "step.move", jobId: "build", from: 1, to: 0 }],
+    source,
+  );
+  assert.ok(!result.ok && result.code === "UNSUPPORTED_TARGET");
+});
+
 test("removes a job and only its dependent needs edges in one revision", () => {
   const result = edit([{ type: "job.remove", jobId: "build" }]);
   assert.ok(result.ok);
