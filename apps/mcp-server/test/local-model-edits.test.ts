@@ -60,8 +60,13 @@ test("model edits use the paired snapshot and never overwrite a newer working fi
     local.callTool({ name, arguments: args });
   const inspection = await call("inspect_local_workflow");
   assert.equal(inspection.isError, undefined);
+  const version = inspection.structuredContent?.version;
+  assert.equal(typeof version, "string");
   assert.deepEqual(inspection.content, [
-    { type: "text", text: `Saved workflow YAML for ${path}\n\n${original}` },
+    {
+      type: "text",
+      text: `Saved workflow YAML for ${path}\nSave version ${version}\n\n${original}`,
+    },
   ]);
   assert.deepEqual(inspection.structuredContent?.graph, {
     kind: "workflow",
@@ -72,8 +77,6 @@ test("model edits use the paired snapshot and never overwrite a newer working fi
     edges: [],
   });
 
-  const version = inspection.structuredContent?.version;
-  assert.equal(typeof version, "string");
   const fromEditor = await call("read_local_workflow");
   assert.deepEqual(fromEditor._meta?.fileVersion, { etag: version });
   const outside = await call("inspect_local_workflow", { path: file });

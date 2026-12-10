@@ -80,7 +80,7 @@ export function registerLocalModelEdits(server: McpServer, files: Files) {
           content: [
             {
               type: "text",
-              text: `Saved workflow YAML for ${path}\n\n${snapshot.source}`,
+              text: `Saved workflow YAML for ${path}\nSave version ${snapshot.fileVersion.etag}\n\n${snapshot.source}`,
             },
           ],
           structuredContent: graphSnapshot(path, snapshot),
