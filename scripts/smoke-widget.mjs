@@ -1908,6 +1908,30 @@ try {
   );
   await page.getByRole("button", { name: "YAML", exact: true }).click();
   await page.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+  const runMenuButton = page.getByRole("button", { name: "Run", exact: true });
+  await runMenuButton.press("Enter");
+  const runMenu = page.getByRole("group", { name: "Run destination" });
+  assert.ok(
+    await runMenu.evaluate((menu) => {
+      const { left, right } = menu.getBoundingClientRect();
+      return left >= 0 && right <= document.documentElement.clientWidth;
+    }),
+  );
+  assert.equal(
+    await runMenu.getByRole("button", { name: /^Run locally/ }).isDisabled(),
+    true,
+  );
+  assert.equal(
+    await runMenu.getByRole("button", { name: /^Run in cloud/ }).isDisabled(),
+    true,
+  );
+  await page.keyboard.press("Tab");
+  await runMenu
+    .getByRole("button", { name: /^Simulate/ })
+    .and(page.locator("button:focus"))
+    .waitFor();
+  await page.keyboard.press("Enter");
+  await page.getByRole("region", { name: "Event simulation" }).waitFor();
 
   assert.deepEqual(errors, []);
   console.log(
