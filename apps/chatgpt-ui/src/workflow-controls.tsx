@@ -1,11 +1,13 @@
-import type {
-  WorkflowEditCommand,
-  WorkflowEditStep,
-  WorkflowJob,
+import {
+  workflowStepConversionSchema,
+  type WorkflowEditCommand,
+  type WorkflowEditStep,
+  type WorkflowJob,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Checkbox } from "@openai/apps-sdk-ui/components/Checkbox";
 import { Input } from "@openai/apps-sdk-ui/components/Input";
+import { Select, type Option } from "@openai/apps-sdk-ui/components/Select";
 import { Textarea } from "@openai/apps-sdk-ui/components/Textarea";
 import { useId, useState, type FormEvent } from "react";
 
@@ -301,6 +303,11 @@ export function EditJob({
   );
 }
 
+const stepKinds: Option<StepKind>[] = [
+  { value: "run", label: "Run a command" },
+  { value: "uses", label: "Use an action" },
+];
+
 export function EditStep({
   jobId,
   index,
@@ -311,51 +318,108 @@ export function EditStep({
 }: {
   jobId: string;
   index: number;
-  kind: "run" | "uses";
+  kind: StepKind;
   value: string;
   commit: Commit;
   close: () => void;
 }) {
   const fieldId = useId();
+  const errorId = useId();
+  const [targetKind, setTargetKind] = useState(kind);
+  const [values, setValues] = useState({ run: "", uses: "", [kind]: value });
+  const [inputError, setInputError] = useState<string>();
   const [saving, setSaving] = useState(false);
+
+  function setValue(text: string) {
+    setValues((previous) => ({ ...previous, [targetKind]: text }));
+    setInputError(undefined);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const value = String(new FormData(event.currentTarget).get("value"));
+    const body = values[targetKind];
+    let command: WorkflowEditCommand;
+    if (targetKind === kind) {
+      command =
+        targetKind === "run"
+          ? { type: "step.setRun", jobId, index, run: body }
+          : { type: "step.setUses", jobId, index, uses: body.trim() };
+    } else {
+      const parsed = workflowStepConversionSchema.safeParse(
+        targetKind === "run"
+          ? { type: targetKind, run: body }
+          : { type: targetKind, uses: body.trim() },
+      );
+      if (!parsed.success) {
+        setInputError(
+          targetKind === "run"
+            ? "Enter the command to run."
+            : "Enter an action reference such as owner/action@ref, ./path, or docker://image.",
+        );
+        return;
+      }
+      command = {
+        type: "step.convert",
+        jobId,
+        index,
+        replacement: parsed.data,
+      };
+    }
     setSaving(true);
-    const saved = await commit(
-      kind === "run"
-        ? { type: "step.setRun", jobId, index, run: value }
-        : { type: "step.setUses", jobId, index, uses: value.trim() },
-    );
-    setSaving(false);
-    if (saved) close();
+    try {
+      if (await commit(command)) close();
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
     <form className="edit-form" onSubmit={(event) => void submit(event)}>
+      <fieldset className="min-w-0">
+        <legend className="mb-1 text-xs">Step type</legend>
+        <Select
+          options={stepKinds}
+          value={targetKind}
+          onChange={({ value }) => {
+            setTargetKind(value);
+            setInputError(undefined);
+          }}
+          size="sm"
+          disabled={saving}
+        />
+      </fieldset>
       <label htmlFor={fieldId}>
-        {kind === "run" ? "Command" : "Action reference"}
+        {targetKind === "run" ? "Command" : "Action reference"}
       </label>
-      {kind === "run" ? (
+      {targetKind === "run" ? (
         <Textarea
           id={fieldId}
-          name="value"
-          defaultValue={value}
+          value={values.run}
+          onChange={(event) => setValue(event.currentTarget.value)}
+          aria-invalid={Boolean(inputError)}
+          aria-describedby={inputError ? errorId : undefined}
           maxLength={16384}
           rows={3}
           required
-          autoFocus
+          autoFocus={kind === targetKind}
         />
       ) : (
         <Input
           id={fieldId}
-          name="value"
-          defaultValue={value}
+          value={values.uses}
+          onChange={(event) => setValue(event.currentTarget.value)}
+          aria-invalid={Boolean(inputError)}
+          aria-describedby={inputError ? errorId : undefined}
           maxLength={512}
+          placeholder="owner/action@ref"
           required
-          autoFocus
+          autoFocus={kind === targetKind}
         />
+      )}
+      {inputError && (
+        <p id={errorId} role="alert">
+          {inputError}
+        </p>
       )}
       <div className="edit-actions">
         <Button type="submit" color="primary" size="sm" disabled={saving}>

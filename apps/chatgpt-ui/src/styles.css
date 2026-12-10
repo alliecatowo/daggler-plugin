@@ -6,8 +6,13 @@
   font-family: var(--font-sans, system-ui, sans-serif);
 }
 
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
 body {
   margin: 0;
+  background: var(--color-surface);
 }
 
 .viewer {
@@ -297,6 +302,32 @@ body {
   font-size: 12px;
   line-height: 1.65;
   tab-size: 2;
+}
+
+.yaml-source {
+  color-scheme: light;
+}
+
+[data-theme="dark"] .yaml-source {
+  color-scheme: dark;
+}
+
+.yaml-source .hljs-attr,
+.yaml-source .hljs-meta {
+  color: light-dark(#1d4ed8, #93c5fd);
+}
+
+.yaml-source .hljs-string {
+  color: light-dark(#166534, #86efac);
+}
+
+.yaml-source .hljs-literal,
+.yaml-source .hljs-number {
+  color: light-dark(#7e22ce, #d8b4fe);
+}
+
+.yaml-source .hljs-comment {
+  color: var(--color-text-secondary);
 }
 
 .draft-review-header,
@@ -598,10 +629,10 @@ body {
 }
 
 .review-diff [data-change="added"] {
-  background: color-mix(in srgb, #12965d 15%, transparent);
+  background: var(--green-a50);
 }
 .review-diff [data-change="removed"] {
-  background: color-mix(in srgb, #d13438 13%, transparent);
+  background: var(--red-a50);
 }
 
 .approval-details {
@@ -791,4 +822,121 @@ body {
   .inline-log-evidence svg {
     transition: none;
   }
+}
+
+.yaml-editor {
+  --yaml-key: var(--purple-700);
+  --yaml-literal: var(--blue-700);
+  --yaml-bracket: var(--yellow-800);
+  --yaml-active-line: var(--purple-a25);
+  min-width: 0;
+  background: var(--color-surface-secondary);
+  font-family: var(--font-mono);
+}
+
+[data-theme="dark"] .yaml-editor {
+  --yaml-key: var(--purple-200);
+  --yaml-literal: var(--blue-100);
+  --yaml-bracket: var(--yellow-300);
+}
+
+.yaml-editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+
+.yaml-editor-header code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yaml-editor-header span {
+  padding: 2px 6px;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 5px;
+  line-height: 1.2;
+}
+
+.yaml-editor .cm-editor {
+  height: clamp(330px, 68vh, 720px);
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.yaml-editor .cm-editor.cm-focused {
+  outline: 1px solid var(--color-border-default);
+  outline-offset: -1px;
+}
+
+.yaml-editor .cm-scroller {
+  font-family: inherit;
+}
+
+.yaml-editor .cm-content,
+.yaml-editor .cm-gutter {
+  padding-block: 10px;
+}
+
+.yaml-editor .cm-line {
+  padding-inline: 12px 18px;
+}
+
+.yaml-editor .cm-gutters {
+  border-right: 1px solid var(--color-border-subtle);
+  color: var(--color-text-tertiary);
+  background: var(--color-surface-secondary);
+}
+
+.yaml-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 42px;
+  padding-inline: 6px 10px;
+}
+
+.yaml-editor .cm-activeLine,
+.yaml-editor .cm-activeLineGutter {
+  color: var(--color-text);
+  background: var(--yaml-active-line);
+}
+
+.yaml-editor .cm-activeLineGutter {
+  box-shadow: inset -2px 0 var(--yaml-key);
+}
+
+.yaml-editor .cm-cursor {
+  border-left-color: var(--yaml-key);
+}
+
+.yaml-editor .cm-editor .cm-selectionBackground,
+.yaml-editor .cm-editor.cm-focused .cm-selectionBackground {
+  background: var(--blue-a75);
+}
+
+.yaml-editor .cm-matchingBracket {
+  background: var(--yellow-a50);
+}
+
+.yaml-editor .yaml-key {
+  color: var(--yaml-key);
+}
+
+.yaml-editor .yaml-literal {
+  color: var(--yaml-literal);
+}
+
+.yaml-editor .yaml-bracket {
+  color: var(--yaml-bracket);
+}
+
+.yaml-editor .yaml-comment {
+  color: var(--color-text-secondary);
 }
