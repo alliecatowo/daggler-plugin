@@ -69,7 +69,7 @@ function summarizeJob(target: RunTarget, job: Job) {
   };
 }
 
-function requestStatus(error: unknown): number | undefined {
+export function githubRequestStatus(error: unknown): number | undefined {
   return error instanceof Error &&
     "status" in error &&
     typeof error.status === "number"
@@ -78,19 +78,19 @@ function requestStatus(error: unknown): number | undefined {
 }
 
 export function githubAuthenticationExpired(error: unknown) {
-  return requestStatus(error) === 401;
+  return githubRequestStatus(error) === 401;
 }
 
 export function githubEventAccessRevoked(error: unknown) {
   return (
     error instanceof GitHubToolError ||
-    [401, 404, 410].includes(requestStatus(error) ?? 0)
+    [401, 404, 410].includes(githubRequestStatus(error) ?? 0)
   );
 }
 
 export function githubErrorMessage(error: unknown) {
   if (error instanceof GitHubToolError) return error.message;
-  switch (requestStatus(error)) {
+  switch (githubRequestStatus(error)) {
     case 403:
       return "GitHub denied the request or rate-limited it. Check the GitHub App’s repository permissions and try again.";
     case 404:
@@ -140,7 +140,7 @@ export class GitHubActions {
     });
   }
 
-  async *#repositories(owner?: string) {
+  async *#repositories(owner?: string, requireWrite = false) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
         per_page: maxInstallations,
@@ -148,8 +148,8 @@ export class GitHubActions {
     const matching = installations.data.installations.filter(
       (installation) =>
         !installation.suspended_at &&
-        (installation.permissions.actions === "read" ||
-          installation.permissions.actions === "write") &&
+        (installation.permissions.actions === "write" ||
+          (!requireWrite && installation.permissions.actions === "read")) &&
         (owner === undefined ||
           (installation.account != null &&
             "login" in installation.account &&
@@ -186,8 +186,11 @@ export class GitHubActions {
     return repositories;
   }
 
-  async #findRepository(target: RepositoryTarget) {
-    for await (const repository of this.#repositories(target.owner)) {
+  async #findRepository(target: RepositoryTarget, requireWrite = false) {
+    for await (const repository of this.#repositories(
+      target.owner,
+      requireWrite,
+    )) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
         repository.name.toLowerCase() === target.repo.toLowerCase()
@@ -203,6 +206,106 @@ export class GitHubActions {
   async #authorizeRepo(target: RepositoryTarget) {
     const repository = await this.#findRepository(target);
     return { owner: repository.owner.login, repo: repository.name };
+  }
+
+  async #authorizeSandboxRepository(target: RepositoryTarget) {
+    const repository = await this.#findRepository(target, true);
+    const params = { owner: repository.owner.login, repo: repository.name };
+    const { data } = await this.#api.rest.repos.get(params);
+    if (
+      data.id !== repository.id ||
+      data.permissions?.push !== true ||
+      data.archived ||
+      data.disabled
+    ) {
+      throw new GitHubToolError(
+        "Your connected GitHub account cannot run Actions in this sandbox repository.",
+      );
+    }
+    return { params, repositoryId: repository.id };
+  }
+
+  async getSandboxRerunState(request: RepositoryTarget & { runId: number }) {
+    const { params, repositoryId } =
+      await this.#authorizeSandboxRepository(request);
+    // Fetch the latest run state. GitHub's rerun endpoint cannot act on a historical attempt.
+    const { data: run } = await this.#api.rest.actions.getWorkflowRun({
+      ...params,
+      run_id: request.runId,
+    });
+    return {
+      repositoryId,
+      sourceRepositoryId: run.head_repository?.id,
+      workflowId: run.workflow_id,
+      runId: run.id,
+      attempt: run.run_attempt,
+      status: run.status,
+      ref: run.head_branch,
+      headSha: run.head_sha,
+    };
+  }
+
+  async getSandboxDispatchState(
+    request: RepositoryTarget & { workflowId: number; ref: string },
+  ) {
+    const { params, repositoryId } =
+      await this.#authorizeSandboxRepository(request);
+    const { data: workflow } = await this.#api.rest.actions.getWorkflow({
+      ...params,
+      workflow_id: request.workflowId,
+    });
+    if (workflow.state !== "active") {
+      throw new GitHubToolError("The sandbox workflow is not active.");
+    }
+    const { data: commit } = await this.#api.rest.repos.getCommit({
+      ...params,
+      ref: request.ref,
+    });
+    return {
+      repositoryId,
+      workflowId: workflow.id,
+      ref: request.ref,
+      headSha: commit.sha,
+    };
+  }
+
+  async postSandboxRerun(target: RepositoryTarget & { runId: number }) {
+    const { status } = await this.#api.rest.actions.reRunWorkflow({
+      owner: target.owner,
+      repo: target.repo,
+      run_id: target.runId,
+      enable_debug_logging: false,
+    });
+    return status;
+  }
+
+  async postSandboxDispatch(
+    target: RepositoryTarget & {
+      workflowId: number;
+      ref: string;
+      inputs: Record<string, string | number | boolean>;
+    },
+  ) {
+    const response = await this.#api.rest.actions.createWorkflowDispatch({
+      owner: target.owner,
+      repo: target.repo,
+      workflow_id: target.workflowId,
+      ref: target.ref,
+      inputs: target.inputs,
+    });
+    const data: unknown = response.data;
+    return {
+      status: response.status,
+      runId:
+        data &&
+        typeof data === "object" &&
+        "workflow_run_id" in data &&
+        typeof data.workflow_run_id === "number" &&
+        Number.isSafeInteger(data.workflow_run_id) &&
+        data.workflow_run_id > 0
+          ? data.workflow_run_id
+          : undefined,
+    };
   }
 
   async resolveEventScope(

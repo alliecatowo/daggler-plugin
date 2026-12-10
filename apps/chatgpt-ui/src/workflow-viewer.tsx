@@ -8,6 +8,7 @@ import {
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { GitHubViewer } from "./github-viewer";
+import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob } from "./workflow-controls";
 import type { WorkflowDocument } from "./workflow-document";
@@ -355,6 +356,7 @@ export function WorkflowViewer() {
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
   const github = state.kind === "github" ? state.view : null;
+  const runAction = state.kind === "run-action" ? state.view : null;
 
   useEffect(() => {
     if (!document || document.sourceKind === "provided")
@@ -372,7 +374,9 @@ export function WorkflowViewer() {
             <h1>
               {github
                 ? `${github.repository.owner}/${github.repository.name}`
-                : document?.inspection.name || "Workflow viewer"}
+                : runAction
+                  ? `${runAction.target.owner}/${runAction.target.repo}`
+                  : document?.inspection.name || "Workflow viewer"}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -411,7 +415,7 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
-          {!github && (
+          {!github && !runAction && (
             <Button
               color="secondary"
               variant="outline"
@@ -449,6 +453,15 @@ export function WorkflowViewer() {
         <GitHubViewer
           view={github}
           openTool={openGitHubTool}
+          openLink={openGitHubLink}
+        />
+      )}
+      {runAction && (
+        <RunApproval
+          view={runAction}
+          confirm={(approvalToken) =>
+            void openGitHubTool("confirm_run_action", { approvalToken }, false)
+          }
           openLink={openGitHubLink}
         />
       )}

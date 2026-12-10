@@ -9,7 +9,12 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
 
-type Pending = {
+export type ScopedGrant = {
+  scopes?: string[];
+  sandboxPolicyFingerprint?: string;
+};
+
+type Pending = ScopedGrant & {
   clientId: string;
   redirectUri: string;
   clientState?: string;
@@ -18,7 +23,10 @@ type Pending = {
   upstreamVerifier?: string;
 };
 
-type GrantReference = { clientId: string; connectionId: string };
+export type GrantReference = ScopedGrant & {
+  clientId: string;
+  connectionId: string;
+};
 type AuthorizationCode = GrantReference & {
   redirectUri: string;
   codeChallenge: string;

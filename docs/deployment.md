@@ -65,3 +65,24 @@ mise exec -- node scripts/verify-github-account.mjs \
 ```
 
 Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates an example draft to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.
+
+## Optional sandbox run approvals
+
+The hosted plugin remains read-only when `DAGGLER_SANDBOX_RUN_ACTIONS` is unset. To allow sandbox writes, review the workflow commit and configure exact repository and workflow IDs, ref, commit SHA, and allowed input values. Keep this deployment limited to disposable repositories. GitHub also requires the installation and linked user to have Actions write access. The MCP client must register and request the separate `ci:run` scope.
+
+```json
+[
+  {
+    "owner": "alliecatowo",
+    "repo": "daggler-ci-sandbox",
+    "repositoryId": 1491711639,
+    "workflowId": 448809106,
+    "ref": "main",
+    "headSha": "31487c72ac415cbc61d0fb809789dc927c4005df",
+    "rerun": true,
+    "dispatch": { "inputs": { "outcome": ["pass", "fail"] } }
+  }
+]
+```
+
+`prepare_run_action` shows the exact target. The native approval card is the only surface that can submit that approval. Refreshing the reviewed commit requires updating the allowlist and linking again for run access. Check the provider receipt before interpreting the result. A provider acknowledgement establishes that GitHub accepted a request. Inspect the resulting run to verify its commit and conclusion.
