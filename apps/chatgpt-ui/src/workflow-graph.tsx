@@ -6,7 +6,7 @@ import {
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Background,
   Handle,
@@ -21,6 +21,7 @@ import {
   type XYPosition,
   useReactFlow,
 } from "@xyflow/react";
+import { z } from "zod";
 
 type WorkflowJob = WorkflowInspection["jobs"][number];
 type JobNode = Node<
@@ -193,8 +194,28 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
   });
 }
 
+const storedLayout = z.array(
+  z.tuple([z.string(), z.object({ x: z.number(), y: z.number() })]),
+);
+
+function readLayout(key?: string): Map<string, XYPosition> {
+  if (key) {
+    try {
+      const value = sessionStorage.getItem(key);
+      if (value) {
+        const saved = storedLayout.safeParse(JSON.parse(value));
+        if (saved.success) return new Map(saved.data);
+      }
+    } catch {
+      // Embedded hosts can disable browser storage.
+    }
+  }
+  return new Map();
+}
+
 type WorkflowGraphProps = {
   inspection: WorkflowInspection;
+  draftId?: string;
   selectedJobId: string | null;
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
@@ -204,15 +225,24 @@ type WorkflowGraphProps = {
 
 export function WorkflowGraph({
   inspection,
+  draftId,
   selectedJobId,
   theme,
   onSelect,
   onConnect,
   onAddDependent,
 }: WorkflowGraphProps) {
-  const [positions, setPositions] = useState<Map<string, XYPosition>>(
-    () => new Map(),
-  );
+  const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
+  const [positions, setPositions] = useState(() => readLayout(layoutKey));
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    if (!layoutKey || dragging || positions.size === 0) return;
+    try {
+      sessionStorage.setItem(layoutKey, JSON.stringify([...positions]));
+    } catch {
+      // The graph remains usable when storage is unavailable.
+    }
+  }, [dragging, layoutKey, positions]);
   const nodes = useMemo(() => initialNodes(inspection), [inspection]);
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
@@ -270,6 +300,8 @@ export function WorkflowGraph({
         onConnect={({ source, target }) => onConnect?.(source, target)}
         zoomOnScroll={false}
         zoomOnDoubleClick={false}
+        onNodeDragStart={() => setDragging(true)}
+        onNodeDragStop={() => setDragging(false)}
         onNodesChange={updateNodes}
         onPaneClick={() => onSelect(null)}
         proOptions={{ hideAttribution: true }}
