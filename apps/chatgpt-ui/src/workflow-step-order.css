@@ -18,10 +18,22 @@
 .inspector-step[data-step-insertion="after"]::after {
   inset-block-end: 0;
 }
+.inspector-step .inspector-step-row {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
 .inspector-step-summary {
-  min-width: 0;
-  flex: 1;
+  min-inline-size: min(8rem, 100%);
+  flex: 1 0 8rem;
   overflow-wrap: anywhere;
+}
+.inspector-step-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
 }
 .inspector-action-summary {
   display: flex;

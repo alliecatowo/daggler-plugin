@@ -6,10 +6,12 @@ type Destination = "local" | "cloud" | "simulate";
 
 export function RunDestinations({
   local,
+  localUnavailable,
   cloud,
   select,
 }: {
   local: boolean;
+  localUnavailable?: string;
   cloud: boolean;
   select: (destination: Destination) => void;
 }) {
@@ -72,7 +74,9 @@ export function RunDestinations({
           >
             <strong>Run locally</strong>
             <small>
-              {local ? "act · Docker" : "Open a file in a paired checkout"}
+              {local
+                ? "act · Docker"
+                : (localUnavailable ?? "Open a file in a paired checkout")}
             </small>
           </button>
           <button

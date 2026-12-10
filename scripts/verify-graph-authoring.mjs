@@ -348,7 +348,18 @@ try {
     rows.locator(".inspector-step-label").allTextContents();
   assert.deepEqual(await rowNames(), ["Checkout", "Install", "Check types"]);
   const checkout = rows.first();
-  await checkout.getByText("actions/checkout@v7", { exact: true }).waitFor();
+  const actionReference = checkout.getByText("actions/checkout@v7", {
+    exact: true,
+  });
+  await actionReference.waitFor();
+  assert.ok(
+    await actionReference.evaluate((reference) => {
+      const text = document.createRange();
+      text.selectNodeContents(reference);
+      return text.getClientRects().length <= 3;
+    }),
+    "The action reference should stay readable beside step controls in the narrow inspector",
+  );
   await checkout.getByText("2 configured inputs", { exact: true }).waitFor();
   assert.doesNotMatch(
     await checkout.textContent(),
