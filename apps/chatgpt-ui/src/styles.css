@@ -604,6 +604,26 @@ body {
   background: color-mix(in srgb, #d13438 13%, transparent);
 }
 
+.approval-details {
+  display: grid;
+  gap: 0.4rem;
+  font-size: 0.85rem;
+}
+.approval-details div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.approval-details dt {
+  flex-shrink: 0;
+  color: var(--color-text-secondary);
+}
+.approval-details dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
 .viewer[data-fullscreen="true"] {
   border: 0;
   border-radius: 0;

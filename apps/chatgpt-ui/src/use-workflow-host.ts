@@ -1,5 +1,7 @@
 import {
   githubViewSchema,
+  previewSchema,
+  receiptSchema,
   repositoryInput,
   runInput,
   type GitHubView,
@@ -17,6 +19,7 @@ import {
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { RunActionView } from "./run-approval";
 import {
   exampleDocument,
   inspectDocument,
@@ -48,6 +51,7 @@ type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
+  | { kind: "run-action"; view: RunActionView }
   | { kind: "error"; message: string; retry?: GitHubRequest };
 
 function deepLinkTool(path: string): GitHubRequest | undefined {
@@ -95,6 +99,17 @@ function toolView(
   }
   const github = githubViewSchema.safeParse(result.structuredContent);
   if (github.success) return { kind: "github", view: github.data };
+  const receipt = receiptSchema.safeParse(result.structuredContent);
+  if (receipt.success) return { kind: "run-action", view: receipt.data };
+  const preview = previewSchema.safeParse(result.structuredContent);
+  const approvalToken = result._meta?.approvalToken;
+  if (
+    preview.success &&
+    typeof approvalToken === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(approvalToken)
+  ) {
+    return { kind: "run-action", view: { ...preview.data, approvalToken } };
+  }
   const draft = parseDraftDocument(result.structuredContent, result._meta);
   if (draft) return { kind: "ready", document: draft };
 

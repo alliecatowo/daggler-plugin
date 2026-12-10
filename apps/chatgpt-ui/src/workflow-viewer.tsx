@@ -13,6 +13,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
+import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import {
@@ -700,6 +701,7 @@ export function WorkflowViewer() {
     ? document.githubSnapshot.origin
     : undefined;
   const github = state.kind === "github" ? state.view : null;
+  const runAction = state.kind === "run-action" ? state.view : null;
   const workspacePrompt = nativeWorkspace
     ? contextualPrompt(document, github)
     : undefined;
@@ -717,7 +719,7 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
-  if (showInlineCard) {
+  if (showInlineCard && state.kind !== "run-action") {
     return (
       <InlineCard
         result={state}
@@ -745,7 +747,9 @@ export function WorkflowViewer() {
                 ? "GitHub repositories"
                 : github
                   ? `${github.repository.owner}/${github.repository.name}`
-                  : document?.inspection.name || "Workflow viewer"}
+                  : runAction
+                    ? `${runAction.target.owner}/${runAction.target.repo}`
+                    : document?.inspection.name || "Workflow viewer"}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -823,7 +827,7 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {!github && (
+          {!github && !runAction && (
             <Button
               color="secondary"
               variant="outline"
@@ -897,6 +901,19 @@ export function WorkflowViewer() {
             state.kind === "github" && state.defaultRepositoryUnavailable
           }
           openTool={openGitHubTool}
+          openLink={openGitHubLink}
+        />
+      )}
+      {runAction && (
+        <RunApproval
+          view={runAction}
+          confirm={(approvalToken) =>
+            void openGitHubTool(
+              "confirm_run_action",
+              { approvalToken },
+              { retainPrevious: false },
+            )
+          }
           openLink={openGitHubLink}
         />
       )}
