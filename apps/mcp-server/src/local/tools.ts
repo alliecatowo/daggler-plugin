@@ -97,7 +97,7 @@ function guarded<T>(
   };
 }
 
-async function workflowBytes(root: string, path: string) {
+export async function workflowBytes(root: string, path: string) {
   const file = join(root, path);
   if ((await realpath(file).catch(() => undefined)) !== file)
     throw new LocalRunError(

@@ -1,3 +1,4 @@
+import { type GitHubView } from "@daggler/ci-contracts";
 import {
   createWorkflowDiff,
   readWorkflowStep,
@@ -23,6 +24,14 @@ import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
+import {
+  RepositoryWorkspaceSelectors,
+  type RepositoryWorkspaceContext,
+} from "./repository-workspace-selectors";
+import { useSnapshotRun } from "./use-snapshot-run";
+import { LocalWorkspaceSelectors } from "./local-workspace-selectors";
+import { RunDestinations } from "./run-destinations";
+import { SandboxDispatchControl } from "./sandbox-controls";
 import { LocalRun } from "./local-run";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
@@ -53,10 +62,16 @@ type View =
   | "diff"
   | "validate"
   | "simulate"
-  | "local";
+  | "local"
+  | "cloud";
 type StepDirection = "up" | "down";
 
+type ExactRun = Extract<GitHubView, { kind: "github-run" }>;
 type DocumentViewProps = {
+  execution?: ExactRun;
+  onReviewExecution?: () => void;
+  onReviewJob?: (jobId: number) => void;
+  openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   environment?: WorkflowEnvironment;
   callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
@@ -78,6 +93,10 @@ type DocumentViewProps = {
 
 function WorkflowContent({
   document,
+  execution,
+  onReviewExecution,
+  onReviewJob,
+  openTool,
   theme,
   shareSelection,
   environment,
@@ -151,11 +170,14 @@ function WorkflowContent({
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
-  const yamlEditable =
-    document.sourceKind !== "draft" && !document.githubSnapshot;
+  const snapshot = Boolean(
+    document.githubSnapshot ||
+    (document.sourceKind === "provided" && document.fileOrigin),
+  );
+  const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
-    !document.githubSnapshot &&
+    !snapshot &&
     !document.inspection.diagnostics.some(
       ({ severity }) => severity === "error",
     );
@@ -177,13 +199,22 @@ function WorkflowContent({
   const localFile =
     environment?.transport === "stdio" &&
     environment.localRun &&
+    !document.localOrigin?.ref &&
     document.sourceKind === "provided" &&
-    !document.githubSnapshot &&
+    !snapshot &&
     document.path
       ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
         ? ".github/workflows/" + document.path
         : document.path
       : null;
+  const dispatch =
+    document.sourceKind === "provided"
+      ? (document.dispatch ??
+        (execution?.sandboxControls?.dispatch?.ref === execution?.run.branch
+          ? execution?.sandboxControls?.dispatch
+          : undefined))
+      : undefined;
+  const cloudOrigin = document.githubSnapshot?.origin ?? document.fileOrigin;
   const prerequisites = document.inspection.edges
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
@@ -497,32 +528,15 @@ function WorkflowContent({
           >
             <ShieldCheck aria-hidden="true" /> Lint
           </Button>
-          <Button
-            color="primary"
-            size="sm"
-            variant={view === "simulate" ? "solid" : "soft"}
-            aria-pressed={view === "simulate"}
-            onClick={() => {
-              setSimulated(true);
-              setView("simulate");
+          <RunDestinations
+            local={Boolean(localFile)}
+            cloud={Boolean(dispatch && cloudOrigin)}
+            select={(destination) => {
+              if (destination === "simulate") setSimulated(true);
+              if (destination === "local") setLocalOpened(true);
+              setView(destination);
             }}
-          >
-            Simulate
-          </Button>
-          {localFile && (
-            <Button
-              size="sm"
-              color="secondary"
-              variant={view === "local" ? "soft" : "outline"}
-              aria-pressed={view === "local"}
-              onClick={() => {
-                setLocalOpened(true);
-                setView("local");
-              }}
-            >
-              Run locally
-            </Button>
-          )}
+          />
         </div>
       </div>
 
@@ -617,6 +631,32 @@ function WorkflowContent({
             </section>
           )}
         </>
+      )}
+      {view === "cloud" && dispatch && cloudOrigin && (
+        <section className="workflow-check" aria-label="Cloud run">
+          <h2>Run on GitHub</h2>
+          <p>
+            {cloudOrigin.owner}/{cloudOrigin.repo} · {dispatch.ref} ·{" "}
+            {cloudOrigin.headSha.slice(0, 8)}
+          </p>
+          <SandboxDispatchControl
+            initialOpen
+            dispatch={dispatch}
+            prepare={(inputs) =>
+              void openTool("prepare_run_action", {
+                owner: cloudOrigin.owner,
+                repo: cloudOrigin.repo,
+                action: "dispatch",
+                workflowId: dispatch.workflowId,
+                ref: dispatch.ref,
+                ...(document.fileOrigin && {
+                  sourcePath: document.fileOrigin.path,
+                }),
+                inputs,
+              })
+            }
+          />
+        </section>
       )}
       {localOpened && localFile && (
         <div hidden={view !== "local"}>
@@ -791,6 +831,7 @@ function WorkflowContent({
               origin={document.githubSnapshot?.origin}
               execution={execution}
               onReviewExecution={onReviewExecution}
+              onReviewJob={onReviewJob}
               draftId={
                 document.sourceKind === "draft"
                   ? document.documentId
@@ -1246,11 +1287,51 @@ export function WorkflowViewer() {
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
   const retry = state.kind === "error" ? state.retry : undefined;
-  const origin = document?.githubSnapshot?.origin ?? document?.origin;
+  const origin =
+    document?.githubSnapshot?.origin ??
+    document?.origin ??
+    document?.fileOrigin;
+  const runOrigin = document?.githubSnapshot?.origin;
+  const execution = useSnapshotRun(runOrigin, callWorkflowTool);
   const draftOrigin = document?.githubSnapshot?.privateDrafts
     ? document.githubSnapshot.origin
     : undefined;
   const github = state.kind === "github" ? state.view : null;
+  let pickerContext: RepositoryWorkspaceContext | undefined;
+  if (document?.fileOrigin) pickerContext = document.fileOrigin;
+  else if (origin && "runId" in origin)
+    pickerContext = {
+      owner: origin.owner,
+      repo: origin.repo,
+      runId: origin.runId,
+      runNumber: execution?.run.runNumber,
+      workflowId: execution?.run.workflowId,
+      attempt: origin.attempt,
+      path: document?.path ?? undefined,
+      ref: execution?.run.branch
+        ? "refs/heads/" + execution.run.branch
+        : undefined,
+    };
+  else if (github && github.kind !== "github-repositories") {
+    const selected = "run" in github ? github.run : undefined;
+    const filters = "filters" in github ? github.filters : undefined;
+    const branch = selected?.branch ?? filters?.branch;
+    pickerContext = {
+      owner: github.repository.owner,
+      repo: github.repository.name,
+      expectedRepositoryId:
+        "expectedRepositoryId" in github
+          ? github.expectedRepositoryId
+          : undefined,
+      workflowId: selected?.workflowId ?? filters?.workflowId,
+      path: selected?.path,
+      runNumber: selected?.runNumber,
+      ref: branch ? "refs/heads/" + branch : undefined,
+      runId: selected?.id,
+      attempt: selected?.attempt,
+      pullRequestNumber: filters?.pullRequestNumber,
+    };
+  }
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt = nativeWorkspace
@@ -1350,6 +1431,24 @@ export function WorkflowViewer() {
           </div>
         </div>
         <div className="header-actions">
+          {pickerContext && (
+            <RepositoryWorkspaceSelectors
+              context={pickerContext}
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          )}
+          {document &&
+            !origin &&
+            environment?.transport === "stdio" &&
+            environment.localRun && (
+              <LocalWorkspaceSelectors
+                key={document.documentId}
+                document={document}
+                readTool={callWorkflowTool}
+                openTool={openGitHubTool}
+              />
+            )}
           {privateDraftsAvailable && document?.newFile && (
             <details className="share-draft">
               <summary>Edit with ChatGPT</summary>
@@ -1404,10 +1503,7 @@ export function WorkflowViewer() {
               Back
             </Button>
           )}
-          {(document?.sourceKind === "provided" &&
-            !document.newFile &&
-            !document.diff) ||
-          state.kind === "error" ? (
+          {state.kind === "error" ? (
             <Button
               color="secondary"
               variant="ghost"
@@ -1417,7 +1513,7 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
-          {draftOrigin &&
+          {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
             document &&
             document.inspection.kind === "workflow" &&
             !document.inspection.diagnostics.some(
@@ -1427,7 +1523,15 @@ export function WorkflowViewer() {
                 color="primary"
                 size="sm"
                 onClick={() =>
-                  void openGitHubTool("create_run_workflow_draft", draftOrigin)
+                  draftOrigin
+                    ? void openGitHubTool(
+                        "create_run_workflow_draft",
+                        draftOrigin,
+                      )
+                    : void openGitHubTool(
+                        "create_repository_workflow_draft",
+                        document.fileOrigin!,
+                      )
                 }
               >
                 Create private draft
@@ -1552,6 +1656,7 @@ export function WorkflowViewer() {
       {publish && (
         <PublishApproval
           readTool={callWorkflowTool}
+          openTool={openGitHubTool}
           view={publish}
           confirm={(approvalToken) =>
             void openGitHubTool(
@@ -1566,6 +1671,41 @@ export function WorkflowViewer() {
       {document && (
         <WorkflowContent
           key={document.documentId}
+          execution={execution}
+          onReviewJob={
+            execution?.sandboxControls?.rerun && runOrigin
+              ? (jobId) =>
+                  void openGitHubTool("prepare_run_action", {
+                    owner: runOrigin.owner,
+                    repo: runOrigin.repo,
+                    action: "rerun",
+                    runId: runOrigin.runId,
+                    attempt: runOrigin.attempt,
+                    jobId,
+                  })
+              : undefined
+          }
+          onReviewExecution={
+            execution?.sandboxControls?.rerun && runOrigin
+              ? () =>
+                  void openGitHubTool("prepare_run_action", {
+                    owner: runOrigin.owner,
+                    repo: runOrigin.repo,
+                    action: "rerun",
+                    runId: runOrigin.runId,
+                    attempt: runOrigin.attempt,
+                  })
+              : execution && runOrigin
+                ? () =>
+                    void openGitHubTool("get_workflow_run", {
+                      owner: runOrigin.owner,
+                      repo: runOrigin.repo,
+                      runId: runOrigin.runId,
+                      attempt: runOrigin.attempt,
+                    })
+                : undefined
+          }
+          openTool={openGitHubTool}
           environment={environment}
           callWorkflowTool={callWorkflowTool}
           document={document}
@@ -1584,4 +1724,3 @@ export function WorkflowViewer() {
     </main>
   );
 }
-          openTool={openGitHubTool}

@@ -1586,7 +1586,8 @@ try {
       (node) => node === node.ownerDocument.activeElement,
     ),
   );
-  const simulate = app.getByRole("button", { name: "Simulate", exact: true });
+  const simulate = app.getByRole("button", { name: /^Simulate/ });
+  await app.getByRole("button", { name: "Run", exact: true }).click();
   await simulate.click();
   const simulation = app.getByRole("region", { name: "Event simulation" });
   await simulation.getByText("Event matched", { exact: true }).waitFor();
@@ -1601,6 +1602,7 @@ try {
       (node) => node === node.ownerDocument.activeElement,
     ),
   );
+  await app.getByRole("button", { name: "Run", exact: true }).click();
   await simulate.click();
   assert.equal(
     await simulation.getByLabel("Assume job failure").inputValue(),
@@ -1726,8 +1728,6 @@ try {
       changed: { runId: 202, attempt: 1 },
     },
   });
-  await page.goto(url + "/?mode=fullscreen");
-  await app.getByRole("button", { name: "New workflow", exact: true }).click();
   await publication
     .getByRole("button", { name: "Run published workflow…" })
     .click();
@@ -1771,6 +1771,8 @@ try {
     .getByRole("region", { name: "Published workflow outcomes" })
     .waitFor();
 
+  await page.goto(url + "/?mode=fullscreen");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
   const newWorkflow = app.getByRole("dialog", { name: "New workflow" });
   await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
   await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();

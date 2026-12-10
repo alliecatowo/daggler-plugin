@@ -30,6 +30,8 @@ Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP se
 
 In Codex Desktop, choose **Worktree** and select the **Daggler** local environment to run bootstrap during setup. Its **Run**, **Check**, and **Browser smoke** actions use the same mise tasks.
 
+For the reviewed PR build, open its successful CI run and download **daggler-local-plugin** from Artifacts. Extract the outer download, then extract the included `daggler.zip` into this checkout’s `dist` directory so `dist/daggler/.codex-plugin/plugin.json` exists. The Codex marketplace in this checkout points to that directory. The hosted Work plugin connects to its separately deployed HTTPS server.
+
 The packing task uses Node 24 and the system `zip` command. To reproduce the credential-free widget smoke check from GitHub Actions, run `mise run browser:install` once, then `mise run ci` for every CI check or `mise run browser:smoke` for the widget alone.
 
 ## Try the product design

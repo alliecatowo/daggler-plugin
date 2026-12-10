@@ -84,7 +84,11 @@ export function registerCreateWorkflowFile(server: McpServer, root: string) {
     async (input) => {
       try {
         const receipt = await createWorkflowFile(root, input);
-        return { content: [], structuredContent: receipt };
+        return {
+          content: [],
+          structuredContent: receipt,
+          _meta: { filePath: join(await realpath(root), receipt.path) },
+        };
       } catch (error) {
         const message =
           error instanceof Error && !("code" in error)

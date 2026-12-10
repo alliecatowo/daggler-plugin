@@ -23,6 +23,7 @@ import {
   registerWorkflowBuilder,
 } from "./workflow-builder.ts";
 import { registerCreateWorkflowFile } from "./workflow-file.ts";
+import { registerLocalCatalog } from "./local/catalog.ts";
 import { registerLocalRunTools } from "./local/tools.ts";
 import {
   registerWorkflowEnvironment,
@@ -80,6 +81,7 @@ export function createMcpServer({
   const workspaceRoot = local ? process.env.DAGGLER_LOCAL_WORKSPACE : undefined;
   if (workspaceRoot) {
     registerCreateWorkflowFile(server, workspaceRoot);
+    registerLocalCatalog(server, workspaceRoot);
     registerLocalRunTools(server, {
       workspaceRoot,
       image: process.env.DAGGLER_ACT_IMAGE,
@@ -255,8 +257,6 @@ export function createMcpServer({
         const identity = await auth.githubRunIdentity(authInfo);
         if (identity) return runActions.controlsForRun(identity, target, run);
       },
-      defaultRepository,
-    } satisfies Parameters<typeof registerGitHubTools>[1];
       workflowDispatch: async (authInfo, origin, source) => {
         if (
           !runActions ||
@@ -268,6 +268,8 @@ export function createMcpServer({
         if (identity)
           return runActions.controlsForWorkflow(identity, origin, source);
       },
+      defaultRepository,
+    } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);
     registerGitHubNativeExtensions(server, {
       ...github,
@@ -309,10 +311,10 @@ export function createMcpServer({
     if (publisher)
       registerSandboxPublishTools(server, {
         publisher,
-        authorize: auth.githubPublishGrant,
-        resourceMetadataUrl: auth.resourceMetadataUrl,
         dispatchControls:
           runActions?.publishedDispatchControls.bind(runActions),
+        authorize: auth.githubPublishGrant,
+        resourceMetadataUrl: auth.resourceMetadataUrl,
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
       });
   }

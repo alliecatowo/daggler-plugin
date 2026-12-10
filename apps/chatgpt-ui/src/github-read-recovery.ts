@@ -1,6 +1,7 @@
 import {
   jobLogInputSchema,
   repositoryListInputSchema,
+  repositoryWorkflowInput,
   runInput,
   runListInputSchema,
   workflowListInputSchema,
@@ -28,6 +29,10 @@ export const githubReadRequestSchema = z.discriminatedUnion("name", [
   z.object({ name: z.literal("get_job_log"), arguments: jobLogInputSchema }),
   z.object({ name: z.literal("get_commit_checks"), arguments: runInput }),
   z.object({ name: z.literal("open_run_workflow"), arguments: runInput }),
+  z.object({
+    name: z.literal("open_repository_workflow"),
+    arguments: repositoryWorkflowInput,
+  }),
 ]);
 
 export type GitHubReadRequest = z.infer<typeof githubReadRequestSchema>;

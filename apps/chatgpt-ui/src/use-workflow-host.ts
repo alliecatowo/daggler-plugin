@@ -148,7 +148,13 @@ function toolView(
   const document = parseToolDocument(
     metadata && typeof metadata === "object"
       ? (metadata as Record<string, unknown>)
-      : result.structuredContent,
+      : {
+          ...result.structuredContent,
+          ...(typeof result._meta?.source === "string" && {
+            source: result._meta.source,
+          }),
+          dispatch: result._meta?.dispatch,
+        },
   );
   return document
     ? {
@@ -486,6 +492,7 @@ export function useWorkflowHost() {
   }
 
   function createWorkflow(path: string, source: string) {
+    setInlineDetails(true);
     const document = inspectDocument("provided", path, source);
     ++requestId.current;
     history.current.push(state);
@@ -540,6 +547,19 @@ export function useWorkflowHost() {
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;
+      if (
+        name === "open_local_workflow" &&
+        !args.ref &&
+        typeof result._meta?.filePath === "string" &&
+        host.extensions.files
+      ) {
+        try {
+          await host.extensions.files.open(result._meta.filePath);
+        } catch {
+          /* The source can also open inside this workspace. */
+        }
+        if (id !== requestId.current) return;
+      }
       if (result._meta?.privateDraftsAvailable === true)
         setPrivateDraftsAvailable(true);
       let next = toolView(result, retry);
@@ -600,6 +620,7 @@ export function useWorkflowHost() {
         document.documentId !== documentId ||
         document.sourceKind === "draft" ||
         document.githubSnapshot ||
+        (document.sourceKind === "provided" && document.fileOrigin) ||
         document.source === source
       )
         return current;
@@ -877,9 +898,9 @@ export function useWorkflowHost() {
             },
           };
         });
-      if (host.extensions.files) {
+      if (host.extensions.files && typeof result._meta?.filePath === "string") {
         try {
-          await host.extensions.files.open(doc.path);
+          await host.extensions.files.open(result._meta.filePath);
         } catch {
           return (
             "Created " + doc.path + ". Open it from the workspace to edit."
