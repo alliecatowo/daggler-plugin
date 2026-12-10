@@ -97,6 +97,19 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
   }
 
   if (view.kind === "github-runs") {
+    const { filters, page, hasNextPage } = view;
+    const fetchRuns = (
+      targetPage: number,
+      status: NonNullable<typeof filters>["status"],
+    ) => {
+      void openTool("list_workflow_runs", {
+        ...repository,
+        ...(filters?.branch && { branch: filters.branch }),
+        ...(status && { status }),
+        page: targetPage,
+      });
+    };
+
     return (
       <section className="ci-view" aria-label="Workflow runs">
         <header className="ci-section-title">
@@ -120,13 +133,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
                 size="sm"
                 aria-pressed={active}
                 onClick={() => {
-                  if (!active) {
-                    void openTool("list_workflow_runs", {
-                      ...repository,
-                      branch: view.filters?.branch,
-                      ...(status && { status }),
-                    });
-                  }
+                  if (!active) fetchRuns(1, status);
                 }}
               >
                 {label}
@@ -156,6 +163,31 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
           </ul>
         ) : (
           <p>No runs match this request.</p>
+        )}
+        {(page > 1 || hasNextPage) && (
+          <nav className="ci-actions" aria-label="Workflow run pages">
+            <Button
+              type="button"
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              disabled={page <= 1}
+              onClick={() => fetchRuns(page - 1, filters?.status)}
+            >
+              Previous
+            </Button>
+            <span aria-current="page">Page {page}</span>
+            <Button
+              type="button"
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              disabled={!hasNextPage}
+              onClick={() => fetchRuns(page + 1, filters?.status)}
+            >
+              Next
+            </Button>
+          </nav>
         )}
       </section>
     );

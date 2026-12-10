@@ -1,4 +1,4 @@
-import { hasFailureConclusion } from "@daggler/ci-contracts";
+import { hasFailureConclusion, maxRunListPage } from "@daggler/ci-contracts";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
@@ -350,18 +350,22 @@ export class GitHubActions {
     page: number;
   }) {
     const target = await this.#authorizeRepo({ owner, repo });
-    const { data } = await this.#api.rest.actions.listWorkflowRunsForRepo({
-      ...target,
-      branch,
-      status,
-      page,
-      per_page: 20,
-    });
+    const { data, headers } =
+      await this.#api.rest.actions.listWorkflowRunsForRepo({
+        ...target,
+        branch,
+        status,
+        page,
+        per_page: 20,
+      });
     return {
       repository: { owner: target.owner, name: target.repo },
       runs: data.workflow_runs.map((run) => summarizeRun(target, run)),
       total: data.total_count,
       page,
+      hasNextPage:
+        page < maxRunListPage &&
+        (headers.link?.includes('rel="next"') ?? false),
     };
   }
 
