@@ -34,7 +34,7 @@ import { SandboxDispatchControl } from "./sandbox-controls";
 import { LocalRun } from "./local-run";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { LintStatus, WorkflowSimulation } from "./workflow-checks";
-import { WorkflowBlocks } from "./workflow-blocks";
+import { WorkflowYamlWorkspace } from "./workflow-yaml-workspace";
 import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
@@ -66,14 +66,7 @@ import { WorkspaceJobSelectors } from "./workspace-job-selectors";
 import { projectJobEvidence } from "./workflow-graph-evidence";
 
 type View =
-  | "graph"
-  | "fields"
-  | "blocks"
-  | "source"
-  | "diff"
-  | "simulate"
-  | "local"
-  | "cloud";
+  "graph" | "fields" | "source" | "diff" | "simulate" | "local" | "cloud";
 type StepDirection = "up" | "down";
 
 type ExactRun = Extract<GitHubView, { kind: "github-run" }>;
@@ -439,15 +432,6 @@ function WorkflowContent({
             )}
             <Button
               color="secondary"
-              variant={view === "blocks" ? "soft" : "ghost"}
-              size="sm"
-              aria-pressed={view === "blocks"}
-              onClick={() => setView("blocks")}
-            >
-              Blocks
-            </Button>
-            <Button
-              color="secondary"
               variant={view === "source" ? "soft" : "ghost"}
               size="sm"
               aria-pressed={view === "source"}
@@ -712,36 +696,37 @@ function WorkflowContent({
           onSource={() => setView("source")}
         />
       )}
-      {view === "blocks" && (
-        <WorkflowBlocks
-          source={document.source}
-          revision={document.revision}
-          onEdit={editable ? onEdit : undefined}
-        />
-      )}
-      {yamlEditable ? (
-        <WorkflowYamlEditor
-          path={document.path}
-          source={document.source}
-          diagnostics={diagnostics}
-          engineStatus={
-            lint.pending
-              ? "Checking with actionlint…"
-              : (lint.report?.message ??
-                (lint.report?.result
-                  ? "actionlint " + lint.report.result.version
-                  : undefined))
-          }
-          revision={document.revision}
-          visible={view === "source"}
-          anchor={anchor}
-          onEdit={onEditYaml}
-        />
-      ) : (
-        view === "source" && (
-          <WorkflowSource source={document.source} anchor={anchor} />
-        )
-      )}
+      <WorkflowYamlWorkspace
+        visible={view === "source"}
+        source={document.source}
+        revision={document.revision}
+        onEdit={editable ? onEdit : undefined}
+        onSourceLine={(line) => setAnchor({ line })}
+      >
+        {yamlEditable ? (
+          <WorkflowYamlEditor
+            path={document.path}
+            source={document.source}
+            diagnostics={diagnostics}
+            engineStatus={
+              lint.pending
+                ? "Checking with actionlint…"
+                : (lint.report?.message ??
+                  (lint.report?.result
+                    ? "actionlint " + lint.report.result.version
+                    : undefined))
+            }
+            revision={document.revision}
+            visible={view === "source"}
+            anchor={anchor}
+            onEdit={onEditYaml}
+          />
+        ) : (
+          view === "source" && (
+            <WorkflowSource source={document.source} anchor={anchor} />
+          )
+        )}
+      </WorkflowYamlWorkspace>
       {view === "diff" && (
         <section
           aria-labelledby="draft-review-heading"

@@ -174,42 +174,68 @@ body {
   --xy-edge-stroke-width-default: 1.4px;
 }
 
-.yaml-blocks {
+.yaml-workspace:not([hidden]) {
   display: grid;
-  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  grid-template-columns: minmax(0, var(--yaml-blocks-width)) 12px minmax(0, 1fr);
 }
 
-.yaml-blocks > section {
+.yaml-workspace > section {
   min-width: 0;
 }
 
-.yaml-blocks > section + section {
-  border-inline-start: 1px solid var(--color-border-subtle);
+.yaml-divider {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: var(--color-surface);
 }
 
-.yaml-blocks h2 {
-  font-size: 13px;
-  font-weight: 650;
+.yaml-divider::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  background: var(--color-border-default);
+  content: "";
 }
 
-.yaml-blocks > section > h2,
-.yaml-source-heading {
+.yaml-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--color-ring);
+}
+
+.yaml-divider:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+}
+
+.yaml-workspace > section > h2,
+.yaml-source-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding-inline: 12px;
   min-height: 38px;
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
+.yaml-workspace > section > h2 {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.yaml-source-actions {
+  justify-content: end;
+}
+
 .yaml-outline-scroll {
   min-height: 180px;
-  max-height: 420px;
+  max-height: clamp(330px, 68vh, 720px);
   overflow: auto;
 }
 
 .yaml-outline-scroll table {
   width: 100%;
+  min-width: 225px;
   table-layout: fixed;
   font-size: 12px;
   border-collapse: separate;
@@ -312,22 +338,6 @@ body {
   display: block;
   margin-bottom: 4px;
   color: var(--color-text-secondary);
-}
-
-@media (max-width: 700px) {
-  .yaml-blocks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .yaml-blocks > section + section {
-    border-inline-start: 0;
-    border-top: 1px solid var(--color-border-subtle);
-  }
-
-  .yaml-outline-scroll,
-  .yaml-blocks .source-view {
-    max-height: 310px;
-  }
 }
 
 .graph-label {

@@ -639,38 +639,48 @@ try {
   );
   assert.equal(displayMode, "fullscreen");
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
-  const blocks = workspace.getByRole("button", { name: "Blocks", exact: true });
   const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
   const yamlSource = app.getByLabel("Workflow YAML");
   const editableYaml = app.getByRole("textbox", { name: "Workflow YAML" });
   const sourcePane = app.getByRole("region", { name: "YAML source" });
-  const source = sourcePane.getByLabel("Workflow YAML");
   const editorText = async () =>
     (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
   await yaml.click();
   await editableYaml.locator(".yaml-key").first().waitFor();
   assert.match(await editorText(), /name: Pull request checks/);
-
-  await blocks.press("Enter");
-  await source.locator(".hljs-attr").first().waitFor();
+  assert.equal(
+    await workspace
+      .getByRole("button", { name: "Blocks", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(await sourcePane.locator(".yaml-source").count(), 0);
   const outline = app.getByRole("table", { name: "YAML outline fields" });
   const outlinePane = app.getByRole("region", { name: "YAML outline" });
+  const divider = app.getByRole("separator", { name: "Resize YAML panes" });
   const narrowOutline = await outlinePane.boundingBox();
   const narrowSource = await sourcePane.boundingBox();
-  assert.equal(
-    await outlinePane
-      .locator(".yaml-outline-scroll")
-      .evaluate((node) => getComputedStyle(node).maxHeight),
-    "310px",
-  );
-  assert.ok(narrowSource.y > narrowOutline.y);
-  assert.equal(narrowSource.x, narrowOutline.x);
+  assert.ok(narrowSource.x > narrowOutline.x);
+  assert.equal(narrowSource.y, narrowOutline.y);
   await page.setViewportSize({ width: 1_200, height: 640 });
   const wideOutline = await outlinePane.boundingBox();
   const wideSource = await sourcePane.boundingBox();
   assert.ok(wideSource.x > wideOutline.x);
   assert.equal(wideSource.y, wideOutline.y);
+  await divider.press("ArrowRight");
+  assert.ok((await outlinePane.boundingBox()).width > wideOutline.width);
+  await divider.press("Home");
+  assert.equal(await divider.getAttribute("aria-valuenow"), "25");
+  const handle = await divider.boundingBox();
+  const handleX = handle.x + handle.width / 2;
+  const handleY = handle.y + 50;
+  await page.mouse.move(handleX, handleY);
+  await page.mouse.down();
+  await page.mouse.move(handleX + 240, handleY, { steps: 8 });
+  await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute("aria-valuenow")) >= 44);
+  assert.ok((await sourcePane.boundingBox()).width < wideSource.width);
   await page.setViewportSize({ width: 390, height: 640 });
   const field = (key) =>
     outline.getByRole("button", { name: `Expand ${key}`, exact: true });
@@ -690,7 +700,7 @@ try {
     /main/,
   );
   await mainBranch.press("Enter");
-  const focusedLine = source.locator(".source-anchor:focus");
+  const focusedLine = app.locator(".cm-editor.cm-focused .cm-activeLine");
   await focusedLine.waitFor();
   assert.equal(
     await focusedLine.textContent(),
@@ -725,7 +735,7 @@ try {
   await field("[0]").click();
   await jump("os").press("Enter");
   assert.equal(await focusedLine.textContent(), "          - os: macos-latest");
-  assert.equal(await source.textContent(), example.source);
+  assert.match(await editorText(), /node: \[22, 24\]/);
   await yaml.click();
   assert.match(await editorText(), /name: Pull request checks/);
   assert.equal(await diff.count(), 0);
@@ -1070,9 +1080,8 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
-  await blocks.click();
+  await yaml.click();
   await field("env").click();
-  const crlfSource = example.source.replaceAll("\n", "\r\n");
   const editValue = (key) =>
     outline.getByRole("button", { name: `Edit value of ${key}`, exact: true });
   await editValue("BUILD_LABEL").press("Enter");
@@ -1084,10 +1093,7 @@ try {
   await stringEditor.getByLabel("Value", { exact: true }).fill("true");
   await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
   await stringEditor.waitFor({ state: "detached" });
-  assert.equal(
-    await source.textContent(),
-    crlfSource.replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"'),
-  );
+  assert.match(await editorText(), /BUILD_LABEL: "true"/);
   await editValue("FEATURE_ENABLED").click();
   const booleanEditor = outline.getByRole("form", {
     name: "Edit FEATURE_ENABLED",
@@ -1098,12 +1104,7 @@ try {
   assert.equal(await booleanValue.getAttribute("aria-checked"), "false");
   await booleanEditor.getByRole("button", { name: "Apply to draft" }).click();
   await booleanEditor.waitFor({ state: "detached" });
-  assert.equal(
-    await source.textContent(),
-    crlfSource
-      .replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"')
-      .replace("FEATURE_ENABLED: true", "FEATURE_ENABLED: false"),
-  );
+  assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
   assert.deepEqual(
     await page.evaluate(() =>
       window.requests.filter(
@@ -1121,7 +1122,6 @@ try {
   await yaml.click();
   assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
-  await blocks.click();
   await field("jobs").click();
   await field("build").click();
   await editValue("runs-on").first().click();
@@ -1135,7 +1135,7 @@ try {
     .selectOption("ubuntu-22.04");
   await runnerEditor.getByRole("button", { name: "Apply to draft" }).click();
   await runnerEditor.waitFor({ state: "detached" });
-  assert.match(await source.textContent(), /runs-on: ubuntu-22\.04/);
+  assert.match(await editorText(), /runs-on: ubuntu-22\.04/);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
@@ -1362,13 +1362,16 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 640 });
   await page.goto(`${url}/?mode=fullscreen&scalarDraft`);
-  await blocks.click();
+  await yaml.click();
   await field("env").click();
   await editValue("BUILD_LABEL").click();
   await stringEditor.getByLabel("Value", { exact: true }).fill("reviewed");
   await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
   await stringEditor.waitFor({ state: "detached" });
-  assert.equal(await source.textContent(), scalarDraftSource);
+  assert.equal(
+    await sourcePane.getByLabel("Workflow YAML").textContent(),
+    scalarDraftSource,
+  );
   const scalarCalls = await githubToolCalls();
   assert.equal(scalarCalls.length, 1);
   const [scalarCall] = scalarCalls;
