@@ -4,6 +4,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { RepositoryPreference } from "../auth/storage.ts";
 import {
   GitHubActions,
   githubAuthenticationExpired,
@@ -28,6 +29,10 @@ export interface GitHubToolsOptions {
   resourceMetadataUrl: string;
   workflowResourceUri: string;
   privateDrafts?: boolean;
+  defaultRepository?(
+    authInfo: AuthInfo | undefined,
+    github: GitHubActions,
+  ): Promise<RepositoryPreference | undefined>;
   fetch?: typeof fetch;
 }
 
@@ -118,19 +123,27 @@ export function registerGitHubTools(
       title: "List connected repositories",
       description:
         "Find GitHub repositories that are accessible to your user account and the Daggler GitHub App installation.",
-      inputSchema: z.object({ limit: githubId.max(50).default(20) }),
+      inputSchema: z.object({
+        limit: githubId.max(50).default(20),
+        includeDefault: z.boolean().optional(),
+      }),
       outputSchema: repositoryListSchema,
       annotations: readOnly,
       _meta: cardMetadata,
     },
-    ({ limit }, { authInfo }) =>
+    ({ limit, includeDefault }, { authInfo }) =>
       withGitHub(authInfo, async (github) => {
         const repositories = await github.listRepositories(limit);
+        const defaultRepository = includeDefault
+          ? await options
+              .defaultRepository?.(authInfo, github)
+              .catch(() => undefined)
+          : undefined;
         return message(
           repositories.length
             ? `Found ${repositories.length} accessible GitHub repositories.`
             : "No accessible repositories. Install the GitHub App for a repository you can access.",
-          { kind: "github-repositories", repositories },
+          { kind: "github-repositories", repositories, defaultRepository },
         );
       }),
   );
@@ -142,9 +155,10 @@ export function registerGitHubTools(
       title: "List GitHub Actions runs",
       description:
         "Show GitHub Actions runs for an accessible repository, optionally filtered by branch or status.",
-      inputSchema: repositoryInput
-        .extend(runListFiltersSchema.shape)
-        .extend({ page: githubId.max(maxRunListPage).default(1) }),
+      inputSchema: repositoryInput.extend(runListFiltersSchema.shape).extend({
+        page: githubId.max(maxRunListPage).default(1),
+        expectedRepositoryId: githubId.optional(),
+      }),
       outputSchema: runListSchema,
       annotations: readOnly,
       _meta: cardMetadata,
@@ -158,6 +172,7 @@ export function registerGitHubTools(
             kind: "github-runs",
             evidence: "github-actions",
             ...data,
+            expectedRepositoryId: input.expectedRepositoryId,
             filters: { branch: input.branch, status: input.status },
           },
         );
