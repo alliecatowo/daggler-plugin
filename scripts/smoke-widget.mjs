@@ -753,6 +753,35 @@ try {
     assert.equal(await retryRead.count(), 0);
     assert.deepEqual(await githubToolCalls(), allowedCalls);
   }
+
+  const exactRunLink = `${pipelineLink}/runs/${recoveryRun.id}/attempts/${recoveryRun.attempt}`;
+  await page.goto(
+    `${url}/?mode=fullscreen&github&recoverGitHub&path=${encodeURIComponent(exactRunLink)}`,
+  );
+  const readError = app.getByRole("alert");
+  await readError
+    .filter({ hasText: "Connect GitHub to inspect this run." })
+    .waitFor();
+  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+    privateContent: {
+      pendingGitHubRead: { entrypoint: exactRunLink, request: exactRead },
+    },
+  });
+  await page.evaluate(() => window.reloadAfterGitHubSignIn());
+  await readError
+    .filter({ hasText: "Retry your previous GitHub read" })
+    .waitFor();
+  assert.deepEqual(await githubToolCalls(), [exactRead]);
+  await retryRead.click();
+  await app
+    .getByRole("region", { name: "Run details" })
+    .getByText("Run 718 · Attempt 3", { exact: true })
+    .waitFor();
+  assert.deepEqual(await githubToolCalls(), [exactRead, exactRead]);
+  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+    privateContent: {},
+  });
+
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
     name: "Pull request checks",
