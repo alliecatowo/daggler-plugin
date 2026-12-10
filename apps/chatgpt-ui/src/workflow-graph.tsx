@@ -237,6 +237,9 @@ export function WorkflowGraph({
 }: WorkflowGraphProps) {
   const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
   const [positions, setPositions] = useState(() => readLayout(layoutKey));
+  const [measurements, setMeasurements] = useState(
+    () => new Map<string, JobNode["measured"]>(),
+  );
   const [dragging, setDragging] = useState(false);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -298,10 +301,32 @@ export function WorkflowGraph({
       setSelectedEdgeId(null);
       onSelect(selection.id);
     }
-    for (const change of changes) {
-      if (change.type !== "position" || !change.position) continue;
-      const position = change.position;
-      setPositions((prior) => new Map(prior).set(change.id, position));
+    const dimensions = changes.filter((change) => change.type === "dimensions");
+    if (dimensions.length) {
+      setMeasurements((prior) => {
+        let next = prior;
+        for (const { id, dimensions: measured } of dimensions) {
+          const old = next.get(id);
+          if (
+            measured &&
+            (old?.width !== measured.width || old?.height !== measured.height)
+          ) {
+            if (next === prior) next = new Map(prior);
+            next.set(id, measured);
+          }
+        }
+        return next;
+      });
+    }
+    const moved = changes.filter((change) => change.type === "position");
+    if (moved.some(({ position }) => position)) {
+      setPositions((prior) => {
+        const next = new Map(prior);
+        for (const { id, position } of moved) {
+          if (position) next.set(id, position);
+        }
+        return next;
+      });
     }
   };
 
@@ -311,6 +336,8 @@ export function WorkflowGraph({
         nodes={nodes.map((node) => ({
           ...node,
           position: positions.get(node.id) ?? node.position,
+          // React Flow hides nodes and their edges when controlled measurements are lost.
+          measured: measurements.get(node.id),
           selected: node.id === selectedJobId,
           data: {
             ...node.data,
