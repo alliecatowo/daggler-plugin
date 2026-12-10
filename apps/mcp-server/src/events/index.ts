@@ -10,6 +10,7 @@ import {
 import { z } from "zod";
 import {
   GitHubActions,
+  GitHubRunFilterMismatch,
   githubErrorMessage,
   githubEventAccessRevoked,
 } from "../github/client.ts";
@@ -61,6 +62,29 @@ const jobArguments = repositoryInput.strict().extend({
   attempt: githubId.optional(),
 });
 const runArguments = jobArguments.extend({ workflowId: githubId.optional() });
+const completionArguments = runArguments.extend({
+  pullRequestNumber: githubId
+    .optional()
+    .describe("The pull request number in the watched repository."),
+  conclusion: z
+    .enum([
+      "success",
+      "failure",
+      "cancelled",
+      "timed_out",
+      "action_required",
+      "neutral",
+      "skipped",
+      "stale",
+      "startup_failure",
+    ])
+    .optional(),
+});
+const eventArguments = {
+  "ci.run.started": runArguments,
+  "ci.run.completed": completionArguments,
+  "ci.job.completed": jobArguments,
+};
 const callbackUrl = z.string().max(2_048).min(1);
 const callbackSecret = z
   .string()
@@ -86,7 +110,7 @@ const subscribeRequest = z.object({
   method: z.literal("events/subscribe"),
   params: z.object({
     name: names,
-    arguments: runArguments,
+    arguments: completionArguments,
     delivery: delivery.extend({ secret: callbackSecret }),
     cursor: z.null().optional(),
     ttlMs: z
@@ -102,7 +126,7 @@ const unsubscribeRequest = z.object({
   method: z.literal("events/unsubscribe"),
   params: z.object({
     name: names,
-    arguments: runArguments,
+    arguments: completionArguments,
     delivery,
   }),
 });
@@ -116,9 +140,17 @@ const descriptions: Record<CiEvent["name"], string> = {
 
 function normalizeFilters(
   name: CiEvent["name"],
-  parameters: z.infer<typeof runArguments>,
+  parameters: z.infer<typeof completionArguments>,
 ): EventFilters {
-  const { owner, repo, runId, attempt, workflowId } = parameters;
+  const {
+    owner,
+    repo,
+    runId,
+    attempt,
+    workflowId,
+    pullRequestNumber,
+    conclusion,
+  } = parameters;
   if (attempt !== undefined && runId === undefined) {
     throw new McpError(
       ErrorCode.InvalidParams,
@@ -131,12 +163,23 @@ function normalizeFilters(
       "This job event supports repo, run and attempt filters.",
     );
   }
+  if (
+    name !== "ci.run.completed" &&
+    (pullRequestNumber !== undefined || conclusion !== undefined)
+  ) {
+    throw new McpError(
+      ErrorCode.InvalidParams,
+      "Pull request and conclusion filters require a completed workflow run event.",
+    );
+  }
   return {
     owner: owner.toLowerCase(),
     repo: repo.toLowerCase(),
     runId,
     attempt,
     workflowId,
+    pullRequestNumber,
+    conclusion,
   };
 }
 
@@ -146,7 +189,7 @@ function subscriptionId(
   url: URL,
   args: EventFilters,
 ): string {
-  const key = JSON.stringify([
+  const keys = [
     userId,
     url.href,
     name,
@@ -155,7 +198,11 @@ function subscriptionId(
     args.workflowId,
     args.runId,
     args.attempt,
-  ]);
+  ];
+  if (args.pullRequestNumber !== undefined || args.conclusion !== undefined) {
+    keys.push(args.pullRequestNumber, args.conclusion);
+  }
+  const key = JSON.stringify(keys);
   return `sub_${createHash("sha256").update(key).digest("base64url")}`;
 }
 
@@ -182,8 +229,8 @@ export function createCiEvents(options: EventOptions) {
   const store = new EventStore(options.databasePath, options.encryptionKey);
   const now = options.now ?? Date.now;
   const allowedHosts = new Set(
-    (options.callbackHosts ?? ["chatgpt.com"]).map((host) =>
-      host.toLowerCase(),
+    (options.callbackHosts ?? ["connectors.api.openai.com", "chatgpt.com"]).map(
+      (host) => host.toLowerCase(),
     ),
   );
   const callbackTransport = options.callbackTransport ?? postCallback;
@@ -195,6 +242,11 @@ export function createCiEvents(options: EventOptions) {
     try {
       return parseCallbackUrl(raw, allowedHosts);
     } catch {
+      const host = URL.parse(raw)?.hostname;
+      console.info("Daggler rejected MCP event callback", {
+        reason: "invalid_url",
+        hostname: host && /^[a-z0-9.-]{1,253}$/i.test(host) ? host : undefined,
+      });
       throw callbackError("invalid_url");
     }
   }
@@ -274,6 +326,9 @@ export function createCiEvents(options: EventOptions) {
   async function authorize(authInfo: AuthInfo | undefined) {
     const grant = await options.githubSubscriptionGrant(authInfo);
     if (!grant) {
+      console.info("Daggler MCP event authorization", {
+        outcome: "missing_github_grant",
+      });
       throw new McpError(
         AUTHENTICATION_REQUIRED,
         "Connect your GitHub account to subscribe to Actions events.",
@@ -291,7 +346,14 @@ export function createCiEvents(options: EventOptions) {
     const grant = await authorize(authInfo);
     let scope: { repositoryId: number };
     try {
-      scope = await github(grant.identity.accessToken).resolveEventScope(args);
+      const { owner, repo, workflowId, runId, attempt } = args;
+      scope = await github(grant.identity.accessToken).resolveEventScope({
+        owner,
+        repo,
+        workflowId,
+        runId,
+        attempt,
+      });
     } catch (error) {
       throw new McpError(ErrorCode.InvalidParams, githubErrorMessage(error));
     }
@@ -367,20 +429,30 @@ export function createCiEvents(options: EventOptions) {
       }
 
       const data = event.data;
+      const { workflowId, pullRequestNumber, conclusion } = subscription.args;
       const scope = await github(identity.accessToken).resolveEventScope({
         owner: data.repository.owner,
         repo: data.repository.name,
         runId: data.runId,
         attempt: data.attempt,
-        workflowId: subscription.args.workflowId,
+        workflowId,
+        pullRequestNumber,
+        conclusion,
+        headSha:
+          pullRequestNumber !== undefined || conclusion !== undefined
+            ? data.headSha
+            : undefined,
       });
       if (scope.repositoryId !== subscription.repositoryId) {
         store.deleteSubscription(subscription.id);
         return;
       }
     } catch (error) {
-      if (githubEventAccessRevoked(error))
+      if (error instanceof GitHubRunFilterMismatch) {
+        store.settle(event.eventId, subscription.id);
+      } else if (githubEventAccessRevoked(error)) {
         store.deleteSubscription(subscription.id);
+      }
       return;
     }
 
@@ -395,7 +467,15 @@ export function createCiEvents(options: EventOptions) {
     }
 
     try {
-      const body = JSON.stringify(event);
+      const { pullRequestNumber } = latest.args;
+      const body = JSON.stringify(
+        pullRequestNumber === undefined
+          ? event
+          : {
+              ...event,
+              data: { ...event.data, pullRequestNumbers: [pullRequestNumber] },
+            },
+      );
       const response = await post(
         latest,
         checkedCallback(latest.url),
@@ -553,9 +633,7 @@ export function createCiEvents(options: EventOptions) {
           name,
           description: descriptions[name],
           delivery: ["webhook"],
-          inputSchema: z.toJSONSchema(
-            name === "ci.job.completed" ? jobArguments : runArguments,
-          ),
+          inputSchema: z.toJSONSchema(eventArguments[name]),
           payloadSchema: z.toJSONSchema(ciEventDataSchema),
         })),
       }));

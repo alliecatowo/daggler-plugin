@@ -2,6 +2,7 @@ import { hasFailureConclusion, maxRunListPage } from "@daggler/ci-contracts";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
+import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
 
 type RepositoryTarget = { owner: string; repo: string };
 type RunTarget = RepositoryTarget & { runId: number; attempt?: number };
@@ -15,10 +16,13 @@ type Repository =
 const apiVersion = "2026-03-10";
 const maxInstallations = 100;
 const maxRepoPages = 30;
+const maxRepositorySearchPages = 3;
 const maxJobPages = 3;
 const requestTimeout = 8_000;
 
 export class GitHubToolError extends Error {}
+
+export class GitHubRunFilterMismatch extends GitHubToolError {}
 
 function summarizeRepo(repository: Repository) {
   return {
@@ -135,7 +139,7 @@ export class GitHubActions {
     });
   }
 
-  async *#repositories(owner?: string) {
+  async *#repositories(owner?: string, pageLimit = maxRepoPages) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
         per_page: maxInstallations,
@@ -158,7 +162,7 @@ export class GitHubActions {
         { installation_id: installation.id, per_page: 100 },
       )) {
         yield* data;
-        if (++pages >= maxRepoPages) return;
+        if (++pages >= pageLimit) return;
       }
     }
   }
@@ -172,9 +176,22 @@ export class GitHubActions {
     };
   }
 
-  async listRepositories(limit: number) {
+  async listRepositories(
+    limit: number,
+    search?: { query: string; owner?: string },
+  ) {
     const repositories = [];
-    for await (const repository of this.#repositories()) {
+    for await (const repository of this.#repositories(
+      search?.owner,
+      search?.query ? maxRepositorySearchPages : maxRepoPages,
+    )) {
+      if (
+        search?.query &&
+        !`${repository.owner.login}/${repository.name}`
+          .toLowerCase()
+          .includes(search.query)
+      )
+        continue;
       repositories.push(summarizeRepo(repository));
       if (repositories.length === limit) break;
     }
@@ -196,8 +213,17 @@ export class GitHubActions {
   }
 
   async #authorizeRepo(target: RepositoryTarget) {
+    const { owner, repo } = await this.resolveRepository(target);
+    return { owner, repo };
+  }
+
+  async resolveRepository(target: RepositoryTarget) {
     const repository = await this.#findRepository(target);
-    return { owner: repository.owner.login, repo: repository.name };
+    return {
+      repositoryId: repository.id,
+      owner: repository.owner.login,
+      repo: repository.name,
+    };
   }
 
   async resolveEventScope(
@@ -205,25 +231,56 @@ export class GitHubActions {
       runId?: number;
       attempt?: number;
       workflowId?: number;
+      pullRequestNumber?: number;
+      conclusion?: string;
+      headSha?: string;
     },
   ) {
     const repository = await this.#findRepository(request);
     const target = { owner: repository.owner.login, repo: repository.name };
     if (request.runId !== undefined) {
       const params = { ...target, run_id: request.runId };
-      const { data } =
+      const { data } = await (
         request.attempt === undefined
-          ? await this.#api.rest.actions.getWorkflowRun(params)
-          : await this.#api.rest.actions.getWorkflowRunAttempt({
+          ? this.#api.rest.actions.getWorkflowRun(params)
+          : this.#api.rest.actions.getWorkflowRunAttempt({
               ...params,
               attempt_number: request.attempt,
-            });
+            })
+      ).catch((error: unknown) => {
+        if (
+          request.headSha !== undefined &&
+          [404, 410].includes(requestStatus(error) ?? 0)
+        ) {
+          throw new GitHubRunFilterMismatch(
+            "GitHub did not return this run attempt for verification.",
+          );
+        }
+        throw error;
+      });
       if (
         request.workflowId !== undefined &&
         data.workflow_id !== request.workflowId
       ) {
-        throw new GitHubToolError(
+        throw new GitHubRunFilterMismatch(
           "That GitHub run belongs to a different workflow.",
+        );
+      }
+      if (
+        (request.pullRequestNumber !== undefined &&
+          !associatedPullRequestNumbers(
+            data.pull_requests,
+            repository.id,
+          ).includes(request.pullRequestNumber)) ||
+        (request.conclusion !== undefined &&
+          data.conclusion !== request.conclusion) ||
+        (request.headSha !== undefined &&
+          (data.id !== request.runId ||
+            data.run_attempt !== request.attempt ||
+            data.head_sha !== request.headSha))
+      ) {
+        throw new GitHubRunFilterMismatch(
+          "GitHub did not verify the pull request, conclusion or commit for this run attempt.",
         );
       }
     } else if (request.workflowId !== undefined) {
@@ -241,12 +298,25 @@ export class GitHubActions {
     branch,
     status,
     page,
+    expectedRepositoryId,
   }: RepositoryTarget & {
     branch?: string;
     status?: "failure" | "in_progress" | "completed";
     page: number;
+    expectedRepositoryId?: number;
   }) {
-    const target = await this.#authorizeRepo({ owner, repo });
+    const { repositoryId, ...target } = await this.resolveRepository({
+      owner,
+      repo,
+    });
+    if (
+      expectedRepositoryId !== undefined &&
+      expectedRepositoryId !== repositoryId
+    ) {
+      throw new GitHubToolError(
+        "The default repository has changed. Choose a connected repository to continue.",
+      );
+    }
     const { data, headers } =
       await this.#api.rest.actions.listWorkflowRunsForRepo({
         ...target,

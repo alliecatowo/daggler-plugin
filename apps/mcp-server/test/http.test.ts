@@ -6,11 +6,14 @@ import { inspectWorkflow, WORKFLOW_EXAMPLE } from "@daggler/workflow";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { createDagglerAuth } from "../src/auth/index.ts";
+import { createCiEvents } from "../src/events/index.ts";
 import { createHttpServer } from "../src/http.ts";
 import { WORKFLOW_RESOURCE_URI } from "../src/server.ts";
 
-async function serve() {
-  const server = createHttpServer();
+async function serve(options?: Parameters<typeof createHttpServer>[0]) {
+  const server = createHttpServer(options);
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const address = server.address();
@@ -56,6 +59,10 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   assert(view && "text" in view);
   assert.equal(view.mimeType, RESOURCE_MIME_TYPE);
   assert.match(view.text, /<html/i);
+  assert.deepEqual(view._meta?.["openai/ui"], {
+    availableDisplayModes: ["inline", "fullscreen"],
+    preferredDisplayMode: "inline",
+  });
 
   const file = tools.find((tool) => tool.name === "open_workflow_file");
   assert(file);
@@ -78,6 +85,25 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   });
   assert.notEqual(validation.isError, true);
   assert.deepEqual(validation.structuredContent, inspection);
+
+  const brokenSource = WORKFLOW_EXAMPLE.replace(
+    "needs: build",
+    "needs: missing",
+  );
+  const broken = await client.callTool({
+    name: "validate_workflow",
+    arguments: { source: brokenSource },
+  });
+  assert.notEqual(broken.isError, true);
+  const brokenInspection = inspectWorkflow(brokenSource);
+  assert.deepEqual(broken.structuredContent, brokenInspection);
+  assert.deepEqual(brokenInspection.diagnostics[0]?.repair, {
+    type: "job.removeNeed",
+    jobId: "test",
+    need: "missing",
+  });
+  const validationTool = tools.find(({ name }) => name === "validate_workflow");
+  assert.match(JSON.stringify(validationTool?.outputSchema), /"repair":\{/);
 });
 
 test("local transport rejects untrusted Host and Origin headers", async (t) => {
@@ -110,4 +136,122 @@ test("local transport rejects untrusted Host and Origin headers", async (t) => {
     },
   );
   assert.equal(hostResponse, 403);
+});
+
+test("protected event methods challenge over HTTP and preserve public discovery", async (t) => {
+  const encryptionKey = Buffer.alloc(32, 1);
+  const localAuth = createDagglerAuth({
+    origin: "https://daggler.example",
+    clientId: "test-client",
+    clientSecret: "test-secret",
+    databasePath: ":memory:",
+    encryptionKey,
+  });
+  const validToken = "a".repeat(43);
+  const unscopedToken = "b".repeat(43);
+  const auth = {
+    ...localAuth,
+    async verifyAccessToken(token: string) {
+      if (token !== validToken && token !== unscopedToken)
+        throw new InvalidTokenError();
+      return {
+        clientId: "test-client",
+        token,
+        resource: new URL("https://daggler.example/mcp"),
+        scopes: token === validToken ? ["ci:read"] : [],
+      };
+    },
+  };
+  const events = createCiEvents({
+    databasePath: ":memory:",
+    encryptionKey,
+    githubSecret: "test-only-github-webhook-secret",
+    githubSubscriptionGrant: async (authInfo) =>
+      authInfo?.token === validToken
+        ? {
+            id: "test-grant",
+            identity: { userId: 123, accessToken: "test-github-token" },
+          }
+        : undefined,
+    githubIdentityForGrant: async () => undefined,
+    revokeGitHubUser() {},
+  });
+  const { server, baseUrl } = await serve({ auth, events });
+  t.after(async () => {
+    server.close();
+    await events.close();
+    localAuth.close();
+  });
+
+  const delivery = {
+    mode: "webhook",
+    url: "https://chatgpt.com/events/verified",
+  };
+  const event = {
+    name: "ci.run.completed",
+    arguments: { owner: "test-owner", repo: "test-repo" },
+  };
+  function call(method: string, params?: object, authorization?: string) {
+    const headers = new Headers({
+      Accept: "application/json, text/event-stream",
+      "Content-Type": "application/json",
+    });
+    if (authorization) headers.set("Authorization", authorization);
+    return fetch(new URL("/mcp", baseUrl), {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+  }
+
+  const catalog = await call("events/list");
+  assert.equal(catalog.status, 200);
+  assert.equal((await catalog.json()).result.events.length, 3);
+
+  const unauthenticated = await call("events/subscribe", {
+    ...event,
+    delivery: {
+      ...delivery,
+      secret: `whsec_${Buffer.alloc(32, 9).toString("base64")}`,
+    },
+  });
+  assert.equal(unauthenticated.status, 401);
+  assert.equal(
+    unauthenticated.headers.get("WWW-Authenticate"),
+    `Bearer resource_metadata="${auth.resourceMetadataUrl}", scope="ci:read"`,
+  );
+  await unauthenticated.json();
+
+  const unsubscribe = { ...event, delivery };
+  const invalid = await call(
+    "events/unsubscribe",
+    unsubscribe,
+    "Bearer invalid",
+  );
+  assert.equal(invalid.status, 401);
+  assert.match(
+    invalid.headers.get("WWW-Authenticate") ?? "",
+    /error="invalid_token"/,
+  );
+  await invalid.json();
+
+  const unscoped = await call(
+    "events/unsubscribe",
+    unsubscribe,
+    `Bearer ${unscopedToken}`,
+  );
+  assert.equal(unscoped.status, 403);
+  assert.match(
+    unscoped.headers.get("WWW-Authenticate") ?? "",
+    /scope="ci:read", error="insufficient_scope"/,
+  );
+  await unscoped.json();
+
+  const authorized = await call(
+    "events/unsubscribe",
+    unsubscribe,
+    `Bearer ${validToken}`,
+  );
+  assert.equal(authorized.status, 200);
+  assert.deepEqual((await authorized.json()).result, {});
 });

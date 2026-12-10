@@ -55,10 +55,27 @@ depends = ["build"]
 run = "node scripts/pack-plugin.mjs"
 
 [tasks.check]
-description = "Run the same checks as GitHub Actions"
+description = "Build, typecheck, test and smoke the packaged plugin"
 depends = ["typecheck", "test", "format:check", "plugin:smoke"]
 
 [tasks."plugin:smoke"]
 description = "Connect through stdio and exercise the standalone plugin package"
 depends = ["plugin:pack"]
 run = "node scripts/smoke-plugin.mjs"
+
+[tasks."browser:install"]
+description = "Install the pinned headless Chromium used by the widget smoke test"
+run = "pnpm exec playwright-core install --only-shell chromium"
+
+[tasks."browser:smoke"]
+description = "Exercise the widget in Chromium against a simulated MCP Apps host"
+depends = ["build"]
+run = "node scripts/smoke-widget.mjs"
+
+[tasks.ci]
+description = "Run the full GitHub Actions check with a single shared build"
+depends = ["check", "browser:smoke"]
+
+[tasks."verify:staging"]
+description = "Check live staging MCP health, OAuth discovery, and CI events without credentials"
+run = "node scripts/verify-remote-plugin.mjs --events https://daggler-mcp.onrender.com"

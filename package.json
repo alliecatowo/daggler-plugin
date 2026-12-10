@@ -11,6 +11,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "concurrently": "10.1.0",
     "esbuild": "0.28.2",
+    "playwright-core": "1.65.2",
     "prettier": "3.10.2"
   }
 }

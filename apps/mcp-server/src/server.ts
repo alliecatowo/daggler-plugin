@@ -3,7 +3,7 @@ import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
   WORKFLOW_EXAMPLE,
-  type WorkflowInspection,
+  workflowInspectionSchema,
 } from "@daggler/workflow";
 import {
   registerAppResource,
@@ -23,6 +23,7 @@ import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { GitHubActions, GitHubToolError } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
+import { registerRepositorySettings } from "./native/repository-settings.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
 const defaultUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
@@ -33,35 +34,6 @@ const readOnly = {
   idempotentHint: true,
   openWorldHint: false,
 };
-
-const inspectionSchema = z.object({
-  kind: z.enum(["workflow", "invalid", "unsupported"]),
-  evidence: z.literal("static"),
-  name: z.string().nullable(),
-  jobs: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      runsOn: z.string().nullable(),
-      steps: z.array(
-        z.object({
-          name: z.string(),
-          kind: z.enum(["run", "uses", "unknown"]),
-        }),
-      ),
-    }),
-  ),
-  edges: z.array(z.object({ source: z.string(), target: z.string() })),
-  diagnostics: z.array(
-    z.object({
-      code: z.string(),
-      severity: z.enum(["error", "warning"]),
-      message: z.string(),
-      line: z.number().int().positive().optional(),
-      column: z.number().int().positive().optional(),
-    }),
-  ),
-}) satisfies z.ZodType<WorkflowInspection>;
 
 export function createMcpServer({
   uiFile = defaultUi,
@@ -104,6 +76,7 @@ export function createMcpServer({
             _meta: {
               "openai/ui": OpenAIUiResourceMetadataSchema.parse({
                 availableDisplayModes: ["inline", "fullscreen"],
+                preferredDisplayMode: "inline",
               }),
             },
           },
@@ -124,7 +97,7 @@ export function createMcpServer({
         sourceKind: z.literal("example"),
         path: z.string(),
         source: z.string(),
-        inspection: inspectionSchema,
+        inspection: workflowInspectionSchema,
       }),
       annotations: readOnly,
       _meta: {
@@ -189,7 +162,7 @@ export function createMcpServer({
           .max(MAX_WORKFLOW_SOURCE_LENGTH)
           .describe("GitHub Actions workflow YAML text"),
       }),
-      outputSchema: inspectionSchema,
+      outputSchema: workflowInspectionSchema,
       annotations: readOnly,
     },
     async ({ source }) => {
@@ -208,12 +181,19 @@ export function createMcpServer({
   );
 
   if (auth) {
+    const defaultRepository = registerRepositorySettings(server, {
+      authorize: auth.githubSubscriptionGrant,
+      get: auth.getRepositoryPreference,
+      set: auth.setRepositoryPreference,
+      resourceMetadataUrl: auth.resourceMetadataUrl,
+    });
     const github = {
       authorize: async (authInfo) =>
         (await auth.githubIdentity(authInfo))?.accessToken,
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
       privateDrafts: Boolean(drafts),
+      defaultRepository,
     } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);
     registerGitHubNativeExtensions(server, {
