@@ -207,7 +207,8 @@ export function createMcpServer({
     }),
   );
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "validate_workflow",
     {
       title: "Validate workflow YAML",
@@ -221,6 +222,7 @@ export function createMcpServer({
       }),
       outputSchema: workflowInspectionSchema,
       annotations: readOnly,
+      _meta: { ui: { resourceUri: WORKFLOW_RESOURCE_URI } },
     },
     async ({ source }) => {
       const inspection = inspectWorkflow(source);
@@ -234,6 +236,9 @@ export function createMcpServer({
           },
         ],
         structuredContent: inspection,
+        _meta: {
+          workflowDocument: { sourceKind: "provided", path: null, source },
+        },
       };
     },
   );

@@ -366,6 +366,10 @@ const hostHtml = `<!doctype html>
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
+  if (query.has("inlineDiagnostics")) {
+    fixture.sourceKind = "provided";
+    fixture.source = ${JSON.stringify("name: Inline diagnostics\non: push\njobs:\n  check:\n    runs-on: ubuntu-latest\n    needs: missing\n    steps:\n      - uses: actions/setup-node@v4.4.0\n      - run: npm ci\n")};
+  }
   if (query.has("malformed")) {
     fixture.sourceKind = "provided";
     fixture.source = ${JSON.stringify(malformedSource)};
@@ -1932,6 +1936,16 @@ try {
   await app.getByRole("button", { name: "Back", exact: true }).click();
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   assert.deepEqual(await toolCalls(), []);
+
+  await page.goto(`${url}/?inlineDiagnostics`);
+  const inlineDiagnostics = app.locator("details.inline-diagnostics");
+  const inlineCounts = inlineDiagnostics.locator("summary");
+  await inlineCounts.getByText("1 error", { exact: true }).waitFor();
+  await inlineCounts.getByText("1 warning", { exact: true }).waitFor();
+  await inlineCounts.getByText("1 info", { exact: true }).waitFor();
+  await inlineCounts.press("Enter");
+  await inlineDiagnostics.getByText(/info · ACT001 · Line 8/).waitFor();
+  await inlineDiagnostics.getByText(/add with.cache/i).waitFor();
 
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
