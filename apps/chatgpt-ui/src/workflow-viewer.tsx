@@ -12,6 +12,7 @@ import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
+import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
@@ -172,27 +173,7 @@ function WorkflowContent({
       )}
       {view === "diff" &&
         (document.diff ? (
-          <pre
-            className="source-view review-diff"
-            tabIndex={0}
-            aria-label="Unified workflow diff"
-          >
-            {document.diff.split("\n").map((line, index) => (
-              <span
-                key={index}
-                data-change={
-                  line[0] === "+"
-                    ? "added"
-                    : line[0] === "-"
-                      ? "removed"
-                      : undefined
-                }
-              >
-                {line}
-                {"\n"}
-              </span>
-            ))}
-          </pre>
+          <WorkflowDiff diff={document.diff} />
         ) : (
           <p className="viewer-message">This revision has no source changes.</p>
         ))}
@@ -361,33 +342,16 @@ function WorkflowContent({
         )}
       </div>
 
-      <footer className="diagnostics">
-        <h2>
-          Diagnostics <span>{diagnostics.length}</span>
-        </h2>
-        {diagnostics.length ? (
-          <ul>
-            {diagnostics.map((diagnostic, index) => (
-              <li key={index}>
-                <strong data-severity={diagnostic.severity}>
-                  {diagnostic.severity}
-                </strong>
-                <div>
-                  {diagnostic.message} <code>{diagnostic.code}</code>
-                  {diagnostic.line && (
-                    <small>
-                      Line {diagnostic.line}
-                      {diagnostic.column ? `, column ${diagnostic.column}` : ""}
-                    </small>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No diagnostics from static analysis.</p>
-        )}
-      </footer>
+      <WorkflowDiagnostics
+        document={document}
+        apply={async (command, expectedRevision) => {
+          if (document.revision !== expectedRevision) {
+            setFeedback("The workflow changed. Open the fix again.");
+            return;
+          }
+          if (await commit(command)) setView("diff");
+        }}
+      />
     </>
   );
 }

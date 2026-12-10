@@ -649,3 +649,30 @@ body {
 .inline-card-feedback[role="alert"] {
   color: var(--color-text-danger);
 }
+
+.diagnostic-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.diagnostic-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: calc(var(--spacing) * 2);
+}
+
+.diagnostic-repair:not([hidden]) {
+  display: grid;
+  justify-items: start;
+  gap: calc(var(--spacing) * 2);
+  width: 100%;
+  min-width: 0;
+}
+
+.diagnostic-repair .review-diff {
+  width: 100%;
+  border-radius: var(--radius-md);
+  max-height: 12rem;
+}

@@ -1,4 +1,4 @@
-import { inspectWorkflow } from "@daggler/workflow";
+import { inspectWorkflow, workflowInspectionSchema } from "@daggler/workflow";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -233,12 +233,7 @@ export function registerGitHubTools(
         repository: repositorySchema,
         run: liveRunSchema,
         path: z.string(),
-        inspection: z
-          .object({
-            evidence: z.literal("static"),
-            kind: z.enum(["workflow", "invalid", "unsupported"]),
-          })
-          .loose(),
+        inspection: workflowInspectionSchema,
       }),
       annotations: readOnly,
       _meta: cardMetadata,

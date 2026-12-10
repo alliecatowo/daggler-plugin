@@ -14,13 +14,14 @@ import { z } from "zod";
 import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
+  type WorkflowDiagnostic,
   type WorkflowInspection,
 } from "./index.ts";
 
-const jobId = z
-  .string()
-  .max(100)
-  .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/);
+import {
+  workflowDependencyRepairSchema,
+  workflowJobIdSchema as jobId,
+} from "./schema.ts";
 const nonEmpty = (max: number) =>
   z
     .string()
@@ -56,7 +57,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
     steps: z.array(stepSchema).min(1).max(50),
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
-  z.strictObject({ type: z.literal("job.removeNeed"), jobId, need: jobId }),
+  workflowDependencyRepairSchema,
   z.strictObject({
     type: z.literal("job.setRunner"),
     jobId,
@@ -332,6 +333,9 @@ function replaceDependency(
       .flatMap((entry) => entry?.start ?? [])
       .find((part) => part.type === "comma");
     if (comma && comma.offset < start) {
+      if (/^[ \t]*$/.test(source.slice(comma.offset + 1, start))) {
+        return replace(source, comma.offset, end, "");
+      }
       return replace(
         replace(source, start, end, ""),
         comma.offset,
@@ -340,6 +344,16 @@ function replaceDependency(
       );
     }
     if (comma) {
+      const next = node.items[index + 1];
+      if (isScalar(next)) {
+        const [nextStart] = range(next);
+        if (
+          /^[ \t]*$/.test(source.slice(end, comma.offset)) &&
+          /^[ \t]*$/.test(source.slice(comma.offset + 1, nextStart))
+        ) {
+          return replace(source, start, nextStart, "");
+        }
+      }
       return replace(
         replace(source, comma.offset, comma.offset + 1, ""),
         start,
@@ -520,13 +534,19 @@ function validateDependency(jobs: YAMLMap, jobId: string, need: string) {
   }
 }
 
-function firstNewError(before: WorkflowInspection, after: WorkflowInspection) {
+function firstNewError(
+  before: WorkflowInspection,
+  after: WorkflowInspection,
+  removalOnly: boolean,
+) {
   const remaining = before.diagnostics.filter(
     ({ severity }) => severity === "error",
   );
   return after.diagnostics.find((diagnostic) => {
     if (diagnostic.severity !== "error") return false;
-    if (diagnostic.code === "NEEDS_CYCLE") return true;
+    // Removing prerequisites cannot introduce a cycle. An existing cycle must
+    // still block commands that could introduce additional cycles.
+    if (diagnostic.code === "NEEDS_CYCLE" && !removalOnly) return true;
     const index = remaining.findIndex(
       (old) =>
         old.code === diagnostic.code && old.message === diagnostic.message,
@@ -640,7 +660,13 @@ export function applyWorkflowEdit(
     };
   }
   const inspection = changed ? inspectWorkflow(source) : before;
-  const diagnostic = changed ? firstNewError(before, inspection) : undefined;
+  const diagnostic = changed
+    ? firstNewError(
+        before,
+        inspection,
+        parsed.data.every(({ type }) => type === "job.removeNeed"),
+      )
+    : undefined;
   if (diagnostic)
     return {
       ok: false,
@@ -656,4 +682,35 @@ export function applyWorkflowEdit(
     inspection,
     changed,
   };
+}
+
+/** Preview one current dependency finding using the revisioned, source-only edit engine. */
+export function previewWorkflowRepair(
+  snapshot: WorkflowSnapshot,
+  diagnostic: WorkflowDiagnostic,
+) {
+  const command = diagnostic.repair;
+  if (
+    !command ||
+    (diagnostic.code !== "NEEDS_SELF" && diagnostic.code !== "NEEDS_UNKNOWN")
+  )
+    return;
+
+  const matches = (candidate: WorkflowDiagnostic) =>
+    candidate.code === diagnostic.code &&
+    candidate.repair?.jobId === command.jobId &&
+    candidate.repair.need === command.need;
+
+  if (!inspectWorkflow(snapshot.source).diagnostics.some(matches)) return;
+  const preview = applyWorkflowEdit(snapshot, {
+    expectedRevision: snapshot.revision,
+    commands: [command],
+  });
+  if (
+    !preview.ok ||
+    !preview.changed ||
+    preview.inspection.diagnostics.some(matches)
+  )
+    return;
+  return { command, revision: snapshot.revision, diff: preview.diff };
 }
