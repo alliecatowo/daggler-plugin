@@ -195,6 +195,11 @@ export function createCiEvents(options: EventOptions) {
     try {
       return parseCallbackUrl(raw, allowedHosts);
     } catch {
+      const host = URL.parse(raw)?.hostname;
+      console.info("Daggler rejected MCP event callback", {
+        reason: "invalid_url",
+        hostname: host && /^[a-z0-9.-]{1,253}$/i.test(host) ? host : undefined,
+      });
       throw callbackError("invalid_url");
     }
   }
@@ -274,6 +279,9 @@ export function createCiEvents(options: EventOptions) {
   async function authorize(authInfo: AuthInfo | undefined) {
     const grant = await options.githubSubscriptionGrant(authInfo);
     if (!grant) {
+      console.info("Daggler MCP event authorization", {
+        outcome: "missing_github_grant",
+      });
       throw new McpError(
         AUTHENTICATION_REQUIRED,
         "Connect your GitHub account to subscribe to Actions events.",
