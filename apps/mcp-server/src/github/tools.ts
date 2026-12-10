@@ -26,6 +26,7 @@ export interface GitHubToolsOptions {
   authorize(authInfo: AuthInfo | undefined): Promise<string | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;
+  privateDrafts?: boolean;
   fetch?: typeof fetch;
 }
 
@@ -261,6 +262,14 @@ export function registerGitHubTools(
               sourceKind: "provided",
               path: data.path,
               source,
+              githubSnapshot: {
+                owner: data.repository.owner,
+                repo: data.repository.name,
+                runId: data.run.id,
+                attempt: data.run.attempt,
+                headSha: data.run.headSha,
+                privateDrafts: options.privateDrafts === true,
+              },
             },
           },
         };

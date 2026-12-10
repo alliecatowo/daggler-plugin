@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
+import { GitHubActions, GitHubToolError } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
 
@@ -212,6 +213,7 @@ export function createMcpServer({
         (await auth.githubIdentity(authInfo))?.accessToken,
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
+      privateDrafts: Boolean(drafts),
     } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);
     registerGitHubNativeExtensions(server, {
@@ -225,6 +227,19 @@ export function createMcpServer({
         resourceMetadataUrl: auth.resourceMetadataUrl,
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
         store: drafts,
+        githubRunSource: async (authInfo, origin) => {
+          const token = await github.authorize(authInfo);
+          if (!token) return;
+          const { path, source, run } = await new GitHubActions(
+            token,
+          ).getWorkflowSource(origin);
+          if (run.id !== origin.runId || run.attempt !== origin.attempt) {
+            throw new GitHubToolError(
+              "GitHub did not return the selected run attempt.",
+            );
+          }
+          return { path, source, headSha: run.headSha };
+        },
       });
   }
 

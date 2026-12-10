@@ -12,6 +12,15 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerDraftTools, WorkflowDraftStore } from "../src/drafts/index.ts";
 import type { DraftEdit } from "../src/drafts/store.ts";
 
+const runOrigin = {
+  owner: "Acme",
+  repo: "pipeline",
+  runId: 147,
+  attempt: 2,
+  headSha: "f".repeat(40),
+};
+const runPath = ".github/workflows/ci.yml";
+
 test("persists private revisions and cumulative diff across connections", () => {
   const directory = mkdtempSync(join(tmpdir(), "daggler-draft-"));
   const file = join(directory, "daggler.sqlite");
@@ -31,11 +40,7 @@ test("persists private revisions and cumulative diff across connections", () => 
         first.create(11, "manifest.yml", "apiVersion: v1"),
         undefined,
       );
-      const draft = first.create(
-        11,
-        ".github/workflows/ci.yml",
-        WORKFLOW_EXAMPLE,
-      );
+      const draft = first.create(11, runPath, WORKFLOW_EXAMPLE, runOrigin);
       assert.ok(draft);
       draftId = draft.id;
       assert.equal(second.get(22, draftId), undefined);
@@ -92,6 +97,7 @@ test("persists private revisions and cumulative diff across connections", () => 
     const reopened = new WorkflowDraftStore(file);
     try {
       assert.equal(reopened.get(11, draftId)?.revision, 2);
+      assert.deepEqual(reopened.get(11, draftId)?.origin, runOrigin);
       assert.equal(reopened.get(22, draftId), undefined);
     } finally {
       reopened.close();
@@ -108,6 +114,7 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     version: "0.1.0",
   });
   const workflowResourceUri = "ui://daggler/workflow.html";
+  let githubReads = 0;
   registerDraftTools(server, {
     authorize: async (auth) =>
       auth?.token === "owner" ? 11 : auth?.token === "other" ? 22 : undefined,
@@ -115,6 +122,17 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       "https://daggler.example/.well-known/oauth-protected-resource/mcp",
     workflowResourceUri,
     store,
+    githubRunSource: async (auth, origin) => {
+      githubReads++;
+      assert.equal(auth?.token, "owner");
+      assert.equal(origin.runId, runOrigin.runId);
+      assert.equal(origin.attempt, runOrigin.attempt);
+      return {
+        path: runPath,
+        source: WORKFLOW_EXAMPLE,
+        headSha: runOrigin.headSha,
+      };
+    },
   });
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
@@ -143,16 +161,22 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       /resource_metadata=.*\.well-known/,
     );
 
+    const fromRun = { name: "create_run_workflow_draft", arguments: runOrigin };
+    assert.equal((await client.callTool(fromRun)).isError, true);
+    assert.equal(githubReads, 0);
     authInfo = { clientId: "client", token: "owner", scopes: ["ci:read"] };
-    const created = await client.callTool({
-      name: "create_workflow_draft",
-      arguments: { example: true },
+    const stale = await client.callTool({
+      ...fromRun,
+      arguments: { ...runOrigin, headSha: "a".repeat(40) },
     });
+    assert.equal(stale._meta?.code, "SOURCE_CHANGED");
+    const created = await client.callTool(fromRun);
     assert.equal(created.isError, undefined);
     const draft = created.structuredContent as Record<string, unknown>;
     assert.equal(draft.sourceKind, "draft");
     assert.ok(typeof draft.draftId === "string");
     assert.equal(draft.source, undefined);
+    assert.deepEqual(draft.origin, runOrigin);
     assert.equal(created._meta?.source, WORKFLOW_EXAMPLE);
     const draftId = draft.draftId;
     const modified = await client.callTool({
@@ -171,6 +195,7 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       (modified.structuredContent as Record<string, unknown>).revision,
       1,
     );
+    assert.deepEqual(modified.structuredContent?.origin, runOrigin);
     assert.match(String(modified._meta?.diff), /^\+.*runs-on: macos-latest$/m);
     const preview = await client.callTool({
       name: "preview_workflow_diff",

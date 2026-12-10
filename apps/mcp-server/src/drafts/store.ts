@@ -1,3 +1,7 @@
+import {
+  runWorkflowOriginSchema,
+  type RunWorkflowOrigin,
+} from "@daggler/ci-contracts";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -20,6 +24,7 @@ export type DraftDocument = {
   source: string;
   inspection: WorkflowInspection;
   diff: string;
+  origin?: RunWorkflowOrigin;
 };
 
 type DraftRow = {
@@ -28,6 +33,7 @@ type DraftRow = {
   revision: number;
   base: string;
   source: string;
+  origin: string | null;
 };
 
 export type DraftEdit = {
@@ -92,6 +98,10 @@ export class WorkflowDraftStore {
         source TEXT NOT NULL,
         PRIMARY KEY(draft_id, revision)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS workflow_draft_origins (
+        draft_id TEXT PRIMARY KEY REFERENCES workflow_drafts(id),
+        origin TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS workflow_draft_operations (
         draft_id TEXT NOT NULL,
         operation_id TEXT NOT NULL,
@@ -124,10 +134,11 @@ export class WorkflowDraftStore {
     return this.db
       .prepare(
         `
-      SELECT draft.id AS draft_id, draft.path, current.revision, current.source, base.source AS base
+      SELECT draft.id AS draft_id, draft.path, current.revision, current.source, base.source AS base, github.origin
       FROM workflow_drafts draft
       JOIN workflow_draft_revisions current ON current.draft_id = draft.id AND current.revision = draft.head_revision
       JOIN workflow_draft_revisions base ON base.draft_id = draft.id AND base.revision = 0
+      LEFT JOIN workflow_draft_origins github ON github.draft_id = draft.id
       WHERE draft.id = ? AND draft.owner = ?
     `,
       )
@@ -140,6 +151,7 @@ export class WorkflowDraftStore {
     revision,
     source,
     base,
+    origin,
   }: DraftRow): DraftDocument {
     return {
       id: draft_id,
@@ -148,6 +160,9 @@ export class WorkflowDraftStore {
       source,
       inspection: inspectWorkflow(source),
       diff: createWorkflowDiff(base, source, path),
+      ...(origin && {
+        origin: runWorkflowOriginSchema.parse(JSON.parse(origin)),
+      }),
     };
   }
 
@@ -156,7 +171,12 @@ export class WorkflowDraftStore {
     return row ? this.document(row) : undefined;
   }
 
-  create(owner: Owner, path: string, source: string) {
+  create(
+    owner: Owner,
+    path: string,
+    source: string,
+    origin?: RunWorkflowOrigin,
+  ) {
     if (Buffer.byteLength(source) > MAX_WORKFLOW_SOURCE_LENGTH)
       return undefined;
     const inspection = inspectWorkflow(source);
@@ -177,6 +197,13 @@ export class WorkflowDraftStore {
       `,
         )
         .run(id, source);
+      if (origin) {
+        this.db
+          .prepare(
+            "INSERT INTO workflow_draft_origins (draft_id, origin) VALUES (?, ?)",
+          )
+          .run(id, JSON.stringify(origin));
+      }
     });
     return {
       id,
@@ -185,6 +212,7 @@ export class WorkflowDraftStore {
       inspection,
       revision: 0,
       diff: "",
+      ...(origin && { origin }),
     } satisfies DraftDocument;
   }
 

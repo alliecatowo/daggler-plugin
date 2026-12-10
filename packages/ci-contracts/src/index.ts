@@ -24,6 +24,12 @@ export const runInput = repositoryInput.extend({
   attempt: githubId.optional(),
 });
 
+export const runWorkflowOriginSchema = runInput.extend({
+  attempt: githubId,
+  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+});
+export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
+
 export const liveRunSchema = z.object({
   id: githubId,
   name: z.string(),
