@@ -1,14 +1,13 @@
+import { JobNodeCard, StemAction } from "./atlas/job-node";
 import type { WorkflowInspection } from "@daggler/workflow";
-import {
-  Branch,
-  Expand,
-  PlusSm12px,
-  Code,
-} from "@openai/apps-sdk-ui/components/Icon";
+import { Branch, Expand } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
+  BaseEdge,
+  getSmoothStepPath,
+  type EdgeProps,
   Handle,
   MarkerType,
   Panel,
@@ -21,6 +20,8 @@ import {
   type OnNodesChange,
   type XYPosition,
   useReactFlow,
+  useNodesInitialized,
+  useStore,
 } from "@xyflow/react";
 import { z } from "zod";
 import "./investigation.css";
@@ -39,10 +40,6 @@ type JobNode = Node<
   "job"
 >;
 
-export function stepCount(count: number) {
-  return `${count} ${count === 1 ? "step" : "steps"}`;
-}
-
 function JobTile({
   data: {
     job,
@@ -55,48 +52,18 @@ function JobTile({
   },
 }: NodeProps<JobNode>) {
   return (
-    <div className="job-tile" data-selected={selected}>
+    <JobNodeCard
+      job={job}
+      selected={selected}
+      vertical={vertical}
+      onAddDependent={onAddDependent}
+    >
       {(hasIncoming || editable) && (
         <Handle
           type="target"
           position={vertical ? Position.Top : Position.Left}
           isConnectable={editable}
         />
-      )}
-      <div className="node-heading">
-        <strong title={job.name}>{job.name}</strong>
-        <code title={job.runsOn ?? undefined}>
-          {job.runsOn ?? "Reusable workflow"}
-        </code>
-      </div>
-      <div className="node-outline">
-        {job.steps.slice(0, 2).map((step, i) => (
-          <div className="node-step" key={i}>
-            <Code aria-hidden="true" />
-            <span title={step.name}>{step.name}</span>
-          </div>
-        ))}
-        {job.steps.length > 2 && (
-          <small>+{job.steps.length - 2} more steps</small>
-        )}
-        {job.steps.length === 0 && <small>{stepCount(0)}</small>}
-      </div>
-      {selected && onAddDependent && (
-        <Button
-          className="job-tile-add nodrag nopan"
-          color="secondary"
-          variant="ghost"
-          size="xs"
-          uniform
-          title={`Add job after ${job.name}`}
-          aria-label={`Add job after ${job.name}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onAddDependent();
-          }}
-        >
-          <PlusSm12px aria-hidden="true" />
-        </Button>
       )}
       {(hasOutgoing || editable) && (
         <Handle
@@ -105,14 +72,50 @@ function JobTile({
           isConnectable={editable}
         />
       )}
-    </div>
+    </JobNodeCard>
   );
 }
 
+type Dependency = Edge<
+  { onInsert?: (source: string, target: string) => void },
+  "dependency"
+>;
+
+function DependencyEdge(props: EdgeProps<Dependency>) {
+  const [path, x, y] = getSmoothStepPath(props);
+  const insert = props.data?.onInsert;
+  return (
+    <>
+      <BaseEdge
+        id={props.id}
+        path={path}
+        markerEnd={props.markerEnd}
+        style={props.style}
+        interactionWidth={28}
+      />
+      {insert && (
+        <foreignObject
+          className="atlas-edge-outlet"
+          x={x - 16}
+          y={y - 16}
+          width={32}
+          height={32}
+        >
+          <StemAction
+            label={`Insert job between ${props.source} and ${props.target}`}
+            onActivate={() => insert(props.source, props.target)}
+          />
+        </foreignObject>
+      )}
+    </>
+  );
+}
+
+const edgeTypes = { dependency: DependencyEdge };
 const nodeTypes = { job: JobTile };
 const fitOptions = { padding: 0.18, maxZoom: 1.15 };
 const edgeOptions = {
-  type: "smoothstep",
+  type: "dependency",
   markerEnd: {
     type: MarkerType.ArrowClosed,
     color: "var(--color-text-tertiary)",
@@ -121,6 +124,18 @@ const edgeOptions = {
 
 function FitButton() {
   const flow = useReactFlow();
+  const initialized = useNodesInitialized();
+  const canvasReady = useStore(({ width, height }) => width > 1 && height > 1);
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!initialized || !canvasReady || fitted.current) return;
+    // Hosts can mount the graph while its enclosing sheet is still collapsed.
+    const frame = requestAnimationFrame(() => {
+      fitted.current = true;
+      void flow.fitView(fitOptions);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [canvasReady, initialized, flow]);
   return (
     <Button
       size="md"
@@ -244,6 +259,7 @@ type WorkflowGraphProps = {
   onConnect?: (from: string, to: string) => void;
   onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
+  onInsertBetween?: (source: string, target: string) => void;
 };
 
 export function WorkflowGraph({
@@ -255,6 +271,7 @@ export function WorkflowGraph({
   onConnect,
   onDisconnect,
   onAddDependent,
+  onInsertBetween,
 }: WorkflowGraphProps) {
   const [vertical, setVertical] = useState(
     () => window.matchMedia("(max-width: 600px)").matches,
@@ -288,20 +305,24 @@ export function WorkflowGraph({
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
-    .map(({ source, target }): Edge => {
+    .map(({ source, target }): Dependency => {
       const id = JSON.stringify([source, target]);
       return {
         id,
         source,
         target,
-        selected: Boolean(onDisconnect) && id === selectedEdgeId,
-        selectable: Boolean(onDisconnect),
-        focusable: Boolean(onDisconnect),
+        type: "dependency",
+        data: { onInsert: onInsertBetween },
+        ariaLabel: `Dependency from ${source} to ${target}`,
+        selected:
+          Boolean(onDisconnect || onInsertBetween) && id === selectedEdgeId,
+        selectable: Boolean(onDisconnect || onInsertBetween),
+        focusable: Boolean(onDisconnect || onInsertBetween),
       };
     });
   const selectedEdge = edges.find(({ selected }) => selected);
 
-  const updateEdges: OnEdgesChange<Edge> = (changes) => {
+  const updateEdges: OnEdgesChange<Dependency> = (changes) => {
     const selection = changes.find(
       (change) => change.type === "select" && change.selected,
     );
@@ -393,6 +414,7 @@ export function WorkflowGraph({
         }))}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         defaultEdgeOptions={edgeOptions}
         colorMode={theme}
         minZoom={0.05}
@@ -420,11 +442,11 @@ export function WorkflowGraph({
         }}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={18} size={1.1} color="var(--color-border-default)" />
+        <Background gap={12} size={0.8} color="var(--atlas-dot)" />
         <Panel position="top-left" className="graph-label">
           <Branch aria-hidden="true" /> Dependencies
         </Panel>
-        {selectedEdge && (
+        {selectedEdge && onDisconnect && (
           <Panel position="bottom-left">
             <Button
               color="secondary"

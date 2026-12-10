@@ -1,3 +1,4 @@
+import { DiagnosticRow } from "./atlas/diagnostic-row";
 import {
   previewWorkflowRepair,
   type WorkflowDiagnostic,
@@ -142,42 +143,21 @@ export function WorkflowDiagnostics({
       </h2>
       {diagnostics.length ? (
         <ul>
-          {diagnostics.map((diagnostic, index) => {
-            const line = diagnostic.line;
-            return (
-              <li key={`${document.revision}:${index}`}>
-                <strong data-severity={diagnostic.severity}>
-                  {diagnostic.severity}
-                </strong>
-                <div className="diagnostic-content">
-                  <div className="diagnostic-heading">
-                    <div>
-                      {diagnostic.message} <code>{diagnostic.code}</code>
-                      {line && (
-                        <button
-                          className="diagnostic-source-link"
-                          type="button"
-                          onClick={() => onSourceLine(line)}
-                        >
-                          YAML line {line}
-                          {diagnostic.column
-                            ? `, column ${diagnostic.column}`
-                            : ""}
-                        </button>
-                      )}
-                    </div>
-                    {diagnostic.repair && (
-                      <RepairDisclosure
-                        document={document}
-                        diagnostic={diagnostic}
-                        apply={apply}
-                      />
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
+          {diagnostics.map((diagnostic, index) => (
+            <DiagnosticRow
+              key={document.revision + ":" + index}
+              diagnostic={diagnostic}
+              onSourceLine={onSourceLine}
+            >
+              {diagnostic.repair && (
+                <RepairDisclosure
+                  document={document}
+                  diagnostic={diagnostic}
+                  apply={apply}
+                />
+              )}
+            </DiagnosticRow>
+          ))}
         </ul>
       ) : (
         <p>Lint clean.</p>
