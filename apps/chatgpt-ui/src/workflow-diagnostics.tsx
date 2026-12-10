@@ -128,9 +128,11 @@ function RepairDisclosure({
 export function WorkflowDiagnostics({
   document,
   apply,
+  onSourceLine,
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
+  onSourceLine: (line: number) => void;
 }) {
   const { diagnostics } = document.inspection;
   return (
@@ -140,35 +142,42 @@ export function WorkflowDiagnostics({
       </h2>
       {diagnostics.length ? (
         <ul>
-          {diagnostics.map((diagnostic, index) => (
-            <li key={`${document.revision}:${index}`}>
-              <strong data-severity={diagnostic.severity}>
-                {diagnostic.severity}
-              </strong>
-              <div className="diagnostic-content">
-                <div className="diagnostic-heading">
-                  <div>
-                    {diagnostic.message} <code>{diagnostic.code}</code>
-                    {diagnostic.line && (
-                      <small>
-                        Line {diagnostic.line}
-                        {diagnostic.column
-                          ? `, column ${diagnostic.column}`
-                          : ""}
-                      </small>
+          {diagnostics.map((diagnostic, index) => {
+            const line = diagnostic.line;
+            return (
+              <li key={`${document.revision}:${index}`}>
+                <strong data-severity={diagnostic.severity}>
+                  {diagnostic.severity}
+                </strong>
+                <div className="diagnostic-content">
+                  <div className="diagnostic-heading">
+                    <div>
+                      {diagnostic.message} <code>{diagnostic.code}</code>
+                      {line && (
+                        <button
+                          className="diagnostic-source-link"
+                          type="button"
+                          onClick={() => onSourceLine(line)}
+                        >
+                          YAML line {line}
+                          {diagnostic.column
+                            ? `, column ${diagnostic.column}`
+                            : ""}
+                        </button>
+                      )}
+                    </div>
+                    {diagnostic.repair && (
+                      <RepairDisclosure
+                        document={document}
+                        diagnostic={diagnostic}
+                        apply={apply}
+                      />
                     )}
                   </div>
-                  {diagnostic.repair && (
-                    <RepairDisclosure
-                      document={document}
-                      diagnostic={diagnostic}
-                      apply={apply}
-                    />
-                  )}
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p>No diagnostics from static analysis.</p>
