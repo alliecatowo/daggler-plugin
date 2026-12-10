@@ -50,13 +50,16 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   let baseSha = policy.baseSha;
   let branchRef = "";
   let githubCalls = 0;
+  let revokeAfterCommit = false;
+  let revoked = false;
+  let branchExists = false;
   const publisher = new SandboxPublisher(
     ":memory:",
     policy,
     drafts,
     async (input, options) => {
       githubCalls++;
-      const { pathname } = new URL(String(input));
+      const pathname = decodeURIComponent(new URL(String(input)).pathname);
       assert.equal(
         new Headers(options?.headers).get("authorization"),
         "token provider-token",
@@ -123,10 +126,15 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
             tree: { sha: nextTree },
             parents: [{ sha: policy.baseSha }],
           };
+          if (revokeAfterCommit) revoked = true;
           break;
         case prefix + "/git/refs":
           assert.match(body.ref, /^refs\/heads\/daggler\/publish\//);
           assert.deepEqual(body, { ref: branchRef, sha: commitSha });
+          branchExists = true;
+          throw new Error("GitHub response lost after branch creation");
+        case prefix + "/git/ref/" + branchRef.slice("refs/".length):
+          assert.equal(branchExists, true);
           data = { ref: branchRef, object: { type: "commit", sha: commitSha } };
           break;
         default:
@@ -141,7 +149,7 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   registerSandboxPublishTools(server, {
     publisher,
     authorize: async (auth) =>
-      auth?.scopes.includes("ci:publish")
+      !revoked && auth?.scopes.includes("ci:publish")
         ? {
             id: auth.token,
             identity: {
@@ -201,6 +209,21 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   assert.equal((await confirm(moved._meta?.approvalToken)).isError, true);
   assert.deepEqual(writes, []);
   baseSha = policy.baseSha;
+
+  const disconnecting = await prepare(2);
+  revokeAfterCommit = true;
+  const disconnected = await confirm(disconnecting._meta?.approvalToken);
+  assert.equal(disconnected.isError, true);
+  assert.match(
+    JSON.stringify(disconnected.content),
+    /publish connection changed/,
+  );
+  assert.deepEqual(writes.splice(0), [
+    "/repos/Acme/pipeline/git/trees",
+    "/repos/Acme/pipeline/git/commits",
+  ]);
+  revoked = false;
+  revokeAfterCommit = false;
 
   const review = await prepare(2);
   branchRef = `refs/heads/daggler/publish/${draft.id}-2`;

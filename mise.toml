@@ -75,3 +75,7 @@ run = "node scripts/smoke-widget.mjs"
 [tasks.ci]
 description = "Run the full GitHub Actions check with a single shared build"
 depends = ["check", "browser:smoke"]
+
+[tasks."verify:staging"]
+description = "Check live staging MCP health, OAuth discovery, and CI events without credentials"
+run = "node scripts/verify-remote-plugin.mjs --events https://daggler-mcp.onrender.com"

@@ -111,7 +111,11 @@ export class SandboxPublisher {
     return { preview, approvalToken: record.approvalToken, diff: draft.diff };
   }
 
-  async confirm(owner: Owner, token: string): Promise<PublishReceipt> {
+  async confirm(
+    owner: Owner,
+    token: string,
+    reauthorize: () => Promise<Owner | undefined>,
+  ): Promise<PublishReceipt> {
     const record = this.approvals.consume(
       token,
       owner.identity.userId,
@@ -144,6 +148,15 @@ export class SandboxPublisher {
       draft.source,
     );
     await github.verifySandboxPublishBase(this.policy);
+    const current = await reauthorize();
+    if (
+      current?.connection !== owner.connection ||
+      current.identity.userId !== owner.identity.userId
+    ) {
+      throw new GitHubToolError(
+        "The publish connection changed before branch creation. Reconnect and prepare a new approval.",
+      );
+    }
     if (
       record.expires <= this.now() ||
       digest(this.getDraft(owner, target.draftId, target.revision).source) !==
@@ -162,8 +175,11 @@ export class SandboxPublisher {
       url: `https://github.com/${target.owner}/${target.repo}/tree/${target.branch}`,
     };
     this.approvals.saveReceipt(receipt.approvalId, receipt);
+    const currentGitHub = new GitHubActions(current.identity.accessToken, {
+      fetch: this.providerFetch,
+    });
     if (
-      await github.createSandboxPublicationBranch(
+      await currentGitHub.createSandboxPublicationBranch(
         this.policy,
         target.branch,
         commitSha,
@@ -195,19 +211,26 @@ export function registerSandboxPublishTools(
   const metadataUrl = new URL(options.resourceMetadataUrl).href;
   const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
   const resourceUri = options.workflowResourceUri;
+
+  async function linkedOwner(
+    auth: AuthInfo | undefined,
+  ): Promise<Owner | undefined> {
+    if (!auth?.clientId || !auth.scopes.includes(scope)) return;
+    const grant = await options.authorize(auth);
+    if (grant)
+      return {
+        identity: grant.identity,
+        connection: digest(JSON.stringify([auth.clientId, grant.id])),
+      };
+  }
+
   async function authorized(
     auth: AuthInfo | undefined,
     action: (owner: Owner) => Promise<CallToolResult>,
   ): Promise<CallToolResult> {
     try {
-      if (auth?.clientId && auth.scopes.includes(scope)) {
-        const grant = await options.authorize(auth);
-        if (grant)
-          return await action({
-            identity: grant.identity,
-            connection: digest(JSON.stringify([auth.clientId, grant.id])),
-          });
-      }
+      const owner = await linkedOwner(auth);
+      if (owner) return await action(owner);
     } catch (error) {
       if (!githubAuthenticationExpired(error)) {
         return {
@@ -283,7 +306,11 @@ export function registerSandboxPublishTools(
     },
     ({ approvalToken }, { authInfo }) =>
       authorized(authInfo, async (owner) => {
-        const receipt = await options.publisher.confirm(owner, approvalToken);
+        const receipt = await options.publisher.confirm(
+          owner,
+          approvalToken,
+          () => linkedOwner(authInfo),
+        );
         return {
           content: [
             {

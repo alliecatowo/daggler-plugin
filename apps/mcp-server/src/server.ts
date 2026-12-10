@@ -23,6 +23,7 @@ import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { GitHubActions, GitHubToolError } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
+import { registerRepositorySettings } from "./native/repository-settings.ts";
 import {
   registerSandboxPublishTools,
   type SandboxPublisher,
@@ -196,12 +197,19 @@ export function createMcpServer({
   );
 
   if (auth) {
+    const defaultRepository = registerRepositorySettings(server, {
+      authorize: auth.githubSubscriptionGrant,
+      get: auth.getRepositoryPreference,
+      set: auth.setRepositoryPreference,
+      resourceMetadataUrl: auth.resourceMetadataUrl,
+    });
     const github = {
       authorize: async (authInfo) =>
         (await auth.githubIdentity(authInfo))?.accessToken,
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
       privateDrafts: Boolean(drafts),
+      defaultRepository,
     } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);
     registerGitHubNativeExtensions(server, {
