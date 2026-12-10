@@ -17,6 +17,7 @@ import {
   type Edge,
   type Node,
   type NodeProps,
+  type OnEdgesChange,
   type OnNodesChange,
   type XYPosition,
   useReactFlow,
@@ -220,6 +221,7 @@ type WorkflowGraphProps = {
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
   onConnect?: (from: string, to: string) => void;
+  onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
 };
 
@@ -230,11 +232,14 @@ export function WorkflowGraph({
   theme,
   onSelect,
   onConnect,
+  onDisconnect,
   onAddDependent,
 }: WorkflowGraphProps) {
   const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
   const [positions, setPositions] = useState(() => readLayout(layoutKey));
   const [dragging, setDragging] = useState(false);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
   useEffect(() => {
     if (!layoutKey || dragging || positions.size === 0) return;
     try {
@@ -247,19 +252,52 @@ export function WorkflowGraph({
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
-    .map(({ source, target }): Edge => ({
-      id: JSON.stringify([source, target]),
-      source,
-      target,
-      selectable: false,
-      focusable: false,
-    }));
+    .map(({ source, target }): Edge => {
+      const id = JSON.stringify([source, target]);
+      return {
+        id,
+        source,
+        target,
+        selected: Boolean(onDisconnect) && id === selectedEdgeId,
+        selectable: Boolean(onDisconnect),
+        focusable: Boolean(onDisconnect),
+      };
+    });
+  const selectedEdge = edges.find(({ selected }) => selected);
+
+  const updateEdges: OnEdgesChange<Edge> = (changes) => {
+    const selection = changes.find(
+      (change) => change.type === "select" && change.selected,
+    );
+    if (selection?.type === "select") {
+      setSelectedEdgeId(selection.id);
+      onSelect(null);
+    } else if (changes.some((change) => change.type === "select")) {
+      setSelectedEdgeId(null);
+    }
+  };
+
+  async function disconnect() {
+    if (!selectedEdge || !onDisconnect || disconnecting) return;
+    const { id, source, target } = selectedEdge;
+    setDisconnecting(true);
+    try {
+      if (await onDisconnect(source, target)) {
+        setSelectedEdgeId((prior) => (prior === id ? null : prior));
+      }
+    } finally {
+      setDisconnecting(false);
+    }
+  }
 
   const updateNodes: OnNodesChange<JobNode> = (changes) => {
     const selection = changes.find(
       (change) => change.type === "select" && change.selected,
     );
-    if (selection?.type === "select") onSelect(selection.id);
+    if (selection?.type === "select") {
+      setSelectedEdgeId(null);
+      onSelect(selection.id);
+    }
     for (const change of changes) {
       if (change.type !== "position" || !change.position) continue;
       const position = change.position;
@@ -303,13 +341,31 @@ export function WorkflowGraph({
         onNodeDragStart={() => setDragging(true)}
         onNodeDragStop={() => setDragging(false)}
         onNodesChange={updateNodes}
-        onPaneClick={() => onSelect(null)}
+        onEdgesChange={updateEdges}
+        onPaneClick={() => {
+          setSelectedEdgeId(null);
+          onSelect(null);
+        }}
         proOptions={{ hideAttribution: true }}
       >
         <Background gap={18} size={1.1} color="var(--color-border-default)" />
         <Panel position="top-left" className="graph-label">
           <Branch aria-hidden="true" /> Dependencies
         </Panel>
+        {selectedEdge && (
+          <Panel position="bottom-left">
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              aria-label={`Disconnect ${selectedEdge.source} from ${selectedEdge.target}`}
+              disabled={disconnecting}
+              onClick={() => void disconnect()}
+            >
+              Disconnect dependency
+            </Button>
+          </Panel>
+        )}
         <Panel position="bottom-right">
           <FitButton />
         </Panel>
