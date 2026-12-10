@@ -9,7 +9,13 @@ import { Checkbox } from "@openai/apps-sdk-ui/components/Checkbox";
 import { Input } from "@openai/apps-sdk-ui/components/Input";
 import { Select, type Option } from "@openai/apps-sdk-ui/components/Select";
 import { Textarea } from "@openai/apps-sdk-ui/components/Textarea";
-import { useId, useState, type FormEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];
@@ -88,6 +94,8 @@ export function AddJob({
   const [steps, setSteps] = useState(() => [newStep()]);
   const [templateId, setTemplateId] = useState("");
   const [feedback, setFeedback] = useState<string>();
+  const form = useRef<HTMLFormElement>(null);
+  const pendingFocus = useRef<string | null>(null);
   const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
   const [saving, setSaving] = useState(false);
   const template = jobTemplates.find(({ id }) => id === templateId);
@@ -98,9 +106,19 @@ export function AddJob({
     template && (empty ? 0 : steps.length) + template.steps.length <= 50,
   );
 
+  useLayoutEffect(() => {
+    const target = pendingFocus.current;
+    if (!target) return;
+    pendingFocus.current = null;
+    form.current
+      ?.querySelector<HTMLElement>(`[data-job-focus="${target}"]`)
+      ?.focus();
+  }, [steps]);
+
   function insertTemplate() {
     if (!template || !canInsert) return;
     const additions = template.steps.map((step) => newStep(step));
+    pendingFocus.current = additions[0].id;
     setSteps(empty ? additions : [...steps, ...additions]);
     setTemplateId("");
   }
@@ -121,6 +139,10 @@ export function AddJob({
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "uses") continue;
       const names = step.inputs.map(({ name }) => name.toLowerCase());
+      if (names.includes("__proto__")) {
+        setFeedback(`Use a different action input name in step ${index + 1}.`);
+        return;
+      }
       if (new Set(names).size !== names.length) {
         setFeedback(`Use each action input name once in step ${index + 1}.`);
         return;
@@ -156,7 +178,11 @@ export function AddJob({
   }
 
   return (
-    <form className="edit-form" onSubmit={(event) => void submit(event)}>
+    <form
+      ref={form}
+      className="edit-form"
+      onSubmit={(event) => void submit(event)}
+    >
       <h2>{prerequisite ? `Add job after ${prerequisite}` : "Add job"}</h2>
       <label>
         Job ID
@@ -241,6 +267,7 @@ export function AddJob({
             <label>
               Command
               <Textarea
+                data-job-focus={id}
                 required
                 maxLength={16384}
                 rows={2}
@@ -255,6 +282,7 @@ export function AddJob({
               <label>
                 Action reference
                 <Input
+                  data-job-focus={id}
                   required
                   maxLength={512}
                   value={uses}
@@ -269,6 +297,7 @@ export function AddJob({
                   <label>
                     Input name
                     <Input
+                      data-job-focus={input.id}
                       required
                       pattern={String.raw`[A-Za-z_][A-Za-z0-9_\-]*`}
                       maxLength={100}
@@ -306,11 +335,14 @@ export function AddJob({
                     variant="ghost"
                     size="xs"
                     aria-label={`Remove action input ${inputIndex + 1}`}
-                    onClick={() =>
+                    onClick={() => {
+                      pendingFocus.current =
+                        (inputs[inputIndex + 1] ?? inputs[inputIndex - 1])
+                          ?.id ?? `add-${id}`;
                       updateStep(id, {
                         inputs: inputs.filter((entry) => entry.id !== input.id),
-                      })
-                    }
+                      });
+                    }}
                   >
                     Remove input
                   </Button>
@@ -322,14 +354,18 @@ export function AddJob({
                   color="secondary"
                   variant="ghost"
                   size="xs"
-                  onClick={() =>
+                  data-job-focus={`add-${id}`}
+                  onClick={() => {
+                    const input = {
+                      id: crypto.randomUUID(),
+                      name: "",
+                      value: "",
+                    };
+                    pendingFocus.current = input.id;
                     updateStep(id, {
-                      inputs: [
-                        ...inputs,
-                        { id: crypto.randomUUID(), name: "", value: "" },
-                      ],
-                    })
-                  }
+                      inputs: [...inputs, input],
+                    });
+                  }}
                 >
                   Add action input
                 </Button>

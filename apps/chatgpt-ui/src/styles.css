@@ -292,28 +292,7 @@ body {
   }
 
   .yaml-outline-scroll,
-  .yaml-blocks .job-template-controls,
-  .job-action-input {
-    display: grid;
-    gap: 6px;
-  }
-
-  .job-template-controls {
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-items: end;
-  }
-
-  .job-action-input {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    padding-block: 5px;
-  }
-
-  .job-action-input button {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-
-  .source-view {
+  .yaml-blocks .source-view {
     max-height: 310px;
   }
 }
@@ -780,6 +759,27 @@ body {
 
 .new-job-step legend {
   padding-inline: 0.25rem;
+}
+
+.job-template-controls,
+.job-action-input {
+  display: grid;
+  gap: 6px;
+}
+
+.job-template-controls {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+}
+
+.job-action-input {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-block: 5px;
+}
+
+.job-action-input button {
+  grid-column: 1 / -1;
+  justify-self: start;
 }
 
 .job-prerequisites summary {
