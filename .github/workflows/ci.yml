@@ -26,3 +26,5 @@ jobs:
           install: true
       - run: mise run install
       - run: mise run check
+      - run: mise exec -- pnpm exec playwright-core install --with-deps --only-shell chromium
+      - run: mise run browser:smoke
