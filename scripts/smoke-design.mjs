@@ -63,10 +63,25 @@ try {
   await app.getByRole("button", { name: "Graph", exact: true }).click();
   await page.waitForFunction(
     () => {
-      const node = document
+      const canvas = document
         .querySelector("iframe")
-        ?.contentDocument?.querySelector(".react-flow__node");
-      return node && node.getBoundingClientRect().width > 100;
+        ?.contentDocument?.querySelector(".react-flow");
+      if (!canvas) return false;
+      const cards = Array.from(
+        canvas.querySelectorAll(".react-flow__node"),
+        (node) => node.getBoundingClientRect(),
+      );
+      if (cards.length !== 3 || cards.some(({ width }) => width <= 100))
+        return false;
+      const { left, right, top, bottom } = canvas.getBoundingClientRect();
+      const firstX = Math.min(...cards.map((card) => card.left));
+      const lastX = Math.max(...cards.map((card) => card.right));
+      const firstY = Math.min(...cards.map((card) => card.top));
+      const lastY = Math.max(...cards.map((card) => card.bottom));
+      return (
+        Math.abs(firstX + lastX - (left + right)) < 10 &&
+        Math.abs(firstY + lastY - (top + bottom)) < 10
+      );
     },
     null,
     { timeout: 5000 },
