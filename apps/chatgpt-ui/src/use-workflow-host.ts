@@ -29,13 +29,26 @@ import {
 const embedded = window.parent !== window;
 const preferredTheme = window.matchMedia("(prefers-color-scheme: dark)");
 
+type GitHubRequest = {
+  name: string;
+  arguments: Record<string, unknown>;
+};
+
+const retryableGitHubReads = new Set([
+  "list_repositories",
+  "list_workflow_runs",
+  "get_workflow_run",
+  "get_failed_job_log",
+  "open_run_workflow",
+]);
+
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView }
-  | { kind: "error"; message: string };
+  | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
+  | { kind: "error"; message: string; retry?: GitHubRequest };
 
-function deepLinkTool(path: string) {
+function deepLinkTool(path: string): GitHubRequest | undefined {
   const match =
     /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
       path,
@@ -65,12 +78,17 @@ function deepLinkTool(path: string) {
   }
 }
 
-function toolView(result: CallToolResult): ViewerState {
+function toolView(
+  result: CallToolResult,
+  request?: GitHubRequest,
+): ViewerState {
   if (result.isError) {
     const message = result.content.find((entry) => entry.type === "text");
     return {
       kind: "error",
       message: message?.text ?? "GitHub could not complete the request.",
+      retry:
+        request && retryableGitHubReads.has(request.name) ? request : undefined,
     };
   }
   const github = githubViewSchema.safeParse(result.structuredContent);
@@ -166,12 +184,14 @@ export function useWorkflowHost() {
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
-        if (!disposed && id === requestId.current) setState(toolView(result));
+        if (!disposed && id === requestId.current)
+          setState(toolView(result, tool));
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
             kind: "error",
             message: "The linked GitHub view could not be loaded.",
+            retry: tool,
           });
         }
       }
@@ -338,23 +358,53 @@ export function useWorkflowHost() {
 
   function openExample() {
     ++requestId.current;
+    if (state.kind === "error" && state.retry) history.current.push(state);
     setState({ kind: "ready", document: exampleDocument() });
   }
 
-  async function openGitHubTool(name: string, args: Record<string, unknown>) {
+  async function openGitHubTool(
+    name: string,
+    args: Record<string, unknown>,
+    { retainPrevious = true }: { retainPrevious?: boolean } = {},
+  ) {
     const host = activeHost.current;
     if (!host) return;
+    const tool = { name, arguments: args };
     const id = ++requestId.current;
-    history.current.push(state);
+    if (retainPrevious) history.current.push(state);
     setState({ kind: "loading" });
     try {
-      const result = await host.app.callServerTool({ name, arguments: args });
-      if (id === requestId.current) setState(toolView(result));
+      const result = await host.app.callServerTool(tool);
+      if (id !== requestId.current) return;
+      let next = toolView(result, tool);
+      if (
+        tool.name === "list_repositories" &&
+        tool.arguments.includeDefault === true &&
+        next.kind === "github" &&
+        next.view.kind === "github-repositories" &&
+        next.view.defaultRepository
+      ) {
+        const { owner, repo, repositoryId } = next.view.defaultRepository;
+        const runsResult = await host.app
+          .callServerTool({
+            name: "list_workflow_runs",
+            arguments: { owner, repo, expectedRepositoryId: repositoryId },
+          })
+          .catch(() => undefined);
+        if (id !== requestId.current) return;
+        const runs = runsResult && toolView(runsResult);
+        next =
+          runs?.kind === "github" && runs.view.kind === "github-runs"
+            ? runs
+            : { ...next, defaultRepositoryUnavailable: true };
+      }
+      setState(next);
     } catch {
       if (id === requestId.current) {
         setState({
           kind: "error",
           message: "The GitHub request could not be completed.",
+          retry: retryableGitHubReads.has(tool.name) ? tool : undefined,
         });
       }
     }
