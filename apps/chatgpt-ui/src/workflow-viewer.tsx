@@ -1,4 +1,4 @@
-import type { WorkflowEditCommand } from "@daggler/workflow";
+import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   Branch,
@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { GitHubViewer } from "./github-viewer";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
-import { AddJob, EditJob } from "./workflow-controls";
+import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
@@ -23,7 +23,7 @@ type DocumentViewProps = {
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onSave: () => Promise<string>;
-  refreshDraft: () => void;
+  refreshDraft: () => Promise<string | undefined>;
 };
 
 function WorkflowContent({
@@ -38,6 +38,7 @@ function WorkflowContent({
   const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
     null,
   );
+  const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
@@ -58,6 +59,7 @@ function WorkflowContent({
     setSelectedJobId(id);
     setAddingJob(null);
     setEditingJob(false);
+    setEditingStep(null);
   }
 
   async function commit(command: WorkflowEditCommand) {
@@ -107,7 +109,7 @@ function WorkflowContent({
               color="secondary"
               variant="ghost"
               size="sm"
-              onClick={refreshDraft}
+              onClick={() => void refreshDraft().then(setFeedback)}
             >
               Refresh revision
             </Button>
@@ -246,12 +248,62 @@ function WorkflowContent({
                   <h3>Steps</h3>
                   {selectedJob.steps.length ? (
                     <ol>
-                      {selectedJob.steps.map((step, index) => (
-                        <li key={index}>
-                          <span>{step.name}</span>
-                          <code>{step.kind}</code>
-                        </li>
-                      ))}
+                      {selectedJob.steps.map((step, index) => {
+                        const kind = step.kind;
+                        const value =
+                          editingStep === index && kind !== "unknown"
+                            ? readWorkflowStep(
+                                document.source,
+                                selectedJob.id,
+                                index,
+                                kind,
+                              )
+                            : undefined;
+                        return (
+                          <li key={index} className="inspector-step">
+                            <div className="inspector-step-row">
+                              <span>{step.name}</span>
+                              {editable && kind !== "unknown" ? (
+                                <Button
+                                  color="secondary"
+                                  variant="ghost"
+                                  size="xs"
+                                  aria-label={`Edit step ${index + 1}: ${step.name}`}
+                                  aria-expanded={editingStep === index}
+                                  onClick={() =>
+                                    setEditingStep(
+                                      editingStep === index ? null : index,
+                                    )
+                                  }
+                                >
+                                  Edit
+                                </Button>
+                              ) : (
+                                <code>{kind}</code>
+                              )}
+                            </div>
+                            {editable &&
+                              editingStep === index &&
+                              kind !== "unknown" &&
+                              (value === undefined ? (
+                                <p>
+                                  This step’s YAML structure does not support
+                                  editing here.
+                                </p>
+                              ) : (
+                                <EditStep
+                                  key={document.revision}
+                                  jobId={selectedJob.id}
+                                  index={index}
+                                  kind={kind}
+                                  value={value}
+                                  commit={commit}
+                                  close={() => setEditingStep(null)}
+                                />
+                              ))}
+                          </li>
+                        );
+                      })}
                     </ol>
                   ) : (
                     <p>No steps listed.</p>
@@ -346,6 +398,7 @@ export function WorkflowViewer() {
     openExample,
     shareSelection,
     editWorkflow,
+    refreshDraft,
     saveHostFile,
     openGitHubTool,
     openGitHubLink,
@@ -483,11 +536,7 @@ export function WorkflowViewer() {
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onSave={() => saveHostFile(document)}
-          refreshDraft={() =>
-            void openGitHubTool("get_workflow_draft", {
-              draftId: document.documentId,
-            })
-          }
+          refreshDraft={() => refreshDraft(document)}
         />
       )}
     </main>
