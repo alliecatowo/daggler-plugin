@@ -381,6 +381,9 @@ const hostHtml = `<!doctype html>
   window.setDisplayMode = (displayMode) => {
     notify("ui/notifications/host-context-changed", {displayMode});
   };
+  window.setHostStyles = (variables) => {
+    notify("ui/notifications/host-context-changed", {styles: {variables}});
+  };
   window.openAppPath = (url) => {
     notify("ui/notifications/host-context-changed", {"openai/deepLink": {url}});
   };
@@ -399,6 +402,11 @@ const hostHtml = `<!doctype html>
         },
         hostContext: {
           theme: openDraft ? "light" : "dark",
+          ...(query.has("hostStyles") && {styles: {variables: {
+            "--color-background-primary": "#171a1f",
+            "--color-text-primary": "#ebeff5",
+            "--color-border-primary": "#4b5260"
+          }}}),
           displayMode: mode,
           ...(appPath !== null && {"openai/deepLink": {url: appPath}}),
           availableDisplayModes: ["inline", "fullscreen"]
@@ -589,9 +597,37 @@ try {
   const card = app.getByRole("main", { name: "Daggler result" });
   const workspace = app.getByRole("group", { name: "Workflow view" });
   await card.getByRole("heading", { name: "ci.yml" }).waitFor();
-  assert.equal(await card.getAttribute("data-theme"), "dark");
+  assert.equal(await app.locator("html").getAttribute("data-theme"), "dark");
   assert.equal(await workspace.count(), 0);
 
+  await page.goto(`${url}/?hostStyles`);
+  await card.getByRole("heading", { name: "ci.yml" }).waitFor();
+  const readColors = () =>
+    card.evaluate((element) => {
+      const { backgroundColor, color, borderTopColor } =
+        getComputedStyle(element);
+      return { backgroundColor, color, borderTopColor };
+    });
+  assert.deepEqual(await readColors(), {
+    backgroundColor: "rgb(23, 26, 31)",
+    color: "rgb(235, 239, 245)",
+    borderTopColor: "rgb(75, 82, 96)",
+  });
+  await page.evaluate(() =>
+    window.setHostStyles({ "--color-background-primary": "#20262c" }),
+  );
+  await page.waitForFunction(() => {
+    const frame = document.querySelector('iframe[title="Daggler widget"]');
+    const card = frame.contentDocument.querySelector(".inline-card");
+    return getComputedStyle(card).backgroundColor === "rgb(32, 38, 44)";
+  });
+  assert.deepEqual(await readColors(), {
+    backgroundColor: "rgb(32, 38, 44)",
+    color: "rgb(235, 239, 245)",
+    borderTopColor: "rgb(75, 82, 96)",
+  });
+
+  await page.goto(url);
   await card.getByRole("button", { name: "Explain workflow" }).click();
   await card.getByText("Follow-up added to your composer.").waitFor();
   const message = await page.evaluate(
@@ -1324,7 +1360,7 @@ try {
   await page.goto(`${url}/?mode=fullscreen&draft`);
   const details = app.getByRole("complementary", { name: "Job details" });
   await app.getByRole("group", { name: "Inspect Build job" }).click();
-  assert.equal(await app.locator("main").getAttribute("data-theme"), "light");
+  assert.equal(await app.locator("html").getAttribute("data-theme"), "light");
   await details.getByRole("button", { name: "Edit job" }).click();
   await details.getByLabel("Runner label").fill("macos-latest");
   await details.getByRole("button", { name: "Set runner" }).click();

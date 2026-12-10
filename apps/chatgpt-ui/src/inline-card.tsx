@@ -183,7 +183,6 @@ type InlineResult =
 
 type InlineCardProps = {
   result: InlineResult;
-  theme: "light" | "dark";
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
   onOpen: () => Promise<void>;
@@ -192,7 +191,6 @@ type InlineCardProps = {
 
 export function InlineCard({
   result,
-  theme,
   onOpen,
   onAsk,
   openTool,
@@ -293,11 +291,7 @@ export function InlineCard({
   }
 
   return (
-    <main
-      className="inline-card"
-      data-theme={theme}
-      aria-label="Daggler result"
-    >
+    <main className="inline-card" aria-label="Daggler result">
       {result.kind === "loading" && <p role="status">Opening Daggler…</p>}
       {result.kind === "error" && <p role="alert">{result.message}</p>}
       {summary && (
