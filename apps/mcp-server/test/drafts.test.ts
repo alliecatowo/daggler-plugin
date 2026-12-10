@@ -107,6 +107,65 @@ test("persists private revisions and cumulative diff across connections", () => 
   }
 });
 
+test("reviews one private draft revision and discards by restoring the exact base", () => {
+  const store = new WorkflowDraftStore(":memory:");
+  try {
+    const base = WORKFLOW_EXAMPLE.replaceAll("\n", "\r\n");
+    const draft = store.create(11, runPath, base, runOrigin);
+    assert.ok(draft);
+    const draftId = draft.id;
+    const edit = (expectedRevision: number, runsOn: string) =>
+      store.apply(11, {
+        draftId,
+        expectedRevision,
+        operationId: randomUUID(),
+        commands: [{ type: "job.setRunner", jobId: "build", runsOn }],
+      });
+    const review = (
+      expectedRevision: number,
+      decision: "accept" | "discard",
+      owner = 11,
+    ) => store.review(owner, { draftId, expectedRevision, decision });
+
+    const noChanges = review(0, "accept");
+    assert.ok(!noChanges.ok && noChanges.code === "NO_CHANGES");
+    const changed = edit(0, "macos-latest");
+    assert.ok(changed.ok);
+    const forbidden = review(1, "discard", 22);
+    assert.ok(!forbidden.ok && forbidden.code === "NOT_FOUND");
+    const accepted = review(1, "accept");
+    assert.ok(accepted.ok && accepted.document.accepted);
+    assert.equal(accepted.document.revision, 1);
+    assert.equal(accepted.document.diff, changed.document.diff);
+    assert.equal(store.get(11, draftId)?.accepted, true);
+    assert.deepEqual(review(1, "accept"), accepted);
+    const discardAfterAcceptance = review(1, "discard");
+    assert.ok(
+      !discardAfterAcceptance.ok &&
+        discardAfterAcceptance.code === "REVISION_CONFLICT",
+    );
+    assert.deepEqual(store.get(11, draftId), accepted.document);
+
+    const updated = edit(1, "windows-latest");
+    assert.ok(updated.ok && !updated.document.accepted);
+    for (const decision of ["accept", "discard"] as const) {
+      const stale = review(1, decision);
+      assert.ok(!stale.ok && stale.code === "REVISION_CONFLICT");
+    }
+    const discarded = review(2, "discard");
+    assert.ok(discarded.ok);
+    assert.equal(discarded.document.revision, 3);
+    assert.equal(discarded.document.source, base);
+    assert.equal(discarded.document.diff, "");
+    assert.deepEqual(discarded.document.origin, runOrigin);
+    const duplicate = review(2, "discard");
+    assert.ok(!duplicate.ok && duplicate.code === "REVISION_CONFLICT");
+    assert.equal(store.get(11, draftId)?.revision, 3);
+  } finally {
+    store.close();
+  }
+});
+
 test("requires linked identity and exposes private YAML and diff only to the widget", async () => {
   const store = new WorkflowDraftStore(":memory:");
   const server = new McpServer({
@@ -145,6 +204,10 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     await client.connect(clientTransport);
     const { tools } = await client.listTools();
     const editTool = tools.find(({ name }) => name === "apply_workflow_edit");
+    assert.deepEqual(
+      tools.find(({ name }) => name === "review_workflow_draft")?._meta?.ui,
+      { resourceUri: workflowResourceUri, visibility: ["app"] },
+    );
     assert.ok(editTool);
     assert.equal(editTool.annotations?.idempotentHint, true);
     assert.deepEqual(editTool._meta?.securitySchemes, [
@@ -206,8 +269,16 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       "diff",
     );
     assert.equal(preview._meta?.diff, modified._meta?.diff);
+    const decide = {
+      name: "review_workflow_draft",
+      arguments: { draftId, expectedRevision: 1, decision: "accept" },
+    };
+    const accepted = await client.callTool(decide);
+    assert.equal(accepted.structuredContent?.accepted, true);
+    assert.equal(accepted._meta?.diff, preview._meta?.diff);
 
     authInfo = { clientId: "client", token: "other", scopes: ["ci:read"] };
+    assert.equal((await client.callTool(decide))._meta?.code, "NOT_FOUND");
     const privateDraft = await client.callTool({
       name: "get_workflow_draft",
       arguments: { draftId },

@@ -346,6 +346,46 @@ body {
   tab-size: 2;
 }
 
+.draft-review-header,
+.draft-review-actions {
+  padding: 12px 18px;
+}
+
+.draft-review-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.draft-review-header h2 {
+  font-weight: 650;
+}
+
+.draft-review-header p,
+.draft-review-actions p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.draft-review-actions p {
+  margin: 8px 0;
+}
+
+.source-anchor {
+  background: var(--color-surface-tertiary);
+  outline: 1px solid currentColor;
+  outline-offset: 1px;
+}
+
+.diagnostic-source-link {
+  display: block;
+  font-size: 12px;
+  text-align: start;
+  text-decoration: underline;
+  color: var(--color-text-secondary);
+}
+
 .diagnostics {
   padding: 13px 18px 15px;
   border-top: 1px solid var(--color-border-subtle);
@@ -383,12 +423,8 @@ body {
 .diagnostics li strong[data-severity="warning"] {
   color: var(--color-text-warning);
 }
-.diagnostics code,
-.diagnostics small {
+.diagnostics code {
   color: var(--color-text-tertiary);
-}
-.diagnostics small {
-  display: block;
 }
 
 .viewer-message {
