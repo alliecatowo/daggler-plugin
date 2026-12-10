@@ -118,13 +118,18 @@ try {
 <script>
   const frame = document.querySelector("iframe").contentWindow;
   const send = (message) => frame.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
+  window.repairMessages = [];
   addEventListener("message", async ({ origin, source: sender, data: { id, method, params } }) => {
     if (origin !== location.origin || sender !== frame) return;
     if (method === "ui/initialize") {
       send({ id, result: {
         protocolVersion: params.protocolVersion,
         hostInfo: { name: "Daggler QA", version: "1.0.0" },
-        hostCapabilities: { serverResources: {}, experimental: { "openai/resource": {} } },
+        hostCapabilities: {
+          serverResources: {},
+          message: { text: {} },
+          experimental: { "openai/resource": {}, "openai/message": {} },
+        },
         hostContext: { theme: "dark", displayMode: "inline", availableDisplayModes: ["inline"] },
       } });
     }
@@ -134,6 +139,10 @@ try {
     }
     if (method === "resources/read" && params.uri === ${JSON.stringify(uri)}) {
       send({ id, result: { contents: [{ uri: ${JSON.stringify(uri)}, text: ${JSON.stringify(source)}, _meta: { "openai/resource": { writable: false } } }] } });
+    }
+    if (method === "ui/message") {
+      window.repairMessages.push(params);
+      send({ id, result: {} });
     }
     if (method === "tools/call") {
       const result = await window.callPackagedTool(params);
@@ -202,6 +211,72 @@ try {
   );
   const picker = app.locator(".local-file-picker");
   await picker.locator("summary").click();
+  await picker.getByLabel("Workflow file").selectOption(path);
+  await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
+  const editor = app.getByRole("textbox", { name: "Workflow YAML" });
+  await editor.waitFor();
+  const fix = app.getByRole("button", { name: "Fix and save with GPT", exact: true });
+  assert.equal(await fix.count(), 0);
+
+  const broken = [
+    source.trimEnd(),
+    "  report:",
+    "    name: Report",
+    "    needs: missing",
+    "    runs-on: ubuntu-latest",
+    "    steps: [{run: echo report}]",
+    "",
+  ].join("\n");
+  const workingFile = join(fixture, path);
+  const finding = app
+    .getByRole("group", { name: "Current lint finding" })
+    .getByText(/unknown prerequisite/);
+  await editor.fill(broken);
+  await finding.waitFor();
+  assert.equal(await fix.count(), 0);
+  assert.equal(await readFile(workingFile, "utf8"), source);
+  await editor.fill(source);
+  await finding.waitFor({ state: "hidden" });
+
+  await writeFile(workingFile, broken);
+  await finding.waitFor();
+  await fix.click();
+  await app.getByText("Follow-up sent to chat.", { exact: true }).waitFor();
+  const messages = await page.evaluate(() => window.repairMessages);
+  assert.equal(messages.length, 1);
+  const [message] = messages;
+  assert.equal(message.role, "user");
+  assert.deepEqual(message._meta["openai/message"], {
+    target: "active",
+    send: true,
+  });
+  assert.match(
+    message.content[0].text,
+    /^Fix the saved GitHub Actions workflow/,
+  );
+  assert.ok(message.content[0].text.includes(workingFile));
+  assert.equal(await readFile(workingFile, "utf8"), broken);
+  assert.equal(calls.includes("save_local_workflow"), false);
+  assert.equal(
+    calls.some((name) => /^create_.*draft$/.test(name)),
+    false,
+  );
+
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  await app.getByRole("group", { name: "Inspect Report job" }).waitFor();
+  const edge = app.getByLabel("Dependency from check to report", {
+    exact: true,
+  });
+  assert.equal(await edge.count(), 0);
+  await writeFile(
+    workingFile,
+    broken.replace("needs: missing", "needs: check"),
+  );
+  await fix.waitFor({ state: "hidden" });
+  await edge.waitFor({ state: "visible" });
+  assert.ok(calls.includes("read_local_workflow"));
+
+  await picker.locator("summary").click();
   await picker.getByLabel("Branch").selectOption("refs/remotes/origin/qa");
   await picker.getByLabel("Workflow file").selectOption(path);
   await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
@@ -212,7 +287,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio browsed local and origin refs, ran the reviewed starter through act/Docker, and created a new workflow file from the widget.",
+    "Packaged stdio ran the reviewed starter through act/Docker, created a file, and verified a paired file repair handoff and live graph update.",
   );
 } finally {
   await browser?.close();

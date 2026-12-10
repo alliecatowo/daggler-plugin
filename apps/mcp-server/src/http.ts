@@ -17,6 +17,7 @@ import {
 import { createMcpServer } from "./server.ts";
 
 const inspectPort = 6274;
+const appsChallengePath = "/.well-known/openai-apps-challenge";
 const builtUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
 
 interface HttpOptions {
@@ -24,6 +25,8 @@ interface HttpOptions {
   allowedOrigins?: readonly string[];
   uiFile?: URL;
   devPreviewPort?: number;
+  buildRevision?: string;
+  appsChallenge?: string;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   events?: ReturnType<typeof createCiEvents>;
@@ -36,12 +39,19 @@ export function createHttpServer({
   allowedOrigins = [],
   uiFile,
   devPreviewPort,
+  buildRevision,
+  appsChallenge,
   auth,
   drafts,
   events,
   runActions,
   publisher,
 }: HttpOptions = {}) {
+  if (appsChallenge !== undefined && !/^[ -~]{1,4096}$/.test(appsChallenge))
+    throw new Error(
+      "DAGGLER_OPENAI_APPS_CHALLENGE must be a single printable line.",
+    );
+  const commit = buildRevision?.match(/^[a-f0-9]{40}$/)?.[0];
   const allowedLocalOrigins = new Set([
     `http://localhost:${inspectPort}`,
     `http://127.0.0.1:${inspectPort}`,
@@ -80,10 +90,24 @@ export function createHttpServer({
       return;
     }
 
+    if (
+      request.url === appsChallengePath &&
+      request.method === "GET" &&
+      appsChallenge !== undefined
+    ) {
+      response
+        .writeHead(200, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        })
+        .end(appsChallenge);
+      return;
+    }
+
     if (request.url === "/healthz" && request.method === "GET") {
       response
         .writeHead(200, { "Content-Type": "application/json" })
-        .end('{"status":"ok"}');
+        .end(JSON.stringify({ status: "ok", ...(commit && { commit }) }));
       return;
     }
 
@@ -265,6 +289,10 @@ if (import.meta.main) {
     events,
     runActions,
     publisher,
+    buildRevision: process.env.RENDER_GIT_COMMIT,
+    appsChallenge: endpoint
+      ? process.env.DAGGLER_OPENAI_APPS_CHALLENGE
+      : undefined,
     allowedHosts: [
       ...(endpoint ? [endpoint.host] : []),
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_HOSTS) ?? []).map((host) =>

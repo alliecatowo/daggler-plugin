@@ -126,6 +126,31 @@ test("MCP opens the workspace and exposes file handling and static validation", 
   assert.match(JSON.stringify(validationTool?.outputSchema), /"repair":\{/);
 });
 
+test("serves the configured publishing challenge and identifies the deployed commit", async (t) => {
+  const path = "/.well-known/openai-apps-challenge";
+  const noChallenge = await serve();
+  t.after(() => noChallenge.server.close());
+  assert.equal((await fetch(new URL(path, noChallenge.baseUrl))).status, 404);
+
+  const commit = "a".repeat(40);
+  const token = "openai-domain-verification=review-token";
+  const configured = await serve({
+    buildRevision: commit,
+    appsChallenge: token,
+  });
+  t.after(() => configured.server.close());
+  const challenge = await fetch(new URL(path, configured.baseUrl));
+  assert.equal(challenge.status, 200);
+  assert.equal(
+    challenge.headers.get("content-type"),
+    "text/plain; charset=utf-8",
+  );
+  assert.equal(await challenge.text(), token);
+  const health = await fetch(new URL("/healthz", configured.baseUrl));
+  assert.deepEqual(await health.json(), { status: "ok", commit });
+  assert.throws(() => createHttpServer({ appsChallenge: "two\nlines" }));
+});
+
 test("development root redirects to the live browser preview", async (t) => {
   const { server, baseUrl } = await serve({ devPreviewPort: 5173 });
   t.after(() => server.close());

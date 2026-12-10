@@ -26,6 +26,7 @@ export type WorkflowDocument = {
   newFile?: boolean;
   builder?: boolean;
   localOrigin?: { ref: string | null; branch: string | null; revision: string };
+  pairedFilePath?: string;
   externalFile?: FileVersion;
   hostFile?: { uri: string; etag: string };
   initialView?: "source" | "diff" | "fields";

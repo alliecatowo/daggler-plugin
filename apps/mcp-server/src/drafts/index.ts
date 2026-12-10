@@ -213,7 +213,7 @@ export function registerDraftTools(
           "When the user requests it, copy the workflow from the exact GitHub run attempt and commit into a private, editable Daggler draft.",
         inputSchema: runWorkflowOriginSchema,
         outputSchema: output,
-        annotations: annotateCreate,
+        annotations: { ...annotateCreate, openWorldHint: true },
         _meta,
       },
       (origin, { authInfo }) =>
@@ -266,7 +266,7 @@ export function registerDraftTools(
           "Copy the reviewed workflow from its exact repository ref, path and commit into a private Daggler draft. Use the fileOrigin returned by Open repository workflow YAML. This does not write to GitHub.",
         inputSchema: repositoryWorkflowOriginSchema,
         outputSchema: output,
-        annotations: annotateCreate,
+        annotations: { ...annotateCreate, openWorldHint: true },
         _meta,
       },
       (origin, { authInfo }) =>
