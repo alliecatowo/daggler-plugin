@@ -8,6 +8,7 @@ import {
   ShieldCheck,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useRef, useState } from "react";
+import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
@@ -382,6 +383,18 @@ export function WorkflowViewer() {
     ? document.githubSnapshot.origin
     : undefined;
   const github = state.kind === "github" ? state.view : null;
+  const workspacePrompt = nativeWorkspace
+    ? contextualPrompt(document, github)
+    : undefined;
+
+  useEffect(() => {
+    // SDK tooltips render through a portal outside the viewer surface.
+    const root = window.document.documentElement;
+    root.dataset.theme = theme;
+    return () => {
+      delete root.dataset.theme;
+    };
+  }, [theme]);
 
   useEffect(() => {
     if (!document) shareSelection(null, null);
@@ -498,6 +511,14 @@ export function WorkflowViewer() {
             >
               <FolderOpen aria-hidden="true" /> Open YAML
             </Button>
+          )}
+          {workspacePrompt && askChatGPT && (
+            <AskChatGPTAction
+              key={workspacePrompt}
+              prompt={workspacePrompt}
+              onAsk={askChatGPT}
+              iconOnly
+            />
           )}
           <input
             ref={picker}
