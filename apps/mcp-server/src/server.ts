@@ -146,6 +146,7 @@ export function createMcpServer({
         source: WORKFLOW_EXAMPLE,
         inspection: inspectWorkflow(WORKFLOW_EXAMPLE),
       },
+      ...(auth && { _meta: { githubAvailable: true } }),
     }),
   );
 
