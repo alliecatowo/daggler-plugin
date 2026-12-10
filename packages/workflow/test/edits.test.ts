@@ -464,3 +464,119 @@ test("rejects removing a job that remaining YAML still references", () => {
   const result = edit([{ type: "job.remove", jobId: "build" }], source);
   assert.ok(!result.ok && result.code === "INVALID_DEPENDENCY");
 });
+
+test("edits an exact YAML scalar path while preserving flow layout, comments, and CRLF", () => {
+  const metadata =
+    "env: {VERSION: 20, FLAGS: [plain, 'next'], FLAG: true} # release";
+  const source = base
+    .replace('env: {NODE_VERSION: "24"}', metadata)
+    .replaceAll("\n", "\r\n");
+  const result = edit(
+    [
+      { type: "yaml.setScalar", path: ["env", "VERSION"], value: "true" },
+      { type: "yaml.setScalar", path: ["env", "FLAGS", 0], value: "a, b" },
+      { type: "yaml.setScalar", path: ["env", "FLAG"], value: null },
+      { type: "yaml.setScalar", path: ["env", "FLAGS", 1], value: "done" },
+    ],
+    source,
+  );
+  assert(result.ok);
+  assert.equal(
+    result.source,
+    source.replace(
+      metadata,
+      'env: {VERSION: "true", FLAGS: ["a, b", \'done\'], FLAG: null} # release',
+    ),
+  );
+  assert.deepEqual(parseDocument(result.source).toJS().env, {
+    VERSION: "true",
+    FLAGS: ["a, b", "done"],
+    FLAG: null,
+  });
+  assert.equal(result.revision, 4);
+  assert.equal(applyPatch(source, result.diff), result.source);
+});
+
+test("can fill implicit null and set escaped multiline strings without changing surrounding whitespace", () => {
+  const source = base
+    .replace(
+      'env: {NODE_VERSION: "24"}',
+      "env:\n  UNSET: # keep inline\n  SET:  old  # keep spacing\nx-extra:\n  - # keep sequence comment\n  - keep",
+    )
+    .replaceAll("\n", "\r\n");
+  const result = edit(
+    [
+      { type: "yaml.setScalar", path: ["env", "UNSET"], value: true },
+      { type: "yaml.setScalar", path: ["env", "SET"], value: "one\r\ntwo" },
+      { type: "yaml.setScalar", path: ["x-extra", 0], value: 17 },
+    ],
+    source,
+  );
+  assert(result.ok);
+  assert.equal(
+    result.source,
+    source
+      .replace("UNSET: #", "UNSET: true #")
+      .replace("SET:  old  #", 'SET:  "one\\r\\ntwo"  #')
+      .replace("- # keep sequence", "- 17 # keep sequence"),
+  );
+  assert.equal(
+    parseDocument(result.source).getIn(["env", "SET"]),
+    "one\r\ntwo",
+  );
+});
+
+test("refuses indirect, non-scalar, nonexistent, and stale scalar targets atomically", () => {
+  const source = base.replace(
+    'env: {NODE_VERSION: "24"}',
+    'env:\n  TAG: !!str tagged\n  ANCHOR: &value anchored\n  ALIAS: *value\n  GROUP: &group {NESTED: value}\n  "QUOTED": direct\n  MULTILINE: | # keep header\n    line\n  SEQ: [first]\n',
+  );
+  const command = (path: (string | number)[]): WorkflowEditCommand => ({
+    type: "yaml.setScalar",
+    path,
+    value: "new",
+  });
+  for (const path of [
+    ["env", "TAG"],
+    ["env", "ANCHOR"],
+    ["env", "ALIAS"],
+    ["env", "GROUP", "NESTED"],
+    ["env", "QUOTED"],
+    ["env", "MULTILINE"],
+    ["env", "SEQ"],
+    ["env", "SEQ", "0"],
+    ["env", "<<"],
+    ["jobs", "build", "steps", 0, "run"],
+  ]) {
+    const result = edit([command(path)], source);
+    assert(!result.ok, JSON.stringify(path));
+    assert.equal(result.code, "UNSUPPORTED_TARGET", JSON.stringify(path));
+  }
+  const missing = edit(
+    [command(["env", "SEQ", 0]), command(["env", "SEQ", 1])],
+    source,
+  );
+  assert(!missing.ok);
+  assert.equal(missing.code, "TARGET_NOT_FOUND");
+  assert.equal(missing.commandIndex, 1);
+
+  const stale = edit([command(["env", "SEQ", 0])], source, 2);
+  assert(!stale.ok);
+  assert.equal(stale.code, "REVISION_CONFLICT");
+
+  const noop = edit(
+    [{ type: "yaml.setScalar", path: ["env", "SEQ", 0], value: "first" }],
+    source,
+  );
+  assert(noop.ok);
+  assert.equal(noop.source, source);
+  assert.equal(noop.revision, 3);
+});
+
+test("uses existing workflow validation when a scalar would break a known field", () => {
+  const result = edit([
+    { type: "yaml.setScalar", path: ["jobs", "test", "runs-on"], value: false },
+  ]);
+  assert(!result.ok);
+  assert.equal(result.code, "VALIDATION_FAILED");
+});

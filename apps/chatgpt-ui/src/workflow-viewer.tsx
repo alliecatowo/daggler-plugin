@@ -75,7 +75,6 @@ function WorkflowContent({
   const confirmDiscard = discardRevision === document.revision;
   const discardButton = useRef<HTMLButtonElement>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-  const showJobs = view === "graph" || view === "blocks";
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const editable =
@@ -265,7 +264,7 @@ function WorkflowContent({
               Copy YAML
             </Button>
           )}
-          {editable && showJobs && (
+          {editable && view === "graph" && (
             <Button
               color="secondary"
               variant="outline"
@@ -285,6 +284,13 @@ function WorkflowContent({
         <p className="edit-feedback" role="alert">
           {feedback}
         </p>
+      )}
+      {view === "blocks" && (
+        <WorkflowBlocks
+          source={document.source}
+          revision={document.revision}
+          onEdit={editable ? onEdit : undefined}
+        />
       )}
       {view === "source" && (
         <WorkflowSource source={document.source} anchor={anchor} />
@@ -387,46 +393,37 @@ function WorkflowContent({
         </section>
       )}
 
-      <div hidden={!showJobs} className="graph-workspace">
+      <div hidden={view !== "graph"} className="graph-workspace">
         {jobs.length > 0 && (
           <>
-            <div hidden={view !== "graph"}>
-              <WorkflowGraph
-                inspection={document.inspection}
-                draftId={
-                  document.sourceKind === "draft"
-                    ? document.documentId
-                    : undefined
-                }
-                selectedJobId={selectedJobId}
-                theme={theme}
-                onSelect={select}
-                onAddDependent={
-                  editable
-                    ? (prerequisite) => setAddingJob({ prerequisite })
-                    : undefined
-                }
-                onDisconnect={
-                  editable
-                    ? (need, jobId) =>
-                        commit({ type: "job.removeNeed", jobId, need })
-                    : undefined
-                }
-                onConnect={
-                  editable
-                    ? (need, jobId) =>
-                        void commit({ type: "job.addNeed", jobId, need })
-                    : undefined
-                }
-              />
-            </div>
-            {view === "blocks" && (
-              <WorkflowBlocks
-                jobs={jobs}
-                selectedJobId={selectedJobId}
-                onSelect={select}
-              />
-            )}
+            <WorkflowGraph
+              inspection={document.inspection}
+              draftId={
+                document.sourceKind === "draft"
+                  ? document.documentId
+                  : undefined
+              }
+              selectedJobId={selectedJobId}
+              theme={theme}
+              onSelect={select}
+              onAddDependent={
+                editable
+                  ? (prerequisite) => setAddingJob({ prerequisite })
+                  : undefined
+              }
+              onDisconnect={
+                editable
+                  ? (need, jobId) =>
+                      commit({ type: "job.removeNeed", jobId, need })
+                  : undefined
+              }
+              onConnect={
+                editable
+                  ? (need, jobId) =>
+                      void commit({ type: "job.addNeed", jobId, need })
+                  : undefined
+              }
+            />
             <aside
               className="inspector"
               aria-label="Job details"
@@ -664,9 +661,7 @@ function WorkflowContent({
             <h2>
               {kind === "unsupported"
                 ? "This file is not a GitHub Actions workflow"
-                : view === "blocks"
-                  ? "No workflow jobs available"
-                  : "No workflow graph available"}
+                : "No workflow graph available"}
             </h2>
             <p>
               {kind === "unsupported"
