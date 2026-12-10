@@ -38,7 +38,7 @@ test("MCP opens the workspace and exposes file handling and static validation", 
     (tool) => tool.name === "open_daggler_workspace",
   );
   assert(workspace);
-  assert.equal(workspace.title, "Open Daggler");
+  assert.equal(workspace.title, "Daggler");
   const compatibility = tools.find(
     (tool) => tool.name === "open_example_workflow",
   );

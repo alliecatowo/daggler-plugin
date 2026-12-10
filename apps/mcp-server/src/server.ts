@@ -144,7 +144,7 @@ export function createMcpServer({
     server,
     "open_daggler_workspace",
     {
-      title: "Open Daggler",
+      title: "Daggler",
       description:
         "Open Daggler to browse an authorized GitHub repository, work with local workflow files, or create a workflow.",
       inputSchema: z.object({}),
