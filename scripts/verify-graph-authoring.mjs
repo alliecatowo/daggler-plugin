@@ -413,9 +413,27 @@ try {
     "run",
   );
   assert.equal(await hasEvidence("build").getAttribute("aria-label"), "Passed");
-  const failedStep = app.getByRole("listitem", { name: "Check types: Failed" });
+  const passedStep = historicalGraph.getByRole("img", {
+    name: "Build: Passed",
+    exact: true,
+  });
+  await passedStep.waitFor();
+  assert.equal(await passedStep.getAttribute("data-outcome"), "success");
+  const failedStep = historicalGraph.getByRole("img", {
+    name: "Check types: Failed",
+    exact: true,
+  });
   await failedStep.waitFor();
   assert.equal(await failedStep.getAttribute("data-outcome"), "failure");
+  assert.ok(
+    await failedStep.evaluate((icon) => {
+      const label = icon.previousElementSibling;
+      return (
+        label.textContent === "Check types" &&
+        icon.getBoundingClientRect().left >= label.getBoundingClientRect().right
+      );
+    }),
+  );
   await historicalGraph
     .getByRole("button", { name: "Review rerun", exact: true })
     .click();
@@ -438,10 +456,8 @@ try {
     "lint",
   );
   assert.equal(
-    await app
-      .getByRole("listitem", { name: "Check types: No result" })
-      .getAttribute("data-outcome"),
-    "unknown",
+    await app.locator(".atlas-step-outcome, .atlas-step-progress").count(),
+    0,
   );
 
   const touchPage = await browser.newPage({

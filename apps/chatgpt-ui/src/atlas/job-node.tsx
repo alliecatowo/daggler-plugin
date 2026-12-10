@@ -67,6 +67,17 @@ export function JobNodeCard({
     pending: EmptyCircle,
     quiet: EmptyCircle,
   }[evidence.tone];
+  const previewSteps = job.steps.slice(0, 2).map((step, index) => ({
+    step,
+    index,
+  }));
+  // Keep the first failed step visible if it falls beyond the normal preview.
+  const failedIndex = evidence.steps.findIndex(
+    ({ outcome }) => outcome === "failure",
+  );
+  if (failedIndex >= previewSteps.length && job.steps[failedIndex])
+    previewSteps.push({ step: job.steps[failedIndex], index: failedIndex });
+  const remainingSteps = job.steps.length - previewSteps.length;
   return (
     <div
       className="job-tile atlas-job"
@@ -123,57 +134,40 @@ export function JobNodeCard({
       </div>
       {!pending && (
         <div className="atlas-node-outline">
-          {job.steps.slice(0, 2).map((step, index) => {
+          {previewSteps.map(({ step, index }) => {
             const Icon = step.kind === "run" ? Terminal : Code;
+            const result = evidence.steps[index];
+            const Outcome =
+              result?.outcome === "success"
+                ? Check
+                : result?.outcome === "failure"
+                  ? X
+                  : undefined;
             return (
               <div key={index}>
                 <Icon aria-hidden="true" />
                 <span title={step.name}>{step.name}</span>
+                {Outcome && result && (
+                  <span
+                    className="atlas-step-outcome"
+                    data-outcome={result.outcome}
+                    role="img"
+                    aria-label={`${step.name}: ${result.label}`}
+                    title={result.label}
+                  >
+                    <Outcome aria-hidden="true" />
+                  </span>
+                )}
               </div>
             );
           })}
-          {job.steps.length > 2 && (
+          {remainingSteps > 0 && (
             <small>
-              +{job.steps.length - 2} more{" "}
-              {job.steps.length === 3 ? "step" : "steps"}
+              +{remainingSteps} more {remainingSteps === 1 ? "step" : "steps"}
             </small>
           )}
           {job.steps.length === 0 && (
             <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
-          )}
-        </div>
-      )}
-      {evidence.steps.length > 0 && (
-        <div
-          className="atlas-step-progress"
-          role="list"
-          aria-label={
-            evidence.source === "run"
-              ? "Step outcomes in this attempt"
-              : "Step progress"
-          }
-        >
-          {evidence.steps.slice(0, 8).map(({ name, outcome, label }, index) => {
-            const Icon = outcome === "success" ? Check : X;
-            return (
-              <span
-                key={index}
-                role="listitem"
-                title={`${name} · ${label}`}
-                aria-label={`${name}: ${label}`}
-                data-outcome={outcome}
-              >
-                {outcome !== "unknown" && <Icon aria-hidden="true" />}
-              </span>
-            );
-          })}
-          {evidence.steps.length > 8 && (
-            <small
-              role="listitem"
-              aria-label={`${evidence.steps.length - 8} more steps`}
-            >
-              +{evidence.steps.length - 8}
-            </small>
           )}
         </div>
       )}

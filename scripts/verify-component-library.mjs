@@ -95,7 +95,7 @@ async function verifyVariant(base, theme, narrow) {
     const execution = app.locator(".graph");
     await execution.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
     await execution
-      .getByRole("listitem", { name: "Check types: Failed" })
+      .getByRole("img", { name: "Check types: Failed" })
       .waitFor();
     const rerunJob = execution.getByRole("button", {
       name: "Review rerun of Typecheck",
@@ -321,7 +321,7 @@ async function verifyGallery(base) {
       .waitFor();
     await page.getByRole("button", { name: "Run outcome canvas" }).click();
     await inner
-      .getByRole("listitem", { name: "Check types: Failed" })
+      .getByRole("img", { name: "Check types: Failed" })
       .waitFor();
     await page.getByRole("button", { name: "Run and attempt row" }).click();
     await inner.locator(".atlas-run-row").first().waitFor();
