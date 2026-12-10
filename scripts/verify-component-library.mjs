@@ -81,7 +81,7 @@ async function verifyVariant(base, theme, narrow) {
     await open("failure");
     const card = app.getByRole("main", { name: "Daggler result" });
     await card.getByRole("button", { name: "Read failed step" }).waitFor();
-    assert.equal(await card.getAttribute("data-theme"), theme);
+    assert.equal(await app.locator("html").getAttribute("data-theme"), theme);
     assert.match(await card.innerText(), /Check types/);
     await shot("inline", card);
     await activate(card.getByRole("button", { name: "Read failed step" }));
