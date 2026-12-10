@@ -58,6 +58,19 @@ mise exec -- pnpm dlx @modelcontextprotocol/inspector@2.18.0
 
 Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_example_workflow`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
 
+## Inspect a local workflow
+
+When a host opens YAML in its regular file viewer, start the Daggler browser preview with `mise run dev:ui`. Choose **Open YAML** and select the file to use the workflow editor and its line diagnostics. After editing, review **Diff** and select **Copy YAML** to use the updated source.
+
+For terminal-only inspection, run either command from a bootstrapped Daggler checkout. Use an absolute path for a workflow in a different checkout.
+
+```sh
+mise run validate -- .github/workflows/ci.yml
+mise run validate -- - < .github/workflows/ci.yml
+```
+
+The command runs the same static inspection as the Daggler editor and prints line and column numbers where available. It reads locally without sending YAML to a host or changing the file. Exit status is `0` for a workflow with no errors, `1` for validation errors or unsupported YAML, and `2` for usage or input errors.
+
 ## Collaborate
 
 Follow [AGENTS.md](AGENTS.md) for issue state, worktree ownership, and verification before handoff.
