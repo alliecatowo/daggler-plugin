@@ -9,6 +9,7 @@ import {
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useRef, useState } from "react";
 import { GitHubViewer } from "./github-viewer";
+import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import type { WorkflowDocument } from "./workflow-document";
@@ -394,6 +395,10 @@ export function WorkflowViewer() {
   const {
     state,
     theme,
+    showInlineCard,
+    nativeWorkspace,
+    openWorkspace,
+    askChatGPT,
     openLocalFile,
     openExample,
     shareSelection,
@@ -417,8 +422,23 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
+  if (showInlineCard) {
+    return (
+      <InlineCard
+        result={state}
+        theme={theme}
+        onOpen={openWorkspace}
+        onAsk={askChatGPT}
+      />
+    );
+  }
+
   return (
-    <main className="viewer" data-theme={theme}>
+    <main
+      className="viewer"
+      data-theme={theme}
+      data-fullscreen={nativeWorkspace}
+    >
       <header className="viewer-header">
         <div className="workflow-identity">
           <div className="workflow-icon">

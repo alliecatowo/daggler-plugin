@@ -104,6 +104,7 @@ export function createMcpServer({
             _meta: {
               "openai/ui": OpenAIUiResourceMetadataSchema.parse({
                 availableDisplayModes: ["inline", "fullscreen"],
+                preferredDisplayMode: "inline",
               }),
             },
           },

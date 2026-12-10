@@ -9,7 +9,7 @@ import {
   createWorkflowDiff,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
-import { App } from "@modelcontextprotocol/ext-apps";
+import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   OpenAIExtensions,
@@ -109,6 +109,11 @@ export function useWorkflowHost() {
   const [theme, setTheme] = useState<"light" | "dark">(
     preferredTheme.matches ? "dark" : "light",
   );
+  const [displayMode, setDisplayMode] =
+    useState<McpUiHostContext["displayMode"]>();
+  const [canFullscreen, setCanFullscreen] = useState(false);
+  const [canAsk, setCanAsk] = useState(false);
+  const [inlineDetails, setInlineDetails] = useState(false);
   const [state, setState] = useState<ViewerState>(() =>
     embedded
       ? { kind: "loading" }
@@ -124,16 +129,26 @@ export function useWorkflowHost() {
     if (!embedded)
       return () => preferredTheme.removeEventListener("change", onDeviceTheme);
 
-    const app = new App({ name: "Daggler", version: "0.0.0" });
+    const app = new App(
+      { name: "Daggler", version: "0.0.0" },
+      { availableDisplayModes: ["inline", "fullscreen"] },
+    );
     const extensions = new OpenAIExtensions(app);
     let disposed = false;
     let fileEntrypoint = false;
     let activeLink: string | undefined;
 
-    const applyTheme = (context?: { theme?: "light" | "dark" }) => {
+    const applyHostContext = (context?: McpUiHostContext) => {
       if (context?.theme) {
         hasHostTheme = true;
         setTheme(context.theme);
+      }
+      if (context?.displayMode) {
+        setDisplayMode(context.displayMode);
+        if (context.displayMode !== "inline") setInlineDetails(false);
+      }
+      if (context?.availableDisplayModes) {
+        setCanFullscreen(context.availableDisplayModes.includes("fullscreen"));
       }
     };
 
@@ -163,7 +178,7 @@ export function useWorkflowHost() {
     }
 
     app.addEventListener("hostcontextchanged", (context) => {
-      applyTheme(context);
+      applyHostContext(context);
       if (activeHost.current) void followDeepLink();
     });
     app.addEventListener("toolinput", async ({ arguments: args }) => {
@@ -229,6 +244,7 @@ export function useWorkflowHost() {
       ++requestId.current;
       try {
         history.current = [];
+        setInlineDetails(false);
         setState(toolView(result));
       } catch {
         setState({
@@ -241,7 +257,10 @@ export function useWorkflowHost() {
     const connected = app.connect().then(() => {
       if (disposed) return;
       activeHost.current = { app, extensions };
-      applyTheme(app.getHostContext());
+      applyHostContext(app.getHostContext());
+      setCanAsk(
+        Boolean(extensions.message || app.getHostCapabilities()?.message?.text),
+      );
       if (!fileEntrypoint) void followDeepLink();
     });
     void connected.catch(() => {
@@ -260,6 +279,37 @@ export function useWorkflowHost() {
       void app.close().catch(() => {});
     };
   }, []);
+
+  async function openWorkspace() {
+    const host = activeHost.current;
+    if (!host || !canFullscreen) {
+      setInlineDetails(true);
+      return;
+    }
+    const result = await host.app.requestDisplayMode({ mode: "fullscreen" });
+    if (result.mode !== "fullscreen") throw new Error("Fullscreen unavailable");
+    setDisplayMode(result.mode);
+  }
+
+  async function askChatGPT(text: string) {
+    const host = activeHost.current;
+    if (!host || !canAsk) throw new Error("Host messaging unavailable");
+    const message = {
+      role: "user" as const,
+      content: [{ type: "text" as const, text }],
+    };
+    const draft = host.extensions.message;
+    const result = draft
+      ? await draft.send({
+          ...message,
+          _meta: { "openai/message": { target: "active", send: false } },
+        })
+      : await host.app.sendMessage(message);
+    if (result.isError) throw new Error("Host rejected the message");
+    return draft
+      ? "Follow-up added to your composer."
+      : "Follow-up sent to chat.";
+  }
 
   async function openLocalFile(file: File) {
     const id = ++requestId.current;
@@ -478,6 +528,10 @@ export function useWorkflowHost() {
   return {
     state,
     theme,
+    showInlineCard: displayMode === "inline" && !inlineDetails,
+    nativeWorkspace: displayMode === "fullscreen",
+    openWorkspace,
+    askChatGPT: canAsk ? askChatGPT : undefined,
     openLocalFile,
     openExample,
     shareSelection,
