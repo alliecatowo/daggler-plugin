@@ -723,9 +723,13 @@ body {
 }
 
 .edit-form,
-.edit-form form {
+.edit-form form,
+.job-add-fields {
   display: grid;
   gap: 0.5rem;
+}
+.job-add-fields {
+  min-inline-size: 0;
 }
 .edit-form {
   padding-block: 0.5rem;

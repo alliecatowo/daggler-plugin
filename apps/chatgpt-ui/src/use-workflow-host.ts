@@ -65,7 +65,7 @@ const retryableGitHubReads = new Set([
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
+  | { kind: "github"; view: GitHubView }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "publish"; view: PublishView }
   | { kind: "error"; message: string; retry?: GitHubRequest };
@@ -455,7 +455,10 @@ export function useWorkflowHost() {
         next =
           runs?.kind === "github" && runs.view.kind === "github-runs"
             ? runs
-            : { ...next, defaultRepositoryUnavailable: true };
+            : {
+                ...next,
+                view: { ...next.view, defaultRepositoryUnavailable: true },
+              };
       }
       setState(next);
     } catch {
@@ -643,7 +646,9 @@ export function useWorkflowHost() {
         Number.isSafeInteger(error.code)
           ? error.code
           : undefined;
-      console.warn("Daggler draft review bridge rejected", { traceId, code });
+      console.warn(
+        `Daggler draft review bridge rejected. Review reference ${traceId}. RPC code ${code ?? "unavailable"}.`,
+      );
       const message =
         code === -32601
           ? "The host could not find the draft review action. Refresh the Daggler connection and reopen this draft."
