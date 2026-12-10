@@ -214,6 +214,12 @@ function WorkflowContent({
                   ? (prerequisite) => setAddingJob({ prerequisite })
                   : undefined
               }
+              onDisconnect={
+                editable
+                  ? (need, jobId) =>
+                      commit({ type: "job.removeNeed", jobId, need })
+                  : undefined
+              }
               onConnect={
                 editable
                   ? (need, jobId) =>
