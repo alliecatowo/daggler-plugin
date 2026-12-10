@@ -8,6 +8,8 @@ import { WorkflowDraftStore } from "./drafts/index.ts";
 import { authenticateEventRequest } from "./events/http-auth.ts";
 import { createCiEvents } from "./events/index.ts";
 import { GITHUB_WEBHOOK_PATH } from "./github/webhooks.ts";
+import { SandboxPublisher } from "./publish/index.ts";
+import { parseSandboxPublishPolicy } from "./publish/policy.ts";
 import {
   createSandboxRunActions,
   parseSandboxRunAllowlist,
@@ -26,6 +28,7 @@ interface HttpOptions {
   drafts?: WorkflowDraftStore;
   events?: ReturnType<typeof createCiEvents>;
   runActions?: ReturnType<typeof createSandboxRunActions>;
+  publisher?: SandboxPublisher;
 }
 
 export function createHttpServer({
@@ -37,6 +40,7 @@ export function createHttpServer({
   drafts,
   events,
   runActions,
+  publisher,
 }: HttpOptions = {}) {
   const allowedLocalOrigins = new Set([
     `http://localhost:${inspectPort}`,
@@ -115,7 +119,13 @@ export function createHttpServer({
       return;
     }
 
-    const mcp = createMcpServer({ uiFile, auth, drafts, runActions });
+    const mcp = createMcpServer({
+      uiFile,
+      auth,
+      drafts,
+      runActions,
+      publisher,
+    });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -218,6 +228,13 @@ if (import.meta.main) {
   const key = process.env.DAGGLER_AUTH_KEY;
   const databasePath = process.env.DAGGLER_AUTH_DB;
   const githubSecret = process.env.DAGGLER_GITHUB_WEBHOOK_SECRET;
+  const publishPolicy = parseSandboxPublishPolicy(
+    process.env.DAGGLER_SANDBOX_PUBLISH,
+  );
+  const publisher =
+    auth && drafts && databasePath && publishPolicy
+      ? new SandboxPublisher(databasePath, publishPolicy, drafts)
+      : undefined;
   const runActions =
     auth && databasePath
       ? createSandboxRunActions({
@@ -246,6 +263,7 @@ if (import.meta.main) {
     drafts,
     events,
     runActions,
+    publisher,
     allowedHosts: [
       ...(endpoint ? [endpoint.host] : []),
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_HOSTS) ?? []).map((host) =>
@@ -260,6 +278,7 @@ if (import.meta.main) {
   server.once("close", async () => {
     await events?.close();
     runActions?.close();
+    publisher?.close();
     drafts?.close();
     auth?.close();
   });

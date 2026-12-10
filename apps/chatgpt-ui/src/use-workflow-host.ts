@@ -2,6 +2,8 @@ import {
   draftReviewTraceKey,
   githubViewSchema,
   previewSchema,
+  publishPreviewSchema,
+  publishReceiptSchema,
   receiptSchema,
   repositoryInput,
   runInput,
@@ -20,6 +22,7 @@ import {
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
   exampleDocument,
@@ -33,7 +36,18 @@ import {
 } from "./workflow-document";
 
 const embedded = window.parent !== window;
-const preferredTheme = window.matchMedia("(prefers-color-scheme: dark)");
+const themePreferenceKey = "daggler:theme";
+type Theme = "light" | "dark";
+
+function initialTheme(): Theme {
+  try {
+    if (!embedded && localStorage.getItem(themePreferenceKey) === "light")
+      return "light";
+  } catch {
+    // The widget can still render when storage is unavailable.
+  }
+  return "dark";
+}
 
 type GitHubRequest = {
   name: string;
@@ -53,6 +67,7 @@ type ViewerState =
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
   | { kind: "run-action"; view: RunActionView }
+  | { kind: "publish"; view: PublishView }
   | { kind: "error"; message: string; retry?: GitHubRequest };
 
 function deepLinkTool(path: string): GitHubRequest | undefined {
@@ -104,6 +119,26 @@ function toolView(
   if (receipt.success) return { kind: "run-action", view: receipt.data };
   const preview = previewSchema.safeParse(result.structuredContent);
   const approvalToken = result._meta?.approvalToken;
+  const publishReceipt = publishReceiptSchema.safeParse(
+    result.structuredContent,
+  );
+  if (publishReceipt.success)
+    return { kind: "publish", view: publishReceipt.data };
+  const publishPreview = publishPreviewSchema.safeParse(
+    result.structuredContent,
+  );
+  const diff = result._meta?.diff;
+  if (
+    publishPreview.success &&
+    typeof approvalToken === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(approvalToken) &&
+    typeof diff === "string"
+  ) {
+    return {
+      kind: "publish",
+      view: { ...publishPreview.data, approvalToken, diff },
+    };
+  }
   if (
     preview.success &&
     typeof approvalToken === "string" &&
@@ -142,9 +177,7 @@ export function useWorkflowHost() {
   const previouslySharedSelection = useRef(false);
   const history = useRef<ViewerState[]>([]);
   const editInFlight = useRef(false);
-  const [theme, setTheme] = useState<"light" | "dark">(
-    preferredTheme.matches ? "dark" : "light",
-  );
+  const [theme, setTheme] = useState<Theme>(initialTheme);
   const [displayMode, setDisplayMode] =
     useState<McpUiHostContext["displayMode"]>();
   const [canFullscreen, setCanFullscreen] = useState(false);
@@ -157,13 +190,7 @@ export function useWorkflowHost() {
   );
 
   useEffect(() => {
-    let hasHostTheme = false;
-    function onDeviceTheme(event: MediaQueryListEvent) {
-      if (!hasHostTheme) setTheme(event.matches ? "dark" : "light");
-    }
-    preferredTheme.addEventListener("change", onDeviceTheme);
-    if (!embedded)
-      return () => preferredTheme.removeEventListener("change", onDeviceTheme);
+    if (!embedded) return;
 
     const app = new App(
       { name: "Daggler", version: "0.0.0" },
@@ -176,7 +203,6 @@ export function useWorkflowHost() {
 
     const applyHostContext = (context?: McpUiHostContext) => {
       if (context?.theme) {
-        hasHostTheme = true;
         setTheme(context.theme);
       }
       if (context?.displayMode) {
@@ -320,10 +346,18 @@ export function useWorkflowHost() {
     return () => {
       disposed = true;
       activeHost.current = null;
-      preferredTheme.removeEventListener("change", onDeviceTheme);
       void app.close().catch(() => {});
     };
   }, []);
+
+  function changeTheme(next: Theme) {
+    setTheme(next);
+    try {
+      localStorage.setItem(themePreferenceKey, next);
+    } catch {
+      // The setting applies for the current page without storage.
+    }
+  }
 
   async function openWorkspace() {
     const host = activeHost.current;
@@ -445,6 +479,36 @@ export function useWorkflowHost() {
 
   function openGitHubLink(url: string) {
     void activeHost.current?.app.openLink({ url }).catch(() => {});
+  }
+
+  function editYaml(documentId: string, source: string) {
+    setState((current) => {
+      if (current.kind !== "ready") return current;
+      const { document } = current;
+      if (
+        document.documentId !== documentId ||
+        document.sourceKind === "draft" ||
+        document.githubSnapshot ||
+        document.source === source
+      )
+        return current;
+      return {
+        kind: "ready",
+        document: {
+          ...document,
+          sourceKind: "provided",
+          source,
+          accepted: false,
+          revision: document.revision + 1,
+          inspection: inspectWorkflow(source),
+          diff: createWorkflowDiff(
+            document.base,
+            source,
+            document.path ?? undefined,
+          ),
+        },
+      };
+    });
   }
 
   async function editWorkflow(
@@ -637,16 +701,28 @@ export function useWorkflowHost() {
       if (result.outcome === "too-large")
         return "The file exceeds the host’s save limit.";
       if (id === requestId.current)
-        setState({
-          kind: "ready",
-          document: {
-            ...document,
-            base: document.source,
-            baseRevision: document.revision,
-            accepted: false,
-            diff: "",
-            hostFile: { uri: file.uri, etag: result.etag },
-          },
+        setState((current) => {
+          if (
+            current.kind !== "ready" ||
+            current.document.documentId !== document.documentId
+          ) {
+            return current;
+          }
+          return {
+            kind: "ready",
+            document: {
+              ...current.document,
+              base: document.source,
+              baseRevision: document.revision,
+              accepted: false,
+              diff: createWorkflowDiff(
+                document.source,
+                current.document.source,
+                document.path ?? undefined,
+              ),
+              hostFile: { uri: file.uri, etag: result.etag },
+            },
+          };
         });
       return "Saved through the host.";
     } catch {
@@ -690,6 +766,7 @@ export function useWorkflowHost() {
   return {
     state,
     theme,
+    changeTheme: embedded ? undefined : changeTheme,
     showInlineCard: displayMode === "inline" && !inlineDetails,
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,
@@ -698,6 +775,7 @@ export function useWorkflowHost() {
     openExample,
     shareSelection,
     editWorkflow,
+    editYaml,
     reviewWorkflow,
     refreshDraft,
     saveHostFile,

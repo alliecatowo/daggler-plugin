@@ -1,6 +1,7 @@
 import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
+export { outlineWorkflowYAML, type YAMLOutlineNode } from "./yaml-outline.ts";
 
 import {
   workflowDependencyRepairSchema,
@@ -377,3 +378,5 @@ export {
   type WorkflowEditResult,
   type WorkflowEditStep,
 } from "./edits.ts";
+
+export { sandboxPublicationTriggers } from "./triggers.ts";

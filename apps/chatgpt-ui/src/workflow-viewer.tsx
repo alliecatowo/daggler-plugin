@@ -12,16 +12,19 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
+import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
-import { WorkflowSource } from "./workflow-source";
+import { WorkflowBlocks } from "./workflow-blocks";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
+import { WorkflowSource } from "./workflow-source";
+import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
-type View = "graph" | "source" | "diff";
+type View = "graph" | "blocks" | "source" | "diff";
 type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
@@ -29,6 +32,7 @@ type DocumentViewProps = {
   theme: "dark" | "light";
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
+  onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
   onReview: (
     decision: DraftDecision,
@@ -41,6 +45,7 @@ function WorkflowContent({
   theme,
   shareSelection,
   onEdit,
+  onEditYaml,
   onSave,
   onReview,
   refreshDraft,
@@ -73,6 +78,8 @@ function WorkflowContent({
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const yamlEditable =
+    document.sourceKind !== "draft" && !document.githubSnapshot;
   const editable =
     kind === "workflow" &&
     !document.githubSnapshot &&
@@ -189,6 +196,15 @@ function WorkflowContent({
           </Button>
           <Button
             color="secondary"
+            variant={view === "blocks" ? "soft" : "ghost"}
+            size="sm"
+            aria-pressed={view === "blocks"}
+            onClick={() => setView("blocks")}
+          >
+            Blocks
+          </Button>
+          <Button
+            color="secondary"
             variant={view === "source" ? "soft" : "ghost"}
             size="sm"
             aria-pressed={view === "source"}
@@ -272,8 +288,25 @@ function WorkflowContent({
           {feedback}
         </p>
       )}
-      {view === "source" && (
-        <WorkflowSource source={document.source} anchor={anchor} />
+      {view === "blocks" && (
+        <WorkflowBlocks
+          source={document.source}
+          revision={document.revision}
+          onEdit={editable ? onEdit : undefined}
+        />
+      )}
+      {yamlEditable ? (
+        <WorkflowYamlEditor
+          path={document.path}
+          source={document.source}
+          visible={view === "source"}
+          anchor={anchor}
+          onEdit={onEditYaml}
+        />
+      ) : (
+        view === "source" && (
+          <WorkflowSource source={document.source} anchor={anchor} />
+        )
       )}
       {view === "diff" && (
         <section
@@ -674,6 +707,7 @@ export function WorkflowViewer() {
   const {
     state,
     theme,
+    changeTheme,
     showInlineCard,
     nativeWorkspace,
     openWorkspace,
@@ -682,6 +716,7 @@ export function WorkflowViewer() {
     openExample,
     shareSelection,
     editWorkflow,
+    editYaml,
     reviewWorkflow,
     refreshDraft,
     saveHostFile,
@@ -699,6 +734,7 @@ export function WorkflowViewer() {
     : undefined;
   const github = state.kind === "github" ? state.view : null;
   const runAction = state.kind === "run-action" ? state.view : null;
+  const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt = nativeWorkspace
     ? contextualPrompt(document, github)
     : undefined;
@@ -716,7 +752,11 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
-  if (showInlineCard && state.kind !== "run-action") {
+  if (
+    showInlineCard &&
+    state.kind !== "run-action" &&
+    state.kind !== "publish"
+  ) {
     return (
       <InlineCard
         result={state}
@@ -774,6 +814,21 @@ export function WorkflowViewer() {
           </div>
         </div>
         <div className="header-actions">
+          {changeTheme && (
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              aria-label={
+                theme === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+              }
+              onClick={() => changeTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </Button>
+          )}
           {canGoBack && (
             <Button
               color="secondary"
@@ -824,7 +879,7 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {openLocalFile && !github && !runAction && (
+          {openLocalFile && !github && !runAction && !publish && (
             <Button
               color="secondary"
               variant="outline"
@@ -916,6 +971,19 @@ export function WorkflowViewer() {
           openLink={openGitHubLink}
         />
       )}
+      {publish && (
+        <PublishApproval
+          view={publish}
+          confirm={(approvalToken) =>
+            void openGitHubTool(
+              "confirm_workflow_publish",
+              { approvalToken },
+              { retainPrevious: false },
+            )
+          }
+          openLink={openGitHubLink}
+        />
+      )}
       {document && (
         <WorkflowContent
           key={document.documentId}
@@ -923,6 +991,7 @@ export function WorkflowViewer() {
           theme={theme}
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
+          onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={() => refreshDraft(document)}

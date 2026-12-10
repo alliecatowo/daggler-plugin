@@ -232,3 +232,37 @@ export const receiptSchema = z.object({
 
 export type RunActionPreview = z.infer<typeof previewSchema>;
 export type RunActionReceipt = z.infer<typeof receiptSchema>;
+
+export const sandboxPublishPolicySchema = repositoryInput.strict().extend({
+  repositoryId: githubId,
+  baseBranch: runActionRefName,
+  baseSha: runActionReviewedSha,
+  path: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]{1,150}\.ya?ml$/),
+});
+export type SandboxPublishPolicy = z.infer<typeof sandboxPublishPolicySchema>;
+
+export const preparePublishSchema = z.strictObject({
+  draftId: z.uuid(),
+  expectedRevision: z.number().int().positive(),
+});
+export const publishTargetSchema = sandboxPublishPolicySchema.extend({
+  branch: z.string().regex(/^daggler\/publish\/[a-f0-9-]{36}-[1-9]\d*$/),
+  draftId: z.uuid(),
+  revision: z.number().int().positive(),
+});
+export const publishPreviewSchema = z.object({
+  kind: z.literal("github-publish-preview"),
+  approvalId: z.uuid(),
+  expiresAt: z.iso.datetime(),
+  target: publishTargetSchema,
+});
+export const publishReceiptSchema = z.object({
+  kind: z.literal("github-publish-receipt"),
+  approvalId: z.uuid(),
+  target: publishTargetSchema,
+  status: z.enum(["published", "unknown"]),
+  commitSha: runActionReviewedSha,
+  url: z.url(),
+});
+export type PublishPreview = z.infer<typeof publishPreviewSchema>;
+export type PublishReceipt = z.infer<typeof publishReceiptSchema>;

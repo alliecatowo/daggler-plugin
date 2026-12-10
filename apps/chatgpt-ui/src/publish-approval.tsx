@@ -1,0 +1,99 @@
+import type { PublishPreview, PublishReceipt } from "@daggler/ci-contracts";
+import { Button } from "@openai/apps-sdk-ui/components/Button";
+
+export type PublishView =
+  PublishReceipt | (PublishPreview & { approvalToken: string; diff: string });
+
+export function PublishApproval({
+  view,
+  confirm,
+  openLink,
+}: {
+  view: PublishView;
+  confirm: (approvalToken: string) => void;
+  openLink: (url: string) => void;
+}) {
+  const { target } = view;
+  const preview = view.kind === "github-publish-preview";
+  return (
+    <section className="ci-view" aria-label="Sandbox workflow publication">
+      <header className="ci-section-title">
+        <h2>
+          {preview
+            ? "Review sandbox publication"
+            : "GitHub publication receipt"}
+        </h2>
+      </header>
+      <dl className="approval-details">
+        <div>
+          <dt>Repository</dt>
+          <dd>
+            {target.owner}/{target.repo}
+          </dd>
+        </div>
+        <div>
+          <dt>Workflow</dt>
+          <dd>
+            <code>{target.path}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>Draft revision</dt>
+          <dd>{target.revision}</dd>
+        </div>
+        <div>
+          <dt>Reviewed base</dt>
+          <dd>
+            <code>{target.baseSha}</code>
+          </dd>
+        </div>
+        <div>
+          <dt>New branch</dt>
+          <dd>
+            <code>{target.branch}</code>
+          </dd>
+        </div>
+      </dl>
+      {preview ? (
+        <>
+          <pre
+            className="source-view review-diff"
+            tabIndex={0}
+            aria-label="Unified workflow diff"
+          >
+            <code>{view.diff}</code>
+          </pre>
+          <Button
+            color="primary"
+            size="sm"
+            onClick={() => confirm(view.approvalToken)}
+          >
+            Confirm publication
+          </Button>
+        </>
+      ) : (
+        <>
+          <p role="status">
+            {view.status === "published"
+              ? "GitHub confirmed the new sandbox branch."
+              : "GitHub did not confirm the branch. Check the exact branch before retrying."}
+          </p>
+          <p>
+            Commit <code>{view.commitSha}</code>
+          </p>
+          <Button
+            color="secondary"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const url = new URL(view.url);
+              if (url.origin === "https://github.com") openLink(url.href);
+            }}
+          >
+            Open branch on GitHub
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
