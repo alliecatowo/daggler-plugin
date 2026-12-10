@@ -1,3 +1,4 @@
+import { file, runOrigin } from "./workflow-fixture.js";
 // Presentation fixtures only. The embedded widget is the production build.
 const repository = { owner: "sample", name: "sandbox" };
 const run = {
@@ -146,39 +147,6 @@ function history({
     filters: { workflowId, pullRequestNumber, branch, status },
   };
 }
-const file = {
-  sourceKind: "provided",
-  path: ".github/workflows/ci.yml",
-  source: `name: CI
-on: [push, pull_request, workflow_dispatch]
-permissions: write-all
-jobs:
-  build:
-    name: Build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Build
-        run: echo "Build"
-  typecheck:
-    name: Typecheck
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Install
-        run: npm ci
-      - name: Check types
-        run: npm run typecheck
-  test:
-    name: Test
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Test
-        run: echo "Test"
-`,
-};
 const prompts = {
   failure: "What failed on main?",
   passed: "Did the previous run pass?",
@@ -186,6 +154,7 @@ const prompts = {
   history: "Show recent runs.",
   scoped: "Show CI for pull request #17.",
   file: "Open ci.yml",
+  studio: "Edit workflow fields",
 };
 const frame = document.querySelector("iframe"),
   picker = document.querySelector("select"),
@@ -194,7 +163,7 @@ const frame = document.querySelector("iframe"),
 const query = new URLSearchParams(location.search);
 const scene = Object.hasOwn(prompts, query.get("scene"))
   ? query.get("scene")
-  : "failure";
+  : (document.body.dataset.scene ?? "failure");
 picker.value = scene;
 picker.onchange = () => {
   query.set("scene", picker.value);
@@ -204,14 +173,38 @@ document.querySelector("#prompt").textContent = prompts[scene];
 const fileUri = "host-resource://demo/ci.yml";
 let source = file.source,
   revision = 1,
-  mode = scene === "file" ? "fullscreen" : "inline",
+  mode = scene === "file" || scene === "studio" ? "fullscreen" : "inline",
   target;
 const approvalId = "380bb270-e7b2-4e4b-9493-4dd91fd3b1c6",
   token = "A".repeat(43);
 function result(structuredContent, _meta) {
   return { content: [], structuredContent, _meta };
 }
-function readTool(name, args) {
+const sessionId =
+  sessionStorage.getItem("daggler-preview-session") || crypto.randomUUID();
+sessionStorage.setItem("daggler-preview-session", sessionId);
+const draftTools = new Set([
+  "create_run_workflow_draft",
+  "get_workflow_draft",
+  "apply_workflow_edit",
+  "preview_workflow_diff",
+  "review_workflow_draft",
+  "validate_workflow",
+]);
+async function readTool(name, args, meta) {
+  if (draftTools.has(name)) {
+    const response = await fetch("/fixture/draft-tool", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Daggler-Fixture": sessionId,
+      },
+      body: JSON.stringify({ name, arguments: args, _meta: meta }),
+    });
+    if (!response.ok)
+      throw new Error("The local fixture could not serve this draft request.");
+    return response.json();
+  }
   const recorded =
     (scene === "scoped" ? scopedFixtures : fixtures).find(
       (row) => row.run.id === args.runId,
@@ -288,7 +281,9 @@ function readTool(name, args) {
           runId: selected.id,
           attempt: selected.attempt,
           headSha: selected.headSha,
-          privateDrafts: false,
+          privateDrafts:
+            selected.id === runOrigin.runId &&
+            selected.attempt === runOrigin.attempt,
         },
       });
     case "prepare_run_action": {
@@ -349,7 +344,7 @@ function layout() {
     .querySelector("article")
     .classList.toggle("expanded", mode === "fullscreen");
 }
-window.addEventListener("message", (e) => {
+window.addEventListener("message", async (e) => {
   if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
   const { id, method, params } = e.data;
   if (method === "ui/initialize")
@@ -376,6 +371,11 @@ window.addEventListener("message", (e) => {
       },
     });
   if (method === "ui/notifications/initialized") {
+    if (scene === "studio")
+      return send({
+        method: "ui/notifications/tool-result",
+        params: result({ ...file, view: "fields" }),
+      });
     if (scene === "file")
       return send({
         method: "ui/notifications/tool-input",
@@ -439,8 +439,22 @@ window.addEventListener("message", (e) => {
     feedback.textContent = "Fixture link: " + params.url;
     return send({ id, result: {} });
   }
-  if (method === "tools/call")
-    return send({ id, result: readTool(params.name, params.arguments) });
+  if (method === "tools/call") {
+    try {
+      return send({
+        id,
+        result: await readTool(params.name, params.arguments, params._meta),
+      });
+    } catch {
+      return send({
+        id,
+        error: {
+          code: -32603,
+          message: "The local demonstration tool is unavailable.",
+        },
+      });
+    }
+  }
   if (id !== undefined) send({ id, result: {} });
 });
 layout();

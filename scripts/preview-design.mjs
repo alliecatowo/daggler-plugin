@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createDraftBridge } from "./design-draft-bridge.mjs";
 const dir = fileURLToPath(new URL("../docs/design/", import.meta.url));
 const widget = new URL("../apps/chatgpt-ui/dist/index.html", import.meta.url);
 const mime = {
@@ -13,11 +14,13 @@ const mime = {
   ".svg": "image/svg+xml",
 };
 export function createDesignServer() {
-  return createServer(async (req, res) => {
+  const drafts = createDraftBridge();
+  const server = createServer(async (req, res) => {
     try {
       const path = decodeURIComponent(
         new URL(req.url, "http://localhost").pathname,
       );
+      if (path === "/fixture/draft-tool") return await drafts.handle(req, res);
       const file =
         path === "/widget"
           ? fileURLToPath(widget)
@@ -40,6 +43,8 @@ export function createDesignServer() {
       res.writeHead(404).end();
     }
   });
+  server.once("close", drafts.close);
+  return server;
 }
 if (import.meta.main) {
   const server = createDesignServer();

@@ -12,6 +12,12 @@
 | “Is this workflow safe to run?”            | A finding points to a line, permission, action reference or execution condition.            | A supported fix shows its exact change. Findings needing human judgment carry an explanation and source link.                            |
 | “Did my change fix it?”                    | A baseline attempt, an edited revision, and a provider run matched to the resulting commit. | The comparison identifies both SHAs and attempts, reports the actual outcomes, and links to evidence.                                    |
 
+### Verified local workflow
+
+Open [Investigate PR #17](live/?scene=scoped), select run 89 attempt 2, and open **Check types** to inspect the bounded TS2322 excerpt. Open **Workflow at this commit** and inspect the YAML. Create a private draft, choose **Fields**, select the test job, and add Node 26. **Lint** and **Diff** both show revision 1. The diff is cumulative against revision 0. A separate draft read returns the same revision and diff.
+
+Run `mise exec -- node scripts/verify-linked-draft.mjs` after building to repeat the journey. It exercises the built widget, production draft tools, and SQLite with fixture run and source data. The database lives for the preview process. Native entrypoints and GitHub reads, writes, and run acknowledgements need separate host evidence.
+
 ### The full workspace
 
 - **Inline chat** answers the user's immediate question. Show one result, the repository/ref, and the most useful action. A failure opens at its failing step. A passing run has a quiet disclosure for checks. Expand preserves the selection and attempt.
