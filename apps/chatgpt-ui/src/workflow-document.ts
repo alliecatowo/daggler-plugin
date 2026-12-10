@@ -20,6 +20,7 @@ export type WorkflowDocument = {
   source: string;
   revision: number;
   diff: string;
+  newFile?: boolean;
   hostFile?: { uri: string; etag: string };
   openDiff?: boolean;
   githubAvailable?: boolean;

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Daggler — run workflow</title>
+    <link rel="stylesheet" href="runners.css" />
+    <script src="runners.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header class="mast">
+        <strong><span class="brandmark">⑂</span> Daggler</strong
+        ><span class="context">Interaction study</span
+        ><button id="theme" class="quiet">Dark theme</button>
+      </header>
+      <article class="card">
+        <header class="identity">
+          <p>
+            <span class="repo-symbol" aria-hidden="true">▣</span> acme / web
+          </p>
+          <div class="title"><h1>ci.yml</h1></div>
+          <div class="source">
+            <code>.github/workflows</code><span>·</span><span>main</span
+            ><span>·</span><code>9c4f1b2</code>
+          </div>
+        </header>
+        <div class="toolbar">
+          <button id="lint" class="quiet outline">Lint</button
+          ><button
+            id="choose"
+            class="primary"
+            aria-expanded="false"
+            aria-controls="chooser"
+          >
+            Run <span aria-hidden="true">⌄</span>
+          </button>
+        </div>
+        <section
+          id="chooser"
+          class="chooser"
+          aria-label="Run destination"
+          hidden
+        >
+          <h2>Run workflow</h2>
+          <div id="destinations"></div>
+        </section>
+        <section id="panel" aria-live="polite"></section>
+      </article>
+      <footer>
+        Fixture workflow · All results in this study are examples.
+      </footer>
+    </main>
+  </body>
+</html>

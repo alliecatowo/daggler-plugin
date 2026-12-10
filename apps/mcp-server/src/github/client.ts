@@ -683,6 +683,29 @@ export class GitHubActions {
     }
   }
 
+  async getCommitChecks(request: RunTarget) {
+    const { target, repository, run } = await this.#getRun(request);
+    const { data } = await this.#api.rest.checks.listForRef({
+      ...target,
+      ref: run.head_sha,
+      filter: "latest",
+      per_page: 50,
+    });
+    return {
+      kind: "github-checks" as const,
+      repository,
+      headSha: run.head_sha,
+      total: data.total_count,
+      checks: data.check_runs.map((check) => ({
+        id: check.id,
+        name: check.name,
+        app: check.app?.name ?? null,
+        status: check.status,
+        conclusion: check.conclusion,
+      })),
+    };
+  }
+
   async getRunDetails(request: RunTarget) {
     const { target, repository, run, summary } = await this.#getRun(request);
     const jobs = [];
@@ -703,15 +726,27 @@ export class GitHubActions {
   async getFailedJobLog(
     request: RunTarget & { jobId: number; stepNumber?: number },
   ) {
+    return this.getJobLog(request, true);
+  }
+
+  async getJobLog(
+    request: RunTarget & { jobId: number; stepNumber?: number },
+    failedOnly = false,
+  ) {
     const { target, repository, run, summary } = await this.#getRun(request);
     for await (const page of this.#jobPages(target, run)) {
       const job = page.find(({ id }) => id === request.jobId);
       if (!job) continue;
 
       const jobSummary = summarizeJob({ ...target, runId: run.id }, job);
-      if (job.status !== "completed" || !hasFailureConclusion(job.conclusion)) {
+      if (failedOnly && !hasFailureConclusion(job.conclusion)) {
         throw new GitHubToolError(
           "This job has no completed failure to investigate.",
+        );
+      }
+      if (job.status !== "completed") {
+        throw new GitHubToolError(
+          "Logs can be read when GitHub completes the job.",
         );
       }
       const step =

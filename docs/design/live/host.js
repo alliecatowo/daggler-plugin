@@ -1,0 +1,379 @@
+// Presentation fixtures only. The embedded widget is the production build.
+const repository = { owner: "sample", name: "sandbox" };
+const run = {
+  id: 89,
+  attempt: 2,
+  name: "CI",
+  branch: "main",
+  headSha: "1".repeat(40),
+  status: "completed",
+  conclusion: "failure",
+  startedAt: "2026-12-10T10:00:00Z",
+  updatedAt: "2026-12-10T10:02:17Z",
+  url: "https://github.com/sample/sandbox/actions/runs/89",
+};
+const passed = { ...run, id: 88, attempt: 1, conclusion: "success" };
+const steps = ["Checkout", "Install", "Check types"].map((name, i) => ({
+  number: i + 1,
+  name,
+  status: "completed",
+  conclusion: i === 2 ? "failure" : "success",
+}));
+const jobs = ["Build", "Typecheck", "Test"].map((name, i) => ({
+  id: 300 + i,
+  name,
+  status: "completed",
+  conclusion: i === 1 ? "failure" : "success",
+  steps: i === 1 ? steps : [{ ...steps[0], name }],
+  startedAt: null,
+  completedAt: null,
+  url: null,
+}));
+const controls = {
+  rerun: true,
+  dispatch: {
+    workflowId: 34,
+    ref: "main",
+    choices: { suite: ["smoke", "full"] },
+  },
+};
+function details(run) {
+  return {
+    kind: "github-run",
+    evidence: "github-actions",
+    repository,
+    run,
+    jobs:
+      run.conclusion === "success"
+        ? jobs.map((j) => ({
+            ...j,
+            conclusion: "success",
+            steps: j.steps.map((s) => ({ ...s, conclusion: "success" })),
+          }))
+        : jobs,
+    jobsTruncated: false,
+    sandboxControls: run.id === 89 && run.attempt === 2 ? controls : undefined,
+  };
+}
+const checks = {
+  kind: "github-checks",
+  repository,
+  headSha: run.headSha,
+  total: 3,
+  checks: [
+    {
+      id: 301,
+      name: "Typecheck",
+      app: "GitHub Actions",
+      status: "completed",
+      conclusion: "failure",
+    },
+    {
+      id: 302,
+      name: "Test",
+      app: "GitHub Actions",
+      status: "completed",
+      conclusion: "success",
+    },
+    {
+      id: 303,
+      name: "Preview",
+      app: "Preview CI",
+      status: "completed",
+      conclusion: "success",
+    },
+  ],
+};
+function history(status) {
+  const runs = [run, passed].filter(
+    (r) => !status || r.conclusion === status || r.status === status,
+  );
+  return {
+    kind: "github-runs",
+    evidence: "github-actions",
+    repository,
+    runs,
+    total: runs.length,
+    page: 1,
+    filters: { status },
+  };
+}
+const file = {
+  sourceKind: "provided",
+  path: ".github/workflows/ci.yml",
+  source: `name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions: write-all
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Build
+        run: echo "Build"
+  typecheck:
+    name: Typecheck
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Install
+        run: npm ci
+      - name: Check types
+        run: npm run typecheck
+  test:
+    name: Test
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Test
+        run: echo "Test"
+`,
+};
+const prompts = {
+  failure: "What failed on main?",
+  passed: "Did the previous run pass?",
+  checks: "Which checks reported on this commit?",
+  history: "Show recent runs.",
+  file: "Open ci.yml",
+};
+const frame = document.querySelector("iframe"),
+  picker = document.querySelector("select"),
+  composer = document.querySelector("textarea"),
+  feedback = document.querySelector("#feedback");
+const query = new URLSearchParams(location.search);
+const scene = Object.hasOwn(prompts, query.get("scene"))
+  ? query.get("scene")
+  : "failure";
+picker.value = scene;
+picker.onchange = () => {
+  query.set("scene", picker.value);
+  location.search = query;
+};
+document.querySelector("#prompt").textContent = prompts[scene];
+const fileUri = "host-resource://demo/ci.yml";
+let source = file.source,
+  revision = 1,
+  mode = scene === "file" ? "fullscreen" : "inline",
+  target;
+const approvalId = "380bb270-e7b2-4e4b-9493-4dd91fd3b1c6",
+  token = "A".repeat(43);
+function result(structuredContent, _meta) {
+  return { content: [], structuredContent, _meta };
+}
+function readTool(name, args) {
+  const selected =
+    args.runId === 88 ? passed : { ...run, attempt: args.attempt ?? 2 };
+  switch (name) {
+    case "list_repositories":
+      return result({
+        kind: "github-repositories",
+        repositories: [
+          {
+            ...repository,
+            id: 21,
+            private: true,
+            defaultBranch: "main",
+            url: "https://github.com/sample/sandbox",
+          },
+        ],
+      });
+    case "list_workflow_runs":
+      return result(history(args.status));
+    case "get_workflow_run":
+      return result(details(selected));
+    case "get_commit_checks":
+      return result(checks);
+    case "get_job_log":
+    case "get_failed_job_log": {
+      const job = details(selected).jobs.find((j) => j.id === args.jobId);
+      const failed =
+        job.conclusion === "failure" &&
+        (!args.stepNumber || args.stepNumber === 3);
+      const lines = (
+        failed
+          ? [
+              "$ npm run typecheck",
+              "> tsc --noEmit",
+              "src/config.ts(18,7): error TS2322",
+              "##[error]Type 'string' is not assignable to type 'number'.",
+              "Process completed with exit code 2.",
+            ]
+          : ["Step started", "Process completed with exit code 0."]
+      ).map((text, i) => ({ number: i + 41, text }));
+      return result({
+        kind: "github-job-log",
+        evidence: "github-actions",
+        repository,
+        run: selected,
+        job,
+        log: {
+          scope: args.stepNumber ? "step" : "job",
+          stepNumber: args.stepNumber ?? null,
+          truncated: failed,
+          lines,
+        },
+      });
+    }
+    case "open_run_workflow":
+      return result({
+        ...file,
+        githubSnapshot: {
+          owner: repository.owner,
+          repo: repository.name,
+          runId: selected.id,
+          attempt: selected.attempt,
+          headSha: selected.headSha,
+          privateDrafts: false,
+        },
+      });
+    case "prepare_run_action": {
+      target = {
+        action: args.action,
+        owner: repository.owner,
+        repo: repository.name,
+        repositoryId: 21,
+        workflowId: 34,
+        ref: "main",
+        headSha: run.headSha,
+        ...(args.action === "rerun"
+          ? { runId: args.runId, attempt: args.attempt }
+          : { inputs: args.inputs }),
+      };
+      return result(
+        {
+          kind: "github-run-action-preview",
+          approvalId,
+          target,
+          expiresAt: new Date(Date.now() + 120000).toISOString(),
+        },
+        { approvalToken: token },
+      );
+    }
+    case "confirm_run_action": {
+      if (!target || args.approvalToken !== token) break;
+      const receipt = result({
+        kind: "github-run-action-receipt",
+        evidence: "github-actions",
+        githubStatus: 201,
+        approvalId,
+        target,
+        status: "accepted",
+        runId: target.runId ?? null,
+        url: run.url,
+        observedAt: new Date().toISOString(),
+        message: "Fixture receipt. No request was sent to GitHub.",
+      });
+      target = undefined;
+      return receipt;
+    }
+  }
+  return {
+    isError: true,
+    content: [
+      { type: "text", text: "This fixture has no result for that operation." },
+    ],
+  };
+}
+const send = (message) =>
+  frame.contentWindow.postMessage(
+    { jsonrpc: "2.0", ...message },
+    location.origin,
+  );
+function layout() {
+  document
+    .querySelector("article")
+    .classList.toggle("expanded", mode === "fullscreen");
+}
+window.addEventListener("message", (e) => {
+  if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+  const { id, method, params } = e.data;
+  if (method === "ui/initialize")
+    return send({
+      id,
+      result: {
+        protocolVersion: params.protocolVersion,
+        hostInfo: { name: "Daggler product demo", version: "1" },
+        hostCapabilities: {
+          message: { text: {} },
+          serverResources: {},
+          experimental: { "openai/message": {}, "openai/resource": {} },
+        },
+        hostContext: {
+          theme: query.get("theme") === "dark" ? "dark" : "light",
+          displayMode: mode,
+          availableDisplayModes: ["inline", "fullscreen"],
+        },
+      },
+    });
+  if (method === "ui/notifications/initialized") {
+    if (scene === "file")
+      return send({
+        method: "ui/notifications/tool-input",
+        params: {
+          arguments: { file: { name: file.path, resourceUri: fileUri } },
+        },
+      });
+    return send({
+      method: "ui/notifications/tool-result",
+      params: result(
+        scene === "checks"
+          ? checks
+          : scene === "history"
+            ? history()
+            : details(scene === "passed" ? passed : run),
+      ),
+    });
+  }
+  if (method === "resources/read")
+    return send({
+      id,
+      result: {
+        contents: [
+          {
+            uri: fileUri,
+            text: source,
+            _meta: {
+              "openai/resource": { etag: String(revision), writable: true },
+            },
+          },
+        ],
+      },
+    });
+  if (method === "openai/resources/write") {
+    if (params.ifMatch !== String(revision))
+      return send({
+        id,
+        result: { outcome: "conflict", etag: String(revision) },
+      });
+    source = params.text;
+    revision++;
+    return send({ id, result: { outcome: "saved", etag: String(revision) } });
+  }
+  if (
+    method === "ui/notifications/size-changed" &&
+    mode === "inline" &&
+    Number.isFinite(params.height)
+  )
+    frame.style.height = Math.max(200, params.height + 6) + "px";
+  if (method === "ui/request-display-mode") {
+    mode = params.mode;
+    frame.style.height = "";
+    layout();
+    return send({ id, result: { mode } });
+  }
+  if (method === "ui/message") {
+    composer.value = params.content[0].text;
+    return send({ id, result: {} });
+  }
+  if (method === "ui/open-link") {
+    feedback.textContent = "Fixture link: " + params.url;
+    return send({ id, result: {} });
+  }
+  if (method === "tools/call")
+    return send({ id, result: readTool(params.name, params.arguments) });
+  if (id !== undefined) send({ id, result: {} });
+});
+layout();
+frame.src = "/widget";

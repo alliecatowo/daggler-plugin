@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daggler · Field explorer</title>
+    <link rel="stylesheet" href="fields.css" />
+    <script defer src="catalog.js"></script>
+    <script defer src="explorer.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="../workbench/index.html">Daggler</a><span>/</span>Field
+        explorer <small>Interactive design study</small>
+      </header>
+      <div class="heading">
+        <div>
+          <h1>Workflow fields</h1>
+          <p>
+            Choose a field to edit its value and see where it belongs in a
+            workflow.
+          </p>
+        </div>
+        <div class="seg" aria-label="Display">
+          <button id="exploreTab" aria-pressed="true">Explorer</button
+          ><button id="sheetTab" aria-pressed="false">Component sheet</button>
+        </div>
+      </div>
+      <section id="explorer">
+        <aside>
+          <label for="search">Find a field</label
+          ><input
+            id="search"
+            type="search"
+            placeholder="Name, YAML key, or scope"
+          /><label for="scope">Scope</label
+          ><select id="scope"></select>
+          <div class="count" id="count"></div>
+          <nav id="results" aria-label="Workflow field catalog"></nav>
+        </aside>
+        <article>
+          <div id="map" aria-label="Semantic node map"></div>
+          <section class="inspect">
+            <div id="path"></div>
+            <h2 id="fieldName"></h2>
+            <p id="hint"></p>
+            <div id="control"></div>
+            <div class="preview">
+              <div class="code-head">
+                <b>YAML fragment</b><button id="reset">Reset field</button>
+              </div>
+              <pre id="yaml" aria-label="Generated YAML fragment"></pre>
+            </div>
+          </section>
+        </article>
+      </section>
+      <section id="sheet" hidden>
+        <div class="sheet-intro">
+          <h2>Field controls</h2>
+          <p>Editable specimens from the explorer.</p>
+        </div>
+        <div id="cards"></div>
+      </section>
+      <footer>
+        <div>
+          <strong>Scope</strong> &nbsp; Local field specimens. Edits update the
+          selected example. A full document validator and host integration are
+          outside this study.
+        </div>
+        <div>
+          Daggler’s original <code>WorkflowIR</code> supplies workflow, trigger,
+          job and step identities. Container and service fields extend that
+          model in the inspector.
+        </div>
+        <a
+          href="https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+          >GitHub workflow syntax ↗</a
+        ><a
+          href="https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+          >Event reference ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

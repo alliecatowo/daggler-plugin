@@ -136,7 +136,12 @@ export function createMcpServer({
         source: WORKFLOW_EXAMPLE,
         inspection: inspectWorkflow(WORKFLOW_EXAMPLE),
       },
-      ...(auth && { _meta: { githubAvailable: true } }),
+      ...(auth && {
+        _meta: {
+          githubAvailable: true,
+          privateDraftsAvailable: Boolean(drafts),
+        },
+      }),
     }),
   );
 
@@ -209,6 +214,16 @@ export function createMcpServer({
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
       privateDrafts: Boolean(drafts),
+      sandboxControls: async (authInfo, target, run) => {
+        if (
+          !runActions ||
+          !authInfo?.clientId ||
+          !authInfo.scopes.includes("ci:run")
+        )
+          return;
+        const identity = await auth.githubRunIdentity(authInfo);
+        if (identity) return runActions.controlsForRun(identity, target, run);
+      },
       defaultRepository,
     } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);

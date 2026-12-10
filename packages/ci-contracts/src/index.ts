@@ -98,6 +98,44 @@ export const runListSchema = z.object({
   hasNextPage: z.boolean().optional(),
 });
 
+export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
+export const runActionRefName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("//") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      !/^[a-f\d]{40}$/i.test(ref),
+    "Use the exact configured branch or tag name.",
+  );
+
+export const runActionInputKey = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+  .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
+export const runActionInputValue = z.union([
+  z.string().max(120),
+  z.number().finite(),
+  z.boolean(),
+]);
+export const sandboxControlsSchema = z.object({
+  rerun: z.boolean(),
+  dispatch: z
+    .object({
+      workflowId: githubId,
+      ref: runActionRefName,
+      choices: z.record(
+        runActionInputKey,
+        z.array(runActionInputValue).min(1).max(10),
+      ),
+    })
+    .optional(),
+});
+export type SandboxControls = z.infer<typeof sandboxControlsSchema>;
+
 export const runDetailsSchema = z.object({
   kind: z.literal("github-run"),
   evidence: z.literal("github-actions"),
@@ -105,6 +143,7 @@ export const runDetailsSchema = z.object({
   run: liveRunSchema,
   jobs: z.array(liveJobSchema),
   jobsTruncated: z.boolean(),
+  sandboxControls: sandboxControlsSchema.optional(),
 });
 
 export const jobLogSchema = z.object({
@@ -131,11 +170,28 @@ export const repositoryListSchema = z.object({
   ),
 });
 
+export const commitChecksSchema = z.object({
+  kind: z.literal("github-checks"),
+  repository: repositorySchema,
+  headSha: runActionReviewedSha,
+  checks: z.array(
+    z.object({
+      id: githubId,
+      name: z.string(),
+      app: z.string().nullable(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+});
+
 export const githubViewSchema = z.discriminatedUnion("kind", [
   repositoryListSchema,
   runListSchema,
   runDetailsSchema,
   jobLogSchema,
+  commitChecksSchema,
 ]);
 
 export type GitHubView = z.infer<typeof githubViewSchema>;
@@ -143,29 +199,6 @@ export type LiveRun = z.infer<typeof liveRunSchema>;
 
 export const draftReviewTraceKey = "daggler/reviewTrace";
 
-export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
-export const runActionRefName = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/)
-  .refine(
-    (ref) =>
-      !ref.includes("..") &&
-      !ref.includes("//") &&
-      !ref.endsWith("/") &&
-      !ref.endsWith(".") &&
-      !/^[a-f\d]{40}$/i.test(ref),
-    "Use the exact configured branch or tag name.",
-  );
-
-export const runActionInputKey = z
-  .string()
-  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
-  .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
-export const runActionInputValue = z.union([
-  z.string().max(120),
-  z.number().finite(),
-  z.boolean(),
-]);
 const dispatchInputs = z
   .record(runActionInputKey, runActionInputValue)
   .refine(

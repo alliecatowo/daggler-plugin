@@ -337,11 +337,11 @@ try {
   const app = page.frameLocator('iframe[title="Daggler widget"]');
   const card = app.getByRole("main", { name: "Daggler result" });
   const workspace = app.getByRole("group", { name: "Workflow view" });
-  await card.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await card.getByRole("heading", { name: "ci.yml" }).waitFor();
   assert.equal(await card.getAttribute("data-theme"), "dark");
   assert.equal(await workspace.count(), 0);
 
-  await card.getByRole("button", { name: "Ask ChatGPT" }).click();
+  await card.getByRole("button", { name: "Explain workflow" }).click();
   await card.getByText("Follow-up added to your composer.").waitFor();
   const message = await page.evaluate(
     () => window.requests.find(({ method }) => method === "ui/message")?.params,
@@ -349,7 +349,7 @@ try {
   assert.equal(message._meta["openai/message"].send, false);
   assert.match(message.content[0].text, /example workflow/);
 
-  await card.getByRole("button", { name: "Open workspace" }).click();
+  await card.getByRole("button", { name: "Explore workflow" }).click();
   await workspace.waitFor();
   const displayMode = await page.evaluate(
     () =>
@@ -460,7 +460,7 @@ try {
   await app.locator(".cm-lineNumbers").waitFor();
 
   await page.evaluate(() => window.setDisplayMode("inline"));
-  await card.getByRole("button", { name: "Open workspace" }).waitFor();
+  await card.getByRole("button", { name: "Explore workflow" }).waitFor();
 
   await page.goto(`${url}/?mode=fullscreen&malformed`);
   await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
@@ -568,7 +568,7 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
-    name: "Pull request checks",
+    name: "ci.yml",
   });
   await exampleHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
@@ -596,7 +596,7 @@ try {
   ]);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   await blocks.click();
   await field("env").click();
   const crlfSource = example.source.replaceAll("\n", "\r\n");
@@ -645,7 +645,7 @@ try {
   assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
@@ -959,7 +959,43 @@ try {
     .waitFor();
   await extraName.fill("registry-url");
   await extraValue.fill("https://registry.npmjs.org");
+  await templateForm.getByText("Preview job YAML", { exact: true }).click();
+  const jobPreview = await templateForm
+    .getByLabel("Generated job YAML")
+    .innerText();
+  assert.match(jobPreview, /node_checks:[\s\S]*needs:[\s\S]*build/);
+  assert.match(jobPreview, /registry-url: https:\/\/registry.npmjs.org/);
   await addTemplatedJob.click();
+  const addedTitle = details.getByRole("heading", {
+    name: "node_checks",
+    exact: true,
+  });
+  await addedTitle.waitFor();
+  assert.ok(
+    await addedTitle.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+  );
+  const simulate = app.getByRole("button", { name: "Simulate", exact: true });
+  await simulate.click();
+  const simulation = app.getByRole("region", { name: "Event simulation" });
+  await simulation.getByText("Event matched", { exact: true }).waitFor();
+  await simulation.getByLabel("Assume job failure").selectOption("test");
+  await simulation.getByText("Prerequisite test did not succeed.").waitFor();
+  await simulation
+    .getByRole("button", { name: "Inspect node_checks in graph" })
+    .click();
+  await addedTitle.waitFor();
+  assert.ok(
+    await addedTitle.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+  );
+  await simulate.click();
+  assert.equal(
+    await simulation.getByLabel("Assume job failure").inputValue(),
+    "test",
+  );
   await diff.click();
   const templateDiff = await app
     .getByLabel("Unified workflow diff")
@@ -1034,6 +1070,42 @@ try {
   assert.deepEqual(await toolCalls(), [
     { name: "confirm_workflow_publish", arguments: { approvalToken } },
   ]);
+  await page.goto(url + "/?mode=fullscreen");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  const newWorkflow = app.getByRole("dialog", { name: "New workflow" });
+  await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
+  await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();
+  await newWorkflow.getByLabel("Trigger").selectOption("pull_request");
+  const starterYaml = await newWorkflow
+    .getByLabel("Generated workflow YAML")
+    .innerText();
+  assert.match(starterYaml, /on: pull_request/);
+  assert.match(starterYaml, /lint:[\s\S]*test:/);
+  await newWorkflow.getByRole("button", { name: "Create workflow" }).click();
+  await app.getByRole("heading", { name: "frontend-checks.yml" }).waitFor();
+  await app.getByRole("group", { name: "Inspect Test job" }).click();
+  await app.getByRole("button", { name: "Add step block" }).click();
+  const newBlock = app.getByRole("form", { name: "Add step block" });
+  await newBlock.getByLabel("Step name").fill("Summarize");
+  await newBlock
+    .getByRole("textbox", { name: "Shell command", exact: true })
+    .fill('echo "checks complete"');
+  await newBlock.getByText("Preview step YAML", { exact: true }).click();
+  assert.match(await newBlock.locator("pre").innerText(), /name: Summarize/);
+  await newBlock.getByRole("button", { name: "Insert step" }).click();
+  await app
+    .getByRole("complementary", { name: "Job details" })
+    .getByText("Summarize", { exact: true })
+    .waitFor();
+  await app.getByRole("button", { name: "Diff", exact: true }).click();
+  assert.match(
+    await app.getByLabel("Unified workflow diff").innerText(),
+    /checks complete/,
+  );
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
+  assert.deepEqual(await toolCalls(), []);
+
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
   await page.getByRole("button", { name: "Open YAML" }).waitFor();

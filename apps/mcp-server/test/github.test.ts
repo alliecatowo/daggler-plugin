@@ -368,3 +368,44 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     await mcp.close();
   }
 });
+
+test("checks use the commit of the requested attempt, including external providers", async () => {
+  const { client } = setup((url) =>
+    url.pathname === prefix + "/commits/" + sha + "/check-runs"
+      ? Response.json({
+          total_count: 1,
+          check_runs: [
+            {
+              id: 51,
+              name: "Preview",
+              app: { name: "Preview CI" },
+              status: "completed",
+              conclusion: "success",
+            },
+          ],
+        })
+      : undefined,
+  );
+  const result = await client.getCommitChecks(target);
+  assert.equal(result.headSha, sha);
+  assert.equal(result.checks[0]?.app, "Preview CI");
+});
+
+test("completed successful jobs get bounded logs while the failure-only tool keeps its contract", async () => {
+  const { client } = setup((url) =>
+    url.pathname.endsWith("/attempts/2/jobs")
+      ? Response.json({
+          total_count: 1,
+          jobs: [{ ...job, conclusion: "success" }],
+        })
+      : undefined,
+  );
+  assert.equal(
+    (await client.getJobLog({ ...target, jobId: 999 })).job.conclusion,
+    "success",
+  );
+  await assert.rejects(
+    client.getFailedJobLog({ ...target, jobId: 999 }),
+    /no completed failure/,
+  );
+});

@@ -59,6 +59,8 @@ const retryableGitHubReads = new Set([
   "list_workflow_runs",
   "get_workflow_run",
   "get_failed_job_log",
+  "get_job_log",
+  "get_commit_checks",
   "open_run_workflow",
 ]);
 
@@ -170,6 +172,7 @@ function toolView(
 }
 
 export function useWorkflowHost() {
+  const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
   const requestId = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
     null,
@@ -234,7 +237,9 @@ export function useWorkflowHost() {
       try {
         const result = await app.callServerTool(tool);
         if (!disposed && id === requestId.current)
-          setState(toolView(result, tool));
+          if (result._meta?.privateDraftsAvailable === true)
+            setPrivateDraftsAvailable(true);
+        setState(toolView(result, tool));
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
@@ -316,6 +321,11 @@ export function useWorkflowHost() {
       try {
         history.current = [];
         setInlineDetails(false);
+        if (
+          result._meta?.privateDraftsAvailable === true ||
+          result.structuredContent?.sourceKind === "draft"
+        )
+          setPrivateDraftsAvailable(true);
         setState(toolView(result));
       } catch {
         setState({
@@ -415,6 +425,13 @@ export function useWorkflowHost() {
     }
   }
 
+  function createWorkflow(path: string, source: string) {
+    const document = inspectDocument("provided", path, source);
+    ++requestId.current;
+    history.current.push(state);
+    setState({ kind: "ready", document: { ...document, newFile: true } });
+  }
+
   function openExample() {
     ++requestId.current;
     if (state.kind === "error" && state.retry) history.current.push(state);
@@ -435,6 +452,8 @@ export function useWorkflowHost() {
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;
+      if (result._meta?.privateDraftsAvailable === true)
+        setPrivateDraftsAvailable(true);
       let next = toolView(result, tool);
       if (
         tool.name === "list_repositories" &&
@@ -772,6 +791,8 @@ export function useWorkflowHost() {
     openWorkspace,
     askChatGPT: canAsk ? askChatGPT : undefined,
     openLocalFile: embedded ? undefined : openLocalFile,
+    createWorkflow,
+    privateDraftsAvailable,
     openExample,
     shareSelection,
     editWorkflow,

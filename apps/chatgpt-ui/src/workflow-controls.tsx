@@ -1,5 +1,7 @@
 import {
+  jobYaml,
   workflowStepConversionSchema,
+  type JobDefinition,
   type WorkflowEditCommand,
   type WorkflowEditStep,
   type WorkflowJob,
@@ -17,6 +19,8 @@ import {
   type FormEvent,
 } from "react";
 
+import { jobTemplates } from "./workflow-templates";
+
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];
 
@@ -33,35 +37,6 @@ type JobStepFields = {
   uses: string;
   inputs: JobActionInput[];
 };
-
-const checkout = {
-  type: "uses",
-  uses: "actions/checkout@v7",
-  with: { "persist-credentials": false },
-} satisfies WorkflowEditStep;
-
-const jobTemplates: { id: string; label: string; steps: WorkflowEditStep[] }[] =
-  [
-    {
-      id: "repository-command",
-      label: "Repository command",
-      steps: [checkout, { type: "run", run: "" }],
-    },
-    {
-      id: "node-checks",
-      label: "Node.js checks",
-      steps: [
-        checkout,
-        {
-          type: "uses",
-          uses: "actions/setup-node@v7",
-          with: { "node-version": "24", "package-manager-cache": false },
-        },
-        { type: "run", run: "npm ci" },
-        { type: "run", run: "npm test" },
-      ],
-    },
-  ];
 
 function newStep(step?: WorkflowEditStep): JobStepFields {
   return {
@@ -92,6 +67,10 @@ export function AddJob({
   close: () => void;
 }) {
   const [steps, setSteps] = useState(() => [newStep()]);
+  const [jobId, setJobId] = useState("");
+  const [name, setName] = useState("");
+  const [runner, setRunner] = useState("ubuntu-latest");
+  const [needs, setNeeds] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
@@ -130,12 +109,29 @@ export function AddJob({
     setFeedback(undefined);
   }
 
+  const command: JobDefinition = {
+    type: "job.add",
+    jobId: jobId.trim(),
+    name: name.trim() || undefined,
+    runsOn: runner,
+    needs: prerequisite ? [prerequisite, ...needs] : needs,
+    steps: steps.map(({ kind, run, uses, inputs }) =>
+      kind === "run"
+        ? { type: "run", run }
+        : {
+            type: "uses",
+            uses: uses.trim(),
+            ...(inputs.length && {
+              with: Object.fromEntries(
+                inputs.map(({ name, value }) => [name, value]),
+              ),
+            }),
+          },
+    ),
+  };
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const name = String(data.get("name")).trim();
-    const needs = data.getAll("need").map(String);
-    if (prerequisite) needs.unshift(prerequisite);
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "uses") continue;
       const names = step.inputs.map(({ name }) => name.toLowerCase());
@@ -151,27 +147,8 @@ export function AddJob({
     setFeedback(undefined);
     setSaving(true);
     try {
-      const saved = await commit({
-        type: "job.add",
-        jobId: String(data.get("jobId")).trim(),
-        name: name || undefined,
-        runsOn: String(data.get("runner")),
-        needs,
-        steps: steps.map(({ kind, run, uses, inputs }) =>
-          kind === "run"
-            ? { type: "run", run }
-            : {
-                type: "uses",
-                uses: uses.trim(),
-                ...(inputs.length && {
-                  with: Object.fromEntries(
-                    inputs.map(({ name, value }) => [name, value]),
-                  ),
-                }),
-              },
-        ),
-      });
-      if (saved) close();
+      // A successful add selects the new job and opens its inspector.
+      await commit(command);
     } finally {
       setSaving(false);
     }
@@ -187,6 +164,8 @@ export function AddJob({
       <label>
         Job ID
         <Input
+          value={jobId}
+          onChange={(event) => setJobId(event.currentTarget.value)}
           name="jobId"
           pattern="[A-Za-z_][A-Za-z0-9_\-]*"
           maxLength={100}
@@ -196,11 +175,20 @@ export function AddJob({
       </label>
       <label>
         Display name
-        <Input name="name" maxLength={256} />
+        <Input
+          name="name"
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
+          maxLength={256}
+        />
       </label>
       <label>
         Runner
-        <select name="runner" defaultValue="ubuntu-latest">
+        <select
+          name="runner"
+          value={runner}
+          onChange={(event) => setRunner(event.currentTarget.value)}
+        >
           <option value="ubuntu-latest">Ubuntu</option>
           <option value="macos-latest">macOS</option>
           <option value="windows-latest">Windows</option>
@@ -212,6 +200,14 @@ export function AddJob({
           {optionalNeeds.map(({ id, name }) => (
             <Checkbox
               key={id}
+              checked={needs.includes(id)}
+              onCheckedChange={(checked) =>
+                setNeeds((prior) =>
+                  checked
+                    ? [...prior, id]
+                    : prior.filter((need) => need !== id),
+                )
+              }
               name="need"
               value={id}
               label={name}
@@ -400,6 +396,14 @@ export function AddJob({
           Add step
         </Button>
       </div>
+      <details className="author-preview">
+        <summary>Preview job YAML</summary>
+        {command.jobId ? (
+          <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
+        ) : (
+          <p>Enter a job ID to preview its YAML.</p>
+        )}
+      </details>
       {feedback && <p role="alert">{feedback}</p>}
       <div className="edit-actions">
         <Button type="submit" color="primary" size="sm" disabled={saving}>

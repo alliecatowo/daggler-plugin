@@ -18,6 +18,8 @@ import {
   type BoundRunAction,
   type PrepareRunAction,
   type RunActionReceipt,
+  type LiveRun,
+  type SandboxControls,
 } from "@daggler/ci-contracts";
 import { canonicalInputs, type SandboxRunPolicy } from "./policy.ts";
 import { RunActionStore } from "./store.ts";
@@ -73,7 +75,10 @@ function normalizedRepository(owner: string, repo: string) {
   return { owner: owner.toLowerCase(), repo: repo.toLowerCase() };
 }
 
-function compareRepo(policy: SandboxRunPolicy, input: PrepareRunAction) {
+function compareRepo(
+  policy: SandboxRunPolicy,
+  input: { owner: string; repo: string },
+) {
   return (
     policy.owner.toLowerCase() === input.owner.toLowerCase() &&
     policy.repo.toLowerCase() === input.repo.toLowerCase()
@@ -106,6 +111,52 @@ class SandboxRunActions {
     this.#allowlist = structuredClone(options.allowlist);
     this.#fetch = options.fetch;
     this.#now = options.now ?? Date.now;
+  }
+
+  // Reading a historical attempt never creates an approval. Offer controls only
+  // for a live, push-authorized repository matching this installation's policy.
+  async controlsForRun(
+    identity: Identity,
+    repository: { owner: string; repo: string },
+    run: LiveRun,
+  ): Promise<SandboxControls | undefined> {
+    const candidates = this.#allowlist.filter(
+      (policy) =>
+        compareRepo(policy, repository) &&
+        policy.ref === run.branch &&
+        policy.headSha === run.headSha,
+    );
+    if (!candidates.length) return;
+    const github = new GitHubActions(identity.accessToken, {
+      fetch: this.#fetch,
+    });
+    const live = await github.getSandboxRerunState({
+      ...repository,
+      runId: run.id,
+    });
+    if (
+      live.runId !== run.id ||
+      live.attempt !== run.attempt ||
+      live.sourceRepositoryId !== live.repositoryId
+    )
+      return;
+    const policy = candidates.find(
+      (candidate) =>
+        candidate.workflowId === live.workflowId &&
+        candidate.repositoryId === live.repositoryId &&
+        candidate.ref === live.ref &&
+        candidate.headSha === live.headSha,
+    );
+    if (!policy) return;
+    const rerun = Boolean(policy.rerun && live.status === "completed");
+    const dispatch = policy.dispatch
+      ? {
+          workflowId: policy.workflowId,
+          ref: policy.ref,
+          choices: policy.dispatch.inputs,
+        }
+      : undefined;
+    if (rerun || dispatch) return { rerun, dispatch };
   }
 
   async #resolve(

@@ -1125,9 +1125,9 @@ body {
 /* A recessed work surface with raised, directly manipulable objects. */
 .viewer,
 .inline-card {
-  --canvas: light-dark(#f1f4f2, #171d1c);
-  --accent-ink: light-dark(#205a46, #abdec5);
-  --accent-wash: light-dark(#e0eee6, #243c32);
+  --canvas: light-dark(#f4f4f3, #181819);
+  --accent-ink: var(--color-text);
+  --accent-wash: var(--color-surface-secondary);
   --lift: 0 1px 2px rgb(10 30 20 / 6%), 0 5px 18px -8px rgb(10 30 20 / 20%);
 }
 .viewer-header {
@@ -1234,8 +1234,7 @@ body {
 .inline-card-heading {
   justify-content: space-between;
 }
-.inline-source,
-.job-preview li {
+.inline-source {
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1245,8 +1244,7 @@ body {
 .inline-source {
   color: var(--color-text-secondary);
 }
-.inline-source svg,
-.job-preview svg {
+.inline-source svg {
   width: 15px;
   height: 15px;
   flex: none;
@@ -1254,20 +1252,6 @@ body {
 .inline-card-identity p {
   margin-top: 5px;
   font-size: 12px;
-}
-.job-preview {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.job-preview li {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  border-radius: 9px;
-  background: var(--accent-wash);
-  color: var(--accent-ink);
-  padding: 6px 9px;
 }
 .inline-card-actions {
   border-top: 1px solid var(--color-border-subtle);

@@ -82,3 +82,13 @@ depends = ["check", "browser:smoke"]
 [tasks."verify:staging"]
 description = "Check live staging MCP health, OAuth discovery, and CI events without credentials"
 run = "node scripts/verify-remote-plugin.mjs --events https://daggler-mcp.onrender.com"
+
+[tasks."design:preview"]
+description = "Open the design gallery and real widget with an in-memory demonstration host"
+depends = ["build"]
+run = "node scripts/preview-design.mjs"
+
+[tasks."design:smoke"]
+description = "Exercise investigation, checks, execution review and security lint in the local product demo"
+depends = ["build"]
+run = "node scripts/smoke-design.mjs"

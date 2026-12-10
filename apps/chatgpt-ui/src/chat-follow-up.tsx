@@ -33,11 +33,13 @@ export function contextualPrompt(
 export function AskChatGPTAction({
   prompt,
   onAsk,
+  label = "Ask ChatGPT",
   iconOnly = false,
   disabled = false,
 }: {
   prompt: string;
   onAsk: (prompt: string) => Promise<string>;
+  label?: string;
   iconOnly?: boolean;
   disabled?: boolean;
 }) {
@@ -63,7 +65,7 @@ export function AskChatGPTAction({
       variant="ghost"
       size="sm"
       uniform={iconOnly}
-      aria-label="Ask ChatGPT"
+      aria-label={label}
       loading={pending}
       inert={false}
       disabled={disabled}
@@ -72,13 +74,13 @@ export function AskChatGPTAction({
       onClick={() => void ask()}
     >
       <Chat aria-hidden="true" />
-      {!iconOnly && "Ask ChatGPT"}
+      {!iconOnly && label}
     </Button>
   );
   return (
     <>
       {iconOnly ? (
-        <Tooltip compact content="Ask ChatGPT" side="bottom">
+        <Tooltip compact content={label} side="bottom">
           {button}
         </Tooltip>
       ) : (
