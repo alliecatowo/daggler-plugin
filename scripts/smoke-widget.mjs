@@ -1204,6 +1204,33 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+
+  await page.setViewportSize({ width: 425, height: 820 });
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open YAML", exact: true }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles({
+    name: "release.yml",
+    mimeType: "text/yaml",
+    buffer: Buffer.from(
+      example.source.replace("Pull request checks", "Release checks"),
+    ),
+  });
+  const title = page.getByRole("heading", {
+    name: "Release checks",
+    exact: true,
+  });
+  await title.waitFor();
+  assert.ok(
+    await title.evaluate((node) => node.clientWidth >= node.scrollWidth),
+  );
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    425,
+  );
+  await page.getByRole("button", { name: "YAML", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+
   assert.deepEqual(errors, []);
   console.log(
     "Verified native entrypoints, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",
