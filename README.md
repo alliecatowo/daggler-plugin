@@ -2,7 +2,7 @@
 
 Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
 
-[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
+[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [Platform capability inventory](docs/platform-capabilities.md) · [Dot and CI watches](docs/dot-ci.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
 
 ## Start developing
 
@@ -27,7 +27,7 @@ Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP se
 | `mise run check`                       | Run the full pull request check locally                 |
 | `mise run plugin:pack`                 | Build the local plugin directory and `dist/daggler.zip` |
 
-The packing task uses Node 24 and the system `zip` command.
+The packing task uses Node 24 and the system `zip` command. To reproduce the credential-free widget smoke check from GitHub Actions, run `mise run browser:install` once, then `mise run browser:smoke`.
 
 ## Open the plugin
 

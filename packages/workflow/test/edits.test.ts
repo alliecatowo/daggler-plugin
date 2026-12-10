@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { applyPatch } from "diff";
 import { parseDocument } from "yaml";
-import { applyWorkflowEdit, type WorkflowEditCommand } from "../src/index.ts";
+import {
+  applyWorkflowEdit,
+  inspectWorkflow,
+  previewWorkflowRepair,
+  type WorkflowEditCommand,
+} from "../src/index.ts";
 
 const base = `# Keep release notes
 name: "Build and test"
@@ -103,6 +108,14 @@ test("updates dependency shapes without deleting inline or standalone comments",
   assert.ok(scalar.ok);
   assert.equal(scalar.source, base.replace("needs: build", "needs: []"));
   assert.deepEqual(scalar.inspection.edges, []);
+
+  const flow = base.replace("needs: build", "needs: [missing, build]");
+  const first = edit(
+    [{ type: "job.removeNeed", jobId: "test", need: "missing" }],
+    flow,
+  );
+  assert.ok(first.ok);
+  assert.equal(first.source, flow.replace("[missing, build]", "[build]"));
 
   const block = base.replace(
     "needs: build # documented edge",
@@ -259,4 +272,93 @@ test("updates a command or action in place without touching neighboring YAML", (
     "echo hello\necho world",
   );
   assert.equal(applyPatch(source, result.diff), result.source);
+});
+
+test("previews an unknown prerequisite and a self-dependency without changing neighboring YAML or clearing other findings", () => {
+  const source = base
+    .replace(
+      "needs: build # documented edge",
+      "needs: [build, missing, test] # documented edge",
+    )
+    .replace(
+      "# This belongs to env",
+      [
+        "  other:",
+        "    needs: unknown # unrelated finding",
+        "    uses: ./.github/workflows/other.yml",
+        "  cycle_one:",
+        "    needs: cycle_two",
+        "    uses: ./.github/workflows/one.yml",
+        "  cycle_two:",
+        "    needs: cycle_one",
+        "    uses: ./.github/workflows/two.yml",
+        "# This belongs to env",
+      ].join("\n"),
+    );
+  const original = { source, revision: 3, path: ".github/workflows/ci.yml" };
+  const diagnostics = inspectWorkflow(source).diagnostics;
+  const missing = diagnostics.find(({ repair }) => repair?.need === "missing");
+  assert.ok(missing);
+  assert.deepEqual(missing.repair, {
+    type: "job.removeNeed",
+    jobId: "test",
+    need: "missing",
+  });
+
+  const beforeFix = previewWorkflowRepair(original, missing);
+  assert.ok(beforeFix);
+  assert.equal(beforeFix.revision, 3);
+  assert.equal(original.source, source);
+  const repaired = applyPatch(source, beforeFix.diff);
+  assert.equal(repaired, source.replace(", missing,", ","));
+  assert.ok(typeof repaired === "string");
+
+  const remaining = inspectWorkflow(repaired).diagnostics;
+  assert.deepEqual(
+    remaining.map(({ code }) => code),
+    ["NEEDS_SELF", "NEEDS_UNKNOWN", "NEEDS_CYCLE"],
+  );
+  assert.equal(
+    previewWorkflowRepair({ ...original, source: repaired }, missing),
+    undefined,
+  );
+  const self = remaining.find(({ code }) => code === "NEEDS_SELF");
+  assert.ok(self);
+  const selfFix = previewWorkflowRepair(
+    { ...original, source: repaired, revision: 4 },
+    self,
+  );
+  assert.ok(selfFix);
+  assert.deepEqual(selfFix.command, {
+    type: "job.removeNeed",
+    jobId: "test",
+    need: "test",
+  });
+  assert.equal(selfFix.revision, 4);
+  const fixed = applyPatch(repaired, selfFix.diff);
+  assert.equal(fixed, source.replace(", missing, test", ""));
+  assert.ok(typeof fixed === "string");
+  assert.deepEqual(
+    inspectWorkflow(fixed).diagnostics.map(({ code }) => code),
+    ["NEEDS_UNKNOWN", "NEEDS_CYCLE"],
+  );
+  assert.equal(
+    previewWorkflowRepair(original, {
+      ...missing,
+      repair: { ...beforeFix.command, need: "build" },
+    }),
+    undefined,
+  );
+});
+
+test("withholds a preview when the source-preserving engine cannot remove the selected prerequisite", () => {
+  const source = base.replace("needs: build", "needs: [missing, missing]");
+  const diagnostic = inspectWorkflow(source).diagnostics.find(
+    ({ code }) => code === "NEEDS_UNKNOWN",
+  );
+  assert.ok(diagnostic?.repair);
+  assert.equal(
+    previewWorkflowRepair({ source, revision: 0 }, diagnostic),
+    undefined,
+  );
 });

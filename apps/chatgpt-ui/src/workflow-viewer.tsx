@@ -8,10 +8,13 @@ import {
   ShieldCheck,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useRef, useState } from "react";
+import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
+import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
+import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
@@ -172,27 +175,7 @@ function WorkflowContent({
       )}
       {view === "diff" &&
         (document.diff ? (
-          <pre
-            className="source-view review-diff"
-            tabIndex={0}
-            aria-label="Unified workflow diff"
-          >
-            {document.diff.split("\n").map((line, index) => (
-              <span
-                key={index}
-                data-change={
-                  line[0] === "+"
-                    ? "added"
-                    : line[0] === "-"
-                      ? "removed"
-                      : undefined
-                }
-              >
-                {line}
-                {"\n"}
-              </span>
-            ))}
-          </pre>
+          <WorkflowDiff diff={document.diff} />
         ) : (
           <p className="viewer-message">This revision has no source changes.</p>
         ))}
@@ -361,33 +344,16 @@ function WorkflowContent({
         )}
       </div>
 
-      <footer className="diagnostics">
-        <h2>
-          Diagnostics <span>{diagnostics.length}</span>
-        </h2>
-        {diagnostics.length ? (
-          <ul>
-            {diagnostics.map((diagnostic, index) => (
-              <li key={index}>
-                <strong data-severity={diagnostic.severity}>
-                  {diagnostic.severity}
-                </strong>
-                <div>
-                  {diagnostic.message} <code>{diagnostic.code}</code>
-                  {diagnostic.line && (
-                    <small>
-                      Line {diagnostic.line}
-                      {diagnostic.column ? `, column ${diagnostic.column}` : ""}
-                    </small>
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No diagnostics from static analysis.</p>
-        )}
-      </footer>
+      <WorkflowDiagnostics
+        document={document}
+        apply={async (command, expectedRevision) => {
+          if (document.revision !== expectedRevision) {
+            setFeedback("The workflow changed. Open the fix again.");
+            return;
+          }
+          if (await commit(command)) setView("diff");
+        }}
+      />
     </>
   );
 }
@@ -396,6 +362,10 @@ export function WorkflowViewer() {
   const {
     state,
     theme,
+    showInlineCard,
+    nativeWorkspace,
+    openWorkspace,
+    askChatGPT,
     openLocalFile,
     openExample,
     shareSelection,
@@ -415,13 +385,40 @@ export function WorkflowViewer() {
     : undefined;
   const github = state.kind === "github" ? state.view : null;
   const runAction = state.kind === "run-action" ? state.view : null;
+  const workspacePrompt = nativeWorkspace
+    ? contextualPrompt(document, github)
+    : undefined;
+
+  useEffect(() => {
+    // SDK tooltips render through a portal outside the viewer surface.
+    const root = window.document.documentElement;
+    root.dataset.theme = theme;
+    return () => {
+      delete root.dataset.theme;
+    };
+  }, [theme]);
 
   useEffect(() => {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
+  if (showInlineCard && state.kind !== "run-action") {
+    return (
+      <InlineCard
+        result={state}
+        theme={theme}
+        onOpen={openWorkspace}
+        onAsk={askChatGPT}
+      />
+    );
+  }
+
   return (
-    <main className="viewer" data-theme={theme}>
+    <main
+      className="viewer"
+      data-theme={theme}
+      data-fullscreen={nativeWorkspace}
+    >
       <header className="viewer-header">
         <div className="workflow-identity">
           <div className="workflow-icon">
@@ -518,6 +515,14 @@ export function WorkflowViewer() {
             >
               <FolderOpen aria-hidden="true" /> Open YAML
             </Button>
+          )}
+          {workspacePrompt && askChatGPT && (
+            <AskChatGPTAction
+              key={workspacePrompt}
+              prompt={workspacePrompt}
+              onAsk={askChatGPT}
+              iconOnly
+            />
           )}
           <input
             ref={picker}
