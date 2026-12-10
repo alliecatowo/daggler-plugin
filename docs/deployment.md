@@ -6,15 +6,16 @@ The current staging origin is `https://daggler-mcp.onrender.com`. The hosted MCP
 
 Use a Render Node web service with the repository root as the build directory, Node matching `mise.toml`, build command `pnpm install --frozen-lockfile && pnpm -r build`, and start command `pnpm --filter @daggler/mcp-server start`. Set the health check path to `/healthz`. The hosted server uses Render's assigned `PORT`.
 
-| Variable                        | Value                                                                                                                               |
-| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `DAGGLER_PUBLIC_URL`            | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                       |
-| `DAGGLER_GITHUB_CLIENT_ID`      | Client ID of the Daggler GitHub App.                                                                                                |
-| `DAGGLER_GITHUB_CLIENT_SECRET`  | GitHub App client secret, stored as a Render secret environment variable.                                                           |
-| `DAGGLER_AUTH_DB`               | Server-only SQLite path. With a disk mounted at `/var/data`, use `/var/data/daggler.sqlite`.                                        |
-| `DAGGLER_GITHUB_WEBHOOK_SECRET` | GitHub App webhook signature secret. Set it to enable GitHub ingress and MCP Events.                                                |
-| `DAGGLER_AUTH_KEY`              | A stable 32-byte base64url encryption key, stored as a separate Render secret. Keep this key paired with the database for recovery. |
-| `DAGGLER_OAUTH_REDIRECT_URIS`   | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                            |
+| Variable                        | Value                                                                                                                                        |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DAGGLER_PUBLIC_URL`            | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                                |
+| `DAGGLER_GITHUB_CLIENT_ID`      | Client ID of the Daggler GitHub App.                                                                                                         |
+| `DAGGLER_GITHUB_CLIENT_SECRET`  | GitHub App client secret, stored as a Render secret environment variable.                                                                    |
+| `DAGGLER_AUTH_DB`               | Server-only SQLite path. With a disk mounted at `/var/data`, use `/var/data/daggler.sqlite`.                                                 |
+| `DAGGLER_GITHUB_WEBHOOK_SECRET` | GitHub App webhook signature secret. Set it to enable GitHub ingress and MCP Events.                                                         |
+| `DAGGLER_AUTH_KEY`              | A stable 32-byte base64url encryption key, stored as a separate Render secret. Keep this key paired with the database for recovery.          |
+| `DAGGLER_OAUTH_REDIRECT_URIS`   | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                                     |
+| `DAGGLER_EVENT_CALLBACK_HOSTS`  | Optional comma-separated exact HTTPS callback hostnames. The defaults include OpenAI’s native event receiver at `connectors.api.openai.com`. |
 
 For the anonymous preview, configure the origin and leave all four OAuth credential and storage variables unset. Enable them together when the GitHub App is ready.
 
