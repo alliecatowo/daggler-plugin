@@ -380,6 +380,35 @@ export function useWorkflowHost() {
     }
   }
 
+  async function refreshDraft(document: WorkflowDocument) {
+    const host = activeHost.current;
+    if (!host) return "Open this private draft in the connected host.";
+    if (editInFlight.current)
+      return "A draft operation is already in progress.";
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const response = await host.app.callServerTool({
+        name: "get_workflow_draft",
+        arguments: { draftId: document.documentId },
+      });
+      const next = toolView(response);
+      if (next.kind === "error") return next.message;
+      if (
+        next.kind !== "ready" ||
+        next.document.sourceKind !== "draft" ||
+        next.document.documentId !== document.documentId
+      ) {
+        return "The host did not return this draft.";
+      }
+      if (id === requestId.current) setState(next);
+    } catch {
+      return "The draft could not be refreshed.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
   async function saveHostFile(document: WorkflowDocument) {
     const resources = activeHost.current?.extensions.resources;
     const file = document.hostFile;
@@ -453,6 +482,7 @@ export function useWorkflowHost() {
     openExample,
     shareSelection,
     editWorkflow,
+    refreshDraft,
     saveHostFile,
     openGitHubTool,
     openGitHubLink,

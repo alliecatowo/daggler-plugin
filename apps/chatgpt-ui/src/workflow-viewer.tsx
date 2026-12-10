@@ -22,7 +22,7 @@ type DocumentViewProps = {
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onSave: () => Promise<string>;
-  refreshDraft: () => void;
+  refreshDraft: () => Promise<string | undefined>;
 };
 
 function WorkflowContent({
@@ -108,7 +108,7 @@ function WorkflowContent({
               color="secondary"
               variant="ghost"
               size="sm"
-              onClick={refreshDraft}
+              onClick={() => void refreshDraft().then(setFeedback)}
             >
               Refresh revision
             </Button>
@@ -397,6 +397,7 @@ export function WorkflowViewer() {
     openExample,
     shareSelection,
     editWorkflow,
+    refreshDraft,
     saveHostFile,
     openGitHubTool,
     openGitHubLink,
@@ -522,11 +523,7 @@ export function WorkflowViewer() {
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onSave={() => saveHostFile(document)}
-          refreshDraft={() =>
-            void openGitHubTool("get_workflow_draft", {
-              draftId: document.documentId,
-            })
-          }
+          refreshDraft={() => refreshDraft(document)}
         />
       )}
     </main>
