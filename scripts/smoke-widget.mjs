@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
+import { createWorkflowDiff } from "../packages/workflow/dist/index.js";
 import { WORKFLOW_EXAMPLE } from "../packages/workflow/dist/example.js";
 
 const widget = await readFile(
@@ -14,6 +15,29 @@ const example = {
   path: ".github/workflows/ci.yml",
   source: WORKFLOW_EXAMPLE,
 };
+
+const draftId = "83b6eb10-42da-4712-8be5-ff781abf1174";
+const draftBase = example.source.replace(
+  "        run: echo 'Checking formatting'",
+  "        env: {MODE: fixture}",
+);
+const draftSources = [
+  draftBase,
+  draftBase.replace("runs-on: ubuntu-latest", "runs-on: macos-latest"),
+];
+draftSources.push(
+  draftSources[1].replace("echo 'Running tests'", "echo 'Chat edit'"),
+);
+const draftResults = draftSources.map((source, revision) => ({
+  content: [],
+  structuredContent: {
+    sourceKind: "draft",
+    draftId,
+    path: example.path,
+    revision,
+  },
+  _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
+}));
 
 const approvalToken = "A".repeat(43);
 const approvalId = "380bb270-e7b2-4e4b-9493-4dd91fd3b1c6";
@@ -64,6 +88,10 @@ const hostHtml = `<!doctype html>
   const query = new URLSearchParams(location.search);
   const mode = query.get("mode") || "inline";
   const openFile = query.has("file");
+  const openDraft = query.has("draft");
+  const draftResults = ${JSON.stringify(draftResults)};
+  let currentDraft = draftResults[0];
+  window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
   const github = query.has("github");
   const failDefault = query.has("failDefault");
   let failDiscovery = query.has("failDiscovery");
@@ -89,7 +117,7 @@ const hostHtml = `<!doctype html>
           experimental: {"openai/message": {}, ...(openFile && {"openai/resource": {}})}
         },
         hostContext: {
-          theme: "dark",
+          theme: openDraft ? "light" : "dark",
           displayMode: mode,
           availableDisplayModes: ["inline", "fullscreen"]
         }
@@ -101,8 +129,10 @@ const hostHtml = `<!doctype html>
           arguments: {file: {name: fixture.path, resourceUri: fileUri}}
         });
       } else {
-        notify("ui/notifications/tool-result", query.has("approval")
-          ? ${JSON.stringify(approval)}
+        notify("ui/notifications/tool-result", openDraft
+          ? currentDraft
+          : query.has("approval")
+            ? ${JSON.stringify(approval)}
           : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
       }
     }
@@ -118,6 +148,26 @@ const hostHtml = `<!doctype html>
         fileText = params.text;
         etag = "fixture-2";
         send({id, result: {outcome: "saved", etag}});
+      }
+    }
+    if (method === "tools/call" && openDraft) {
+      const args = params.arguments;
+      if (args.draftId !== currentDraft.structuredContent.draftId) return;
+      if (params.name === "get_workflow_draft") send({id, result: currentDraft});
+      if (params.name === "apply_workflow_edit" &&
+          args.commands[0].type === "job.setRunner" &&
+          args.commands[0].jobId === "build" &&
+          args.commands[0].runsOn === "macos-latest") {
+        currentDraft = draftResults[1];
+        send({id, result: currentDraft});
+      }
+      if (params.name === "review_workflow_draft" && args.decision === "accept") {
+        if (args.expectedRevision !== currentDraft.structuredContent.revision) {
+          send({id, result: {isError: true, content: [{type: "text", text: "The draft changed during review. Refresh the diff."}], _meta: {code: "REVISION_CONFLICT"}}});
+        } else {
+          currentDraft.structuredContent.accepted = true;
+          send({id, result: currentDraft});
+        }
       }
     }
     if (method === "tools/call" && params.name === "confirm_run_action") {
@@ -398,6 +448,90 @@ try {
     ),
     false,
   );
+  await page.goto(`${url}/?mode=fullscreen&draft`);
+  const details = app.getByRole("complementary", { name: "Job details" });
+  await app.getByRole("group", { name: "Inspect Build job" }).click();
+  assert.equal(await app.locator("main").getAttribute("data-theme"), "light");
+  await details.getByRole("button", { name: "Edit job" }).click();
+  await details.getByLabel("Runner label").fill("macos-latest");
+  await details.getByRole("button", { name: "Set runner" }).click();
+  await diff.click();
+  const draftReview = app.getByRole("region", { name: "Review draft" });
+  await draftReview.getByText("Base revision 0 · Draft revision 1").waitFor();
+  assert.match(
+    await draftReview.getByLabel("Unified workflow diff").innerText(),
+    /[+].*macos-latest/,
+  );
+  const discard = draftReview.getByRole("button", {
+    name: "Discard",
+    exact: true,
+  });
+  await discard.press("Enter");
+  await discard.press("Tab");
+  const cancelDiscard = draftReview.getByRole("button", {
+    name: "Cancel",
+    exact: true,
+  });
+  assert.equal(
+    await cancelDiscard.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
+  await cancelDiscard.press("Enter");
+  assert.equal(
+    await discard.evaluate((node) => node === node.ownerDocument.activeElement),
+    true,
+  );
+  await app.getByText("STEP_UNRECOGNIZED").waitFor();
+  await app.getByRole("button", { name: /^YAML line / }).press("Enter");
+  const sourceAnchor = app
+    .getByLabel("Workflow YAML")
+    .locator(".source-anchor");
+  assert.match(await sourceAnchor.innerText(), /- name: Check formatting/);
+  assert.equal(
+    await sourceAnchor.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
+  await diff.click();
+
+  await page.evaluate(() => window.applyChatDraftEdit());
+  const accept = draftReview.getByRole("button", { name: "Accept draft" });
+  await accept.press("Enter");
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "The draft changed during review" })
+    .waitFor();
+  assert.equal(await accept.isEnabled(), false);
+  await draftReview.getByRole("button", { name: "Refresh diff" }).click();
+  await draftReview.getByText("Base revision 0 · Draft revision 2").waitFor();
+  assert.match(
+    await draftReview.getByLabel("Unified workflow diff").innerText(),
+    /[+].*Chat edit/,
+  );
+  await accept.press("Enter");
+  await draftReview.getByText("Accepted", { exact: true }).waitFor();
+  await graph.click();
+  await details.getByRole("heading", { name: "Build", exact: true }).waitFor();
+  const reviews = await page.evaluate(() =>
+    window.requests
+      .filter(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "review_workflow_draft",
+      )
+      .map(({ params }) => params.arguments),
+  );
+  assert.deepEqual(
+    reviews,
+    [1, 2].map((expectedRevision) => ({
+      draftId,
+      expectedRevision,
+      decision: "accept",
+    })),
+  );
+
   await page.goto(`${url}/?approval`);
   const approvalReview = app.getByRole("region", {
     name: "Approve sandbox action",
@@ -442,7 +576,7 @@ try {
   await page.getByRole("button", { name: "Open YAML" }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views, default repository navigation, composer drafts, workflow edits, revision-guarded YAML saves, and sandbox approval and receipt.",
+    "Verified native result views, repository navigation, workflow edits, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();

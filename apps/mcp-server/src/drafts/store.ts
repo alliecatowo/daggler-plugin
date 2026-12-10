@@ -24,6 +24,7 @@ export type DraftDocument = {
   source: string;
   inspection: WorkflowInspection;
   diff: string;
+  accepted?: true;
   origin?: RunWorkflowOrigin;
 };
 
@@ -34,6 +35,7 @@ type DraftRow = {
   base: string;
   source: string;
   origin: string | null;
+  accepted: number;
 };
 
 export type DraftEdit = {
@@ -102,6 +104,12 @@ export class WorkflowDraftStore {
         draft_id TEXT PRIMARY KEY REFERENCES workflow_drafts(id),
         origin TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS workflow_draft_acceptances (
+        draft_id TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        PRIMARY KEY(draft_id, revision),
+        FOREIGN KEY(draft_id, revision) REFERENCES workflow_draft_revisions(draft_id, revision)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS workflow_draft_operations (
         draft_id TEXT NOT NULL,
         operation_id TEXT NOT NULL,
@@ -134,11 +142,13 @@ export class WorkflowDraftStore {
     return this.db
       .prepare(
         `
-      SELECT draft.id AS draft_id, draft.path, current.revision, current.source, base.source AS base, github.origin
+      SELECT draft.id AS draft_id, draft.path, current.revision, current.source, base.source AS base, github.origin,
+        review.revision IS NOT NULL AS accepted
       FROM workflow_drafts draft
       JOIN workflow_draft_revisions current ON current.draft_id = draft.id AND current.revision = draft.head_revision
       JOIN workflow_draft_revisions base ON base.draft_id = draft.id AND base.revision = 0
       LEFT JOIN workflow_draft_origins github ON github.draft_id = draft.id
+      LEFT JOIN workflow_draft_acceptances review ON review.draft_id = draft.id AND review.revision = current.revision
       WHERE draft.id = ? AND draft.owner = ?
     `,
       )
@@ -152,6 +162,7 @@ export class WorkflowDraftStore {
     source,
     base,
     origin,
+    accepted,
   }: DraftRow): DraftDocument {
     return {
       id: draft_id,
@@ -160,6 +171,7 @@ export class WorkflowDraftStore {
       source,
       inspection: inspectWorkflow(source),
       diff: createWorkflowDiff(base, source, path),
+      ...(accepted && { accepted: true }),
       ...(origin && {
         origin: runWorkflowOriginSchema.parse(JSON.parse(origin)),
       }),
@@ -216,6 +228,77 @@ export class WorkflowDraftStore {
     } satisfies DraftDocument;
   }
 
+  private appendRevision(row: DraftRow, revision: number, source: string) {
+    this.db
+      .prepare(
+        `INSERT INTO workflow_draft_revisions (draft_id, revision, source)
+         VALUES (?, ?, ?)`,
+      )
+      .run(row.draft_id, revision, source);
+    this.db
+      .prepare("UPDATE workflow_drafts SET head_revision = ? WHERE id = ?")
+      .run(revision, row.draft_id);
+    return { ...row, source, revision, accepted: 0 };
+  }
+
+  review(
+    owner: Owner,
+    {
+      draftId,
+      expectedRevision,
+      decision,
+    }: {
+      draftId: string;
+      expectedRevision: number;
+      decision: "accept" | "discard";
+    },
+  ) {
+    const result = this.transaction(() => {
+      const row = this.snapshot(owner, draftId);
+      if (!row)
+        return {
+          ok: false,
+          code: "NOT_FOUND",
+          message: "Workflow draft not found.",
+        } as const;
+      if (row.revision !== expectedRevision)
+        return {
+          ok: false,
+          code: "REVISION_CONFLICT",
+          message:
+            "The draft changed during review. Refresh the diff before reviewing it again.",
+        } as const;
+      if (row.source === row.base)
+        return {
+          ok: false,
+          code: "NO_CHANGES",
+          message: "This revision matches its base.",
+        } as const;
+      if (decision === "discard") {
+        if (row.accepted)
+          return {
+            ok: false,
+            code: "REVISION_CONFLICT",
+            message:
+              "This draft revision was already accepted. Refresh the diff to see its current review status.",
+          } as const;
+        return {
+          ok: true,
+          row: this.appendRevision(row, row.revision + 1, row.base),
+        } as const;
+      }
+      this.db
+        .prepare(
+          "INSERT OR IGNORE INTO workflow_draft_acceptances (draft_id, revision) VALUES (?, ?)",
+        )
+        .run(row.draft_id, row.revision);
+      return { ok: true, row: { ...row, accepted: 1 } } as const;
+    });
+    return result.ok
+      ? ({ ok: true, document: this.document(result.row) } as const)
+      : result;
+  }
+
   apply(owner: Owner, edit: DraftEdit): DraftEditResult {
     const requestHash = fingerprint(edit);
     const result = this.transaction(() => {
@@ -264,23 +347,9 @@ export class WorkflowDraftStore {
         } as const;
       }
 
-      if (applied.changed) {
-        this.db
-          .prepare(
-            `
-          INSERT INTO workflow_draft_revisions (draft_id, revision, source)
-          VALUES (?, ?, ?)
-        `,
-          )
-          .run(row.draft_id, applied.revision, applied.source);
-        this.db
-          .prepare(
-            `
-          UPDATE workflow_drafts SET head_revision = ? WHERE id = ?
-        `,
-          )
-          .run(applied.revision, row.draft_id);
-      }
+      const next = applied.changed
+        ? this.appendRevision(row, applied.revision, applied.source)
+        : row;
       this.db
         .prepare(
           `
@@ -297,7 +366,7 @@ export class WorkflowDraftStore {
         );
       return {
         ok: true,
-        row: { ...row, source: applied.source, revision: applied.revision },
+        row: next,
         resultingRevision: applied.revision,
         changed: applied.changed,
         replayed: false,

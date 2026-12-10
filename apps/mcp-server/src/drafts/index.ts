@@ -53,6 +53,7 @@ const output = z.object({
   revision,
   inspection: workflowInspectionSchema,
   hasDiff: z.boolean(),
+  accepted: z.literal(true).optional(),
   origin: runWorkflowOriginSchema.optional(),
   view: z.literal("diff").optional(),
   changed: z.boolean().optional(),
@@ -97,6 +98,7 @@ function draftResponse(
       path: document.path,
       inspection: document.inspection,
       hasDiff: Boolean(document.diff),
+      ...(document.accepted && { accepted: true }),
       ...(document.origin && { origin: document.origin }),
       ...operation,
     },
@@ -306,6 +308,38 @@ export function registerDraftTools(
           draft.diff.length > 0
             ? `Showing the cumulative draft diff at revision ${draft.revision}.`
             : "The current draft matches its original source.",
+          { view: "diff" },
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "review_workflow_draft",
+    {
+      title: "Review a private workflow draft",
+      description:
+        "Accept the reviewed private draft revision or restore its original YAML as a new draft revision. This is a Daggler workspace action.",
+      inputSchema: inputId.extend({
+        expectedRevision: revision,
+        decision: z.enum(["accept", "discard"]),
+      }),
+      outputSchema: output,
+      annotations: { ...annotateUpdate, destructiveHint: true },
+      _meta: {
+        ..._meta,
+        ui: { resourceUri: options.workflowResourceUri, visibility: ["app"] },
+      },
+    },
+    (input, { authInfo }) =>
+      withOwner(authInfo, (owner) => {
+        const result = store.review(owner, input);
+        if (!result.ok) return failure(result.code, result.message);
+        return draftResponse(
+          result.document,
+          input.decision === "accept"
+            ? `Accepted private draft revision ${result.document.revision}.`
+            : `Restored the original YAML in draft revision ${result.document.revision}.`,
           { view: "diff" },
         );
       }),
