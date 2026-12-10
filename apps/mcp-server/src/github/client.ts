@@ -1,3 +1,4 @@
+import { hasFailureConclusion } from "@daggler/ci-contracts";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
@@ -16,12 +17,6 @@ const maxInstallations = 100;
 const maxRepoPages = 30;
 const maxJobPages = 3;
 const requestTimeout = 8_000;
-const failedConclusions = new Set([
-  "failure",
-  "startup_failure",
-  "timed_out",
-  "action_required",
-]);
 
 export class GitHubToolError extends Error {}
 
@@ -327,10 +322,7 @@ export class GitHubActions {
       if (!job) continue;
 
       const jobSummary = summarizeJob({ ...target, runId: run.id }, job);
-      if (
-        job.status !== "completed" ||
-        !failedConclusions.has(job.conclusion ?? "")
-      ) {
+      if (job.status !== "completed" || !hasFailureConclusion(job.conclusion)) {
         throw new GitHubToolError(
           "This job has no completed failure to investigate.",
         );
