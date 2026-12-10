@@ -22,6 +22,7 @@ import {
   AskChatGPTAction,
   contextualPrompt,
   failureRepairPrompt,
+  localWorkflowRepairPrompt,
 } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -91,6 +92,7 @@ type DocumentViewProps = {
   onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
   onExport?: () => Promise<string>;
+  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
@@ -115,6 +117,7 @@ function WorkflowContent({
   onResolveFile,
   onCreateFile,
   onExport,
+  onAsk,
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
@@ -172,6 +175,10 @@ function WorkflowContent({
   const diagnostics = lint.report?.result
     ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
     : document.inspection.diagnostics;
+  const localRepairPrompt =
+    onAsk && diagnostics.some(({ severity }) => severity === "error")
+      ? localWorkflowRepairPrompt(document)
+      : undefined;
   const diagnosed = lint.report?.result
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
@@ -439,6 +446,15 @@ function WorkflowContent({
           role="group"
           aria-label="Workflow actions"
         >
+          {localRepairPrompt && onAsk && (
+            <AskChatGPTAction
+              key={localRepairPrompt}
+              label="Fix with GPT"
+              prompt={localRepairPrompt}
+              onAsk={onAsk}
+              sendImmediately
+            />
+          )}
           {document.sourceKind === "draft" && view !== "diff" && (
             <Button
               color="secondary"
@@ -1344,7 +1360,8 @@ export function WorkflowViewer() {
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt =
-    nativeWorkspace && !failureRepairPrompt(github)
+    (nativeWorkspace || document?.hostFile?.uri.startsWith("paired:")) &&
+    !failureRepairPrompt(github)
       ? contextualPrompt(document, github)
       : undefined;
 
@@ -1690,6 +1707,7 @@ export function WorkflowViewer() {
         <WorkflowContent
           key={document.documentId}
           execution={execution}
+          onAsk={askChatGPT}
           onReviewJob={
             execution?.sandboxControls?.rerun && runOrigin
               ? (jobId) =>

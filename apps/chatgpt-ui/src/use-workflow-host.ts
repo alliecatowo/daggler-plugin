@@ -170,7 +170,19 @@ function toolView(
     document.path
   ) {
     const version = pairedFileVersion(result, document.path);
-    if (version) document.hostFile = writableFile(version);
+    if (version) {
+      document.hostFile = writableFile(version);
+      const filePath = result._meta?.filePath;
+      if (typeof filePath === "string" && !/[\r\n\0]/.test(filePath)) {
+        const normalized = filePath.replaceAll("\\", "/");
+        if (
+          (normalized.startsWith("/") || /^[a-z]:\//i.test(normalized)) &&
+          normalized.endsWith("/" + document.path)
+        ) {
+          document.pairedFilePath = filePath;
+        }
+      }
+    }
   }
   return document
     ? {
