@@ -49,6 +49,14 @@ mise exec -- node scripts/pack-remote-plugin.mjs https://daggler-mcp.onrender.co
 
 The complete check verifies the resource URL, issuer, registered endpoint declarations, S256, scope, and the sign-in challenge returned by an anonymous `list_repositories` call. The pack command runs the same checks and derives its mixed-auth/DCR configuration from live discovery. These checks require no credentials and do not register clients or create GitHub resources.
 
+For a deployment with MCP Events enabled, add `--events` to verify public CI event discovery, scoped completion filters, and HTTP OAuth challenges on subscribe and unsubscribe:
+
+```sh
+mise exec -- node scripts/verify-remote-plugin.mjs --events https://daggler-mcp.onrender.com
+```
+
+Use a real signed delivery and the resulting Work or Dot activity to verify execution. The transport check needs no linked GitHub account.
+
 The remote release archive is `dist/daggler-remote.zip`. The anonymous preview archive is `dist/daggler-remote-anonymous.zip`. The local stdio archive remains `dist/daggler.zip`. The hosted archives include the manifests and onboarding skill, while the implementation remains on the remote MCP server. The namespaced auth declaration follows OpenAI's current fixed-URL package documentation. The generic Agent Plugins 1.0.0 MCP JSON Schema does not yet list this namespaced extension. [OpenAI authentication configuration for remote packages](https://developers.openai.com/plugins/build/plugins#configure-mcp-authentication)
 
 ## Verify in ChatGPT
