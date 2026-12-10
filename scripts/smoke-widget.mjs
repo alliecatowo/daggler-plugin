@@ -159,6 +159,8 @@ const hostHtml = `<!doctype html>
   const draftResults = ${JSON.stringify(draftResults)};
   let currentDraft = openScalarDraft ? ${JSON.stringify(scalarDraftInitial)} : draftResults[0];
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
+  let rejectDraftReview = false;
+  window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   const github = query.has("github");
   const failDefault = query.has("failDefault");
   let failDiscovery = query.has("failDiscovery");
@@ -250,6 +252,11 @@ const hostHtml = `<!doctype html>
         send({id, result: currentDraft});
       }
       if (params.name === "review_workflow_draft" && args.decision === "accept") {
+        if (rejectDraftReview) {
+          rejectDraftReview = false;
+          send({id, error: {code: -32601, message: "Internal host diagnostic"}});
+          return;
+        }
         if (args.expectedRevision !== currentDraft.structuredContent.revision) {
           send({id, result: {isError: true, content: [{type: "text", text: "The draft changed during review. Refresh the diff."}], _meta: {code: "REVISION_CONFLICT"}}});
         } else {
@@ -816,8 +823,27 @@ try {
   );
   await diff.click();
 
-  await page.evaluate(() => window.applyChatDraftEdit());
   const accept = draftReview.getByRole("button", { name: "Accept draft" });
+  await page.evaluate(() => window.rejectNextDraftReview());
+  await accept.press("Enter");
+  const bridgeError = app
+    .getByRole("alert")
+    .filter({ hasText: "Refresh the Daggler connection" });
+  await bridgeError.waitFor();
+  const traceId = await page.evaluate(
+    () =>
+      window.requests.find(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "review_workflow_draft",
+      )?.params._meta?.["daggler/reviewTrace"],
+  );
+  assert.match(traceId, /^[0-9a-f-]{36}$/);
+  assert.ok((await bridgeError.innerText()).includes(traceId));
+  assert.ok(
+    !(await bridgeError.innerText()).includes("Internal host diagnostic"),
+  );
+
+  await page.evaluate(() => window.applyChatDraftEdit());
   await accept.press("Enter");
   await app
     .getByRole("alert")
@@ -844,7 +870,7 @@ try {
   );
   assert.deepEqual(
     reviews,
-    [1, 2].map((expectedRevision) => ({
+    [1, 1, 2].map((expectedRevision) => ({
       draftId,
       expectedRevision,
       decision: "accept",

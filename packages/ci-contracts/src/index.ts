@@ -141,6 +141,8 @@ export const githubViewSchema = z.discriminatedUnion("kind", [
 export type GitHubView = z.infer<typeof githubViewSchema>;
 export type LiveRun = z.infer<typeof liveRunSchema>;
 
+export const draftReviewTraceKey = "daggler/reviewTrace";
+
 export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
 export const runActionRefName = z
   .string()
