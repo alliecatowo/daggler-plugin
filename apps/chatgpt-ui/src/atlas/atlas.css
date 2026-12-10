@@ -473,32 +473,36 @@
 }
 .atlas-job-status {
   position: absolute;
-  inset-block-start: 2px;
+  inset-block-start: 3px;
   inset-inline-end: 9px;
-  padding-inline: 6px;
-  border: 1px solid var(--atlas-line);
-  border-radius: var(--radius-full);
-  background: var(--atlas-panel);
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
   color: var(--atlas-muted);
-  font: var(--font-weight-semibold) 11px/1.4 var(--font-sans, system-ui);
-  white-space: nowrap;
+}
+.atlas-job-status svg {
+  width: 13px;
+  height: 13px;
 }
 .atlas-job-status[data-tone="success"],
 .atlas-step-progress [data-outcome="success"] {
   color: var(--atlas-accent);
+}
+.atlas-step-progress [data-outcome="success"] {
   border-color: color-mix(in srgb, var(--atlas-accent) 35%, var(--atlas-line));
   background: var(--atlas-tint);
 }
 .atlas-job-status[data-tone="failure"],
 .atlas-step-progress [data-outcome="failure"] {
   color: light-dark(#9b3c31, #f0ad9f);
+}
+.atlas-step-progress [data-outcome="failure"] {
   background: light-dark(#fbeae6, #3e2926);
   border-color: light-dark(#e7b7ae, #764e47);
 }
-.atlas-job-status:is([data-tone="pending"], [data-tone="warning"]) {
+.atlas-job-status[data-tone="warning"] {
   color: light-dark(#79601c, #ecd397);
-  background: light-dark(#faf1d9, #483c24);
-  border-color: light-dark(#e8d4a0, #766237);
 }
 .atlas-step-progress {
   display: flex;
