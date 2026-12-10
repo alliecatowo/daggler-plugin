@@ -15,12 +15,9 @@ import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
+import { WorkflowSource } from "./workflow-source";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
-import {
-  WorkflowDiagnostics,
-  WorkflowDiff,
-  WorkflowSource,
-} from "./workflow-diagnostics";
+import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
