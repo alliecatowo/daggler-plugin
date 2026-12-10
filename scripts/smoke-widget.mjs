@@ -186,6 +186,55 @@ try {
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
 
+  const build = app.getByRole("group", { name: "Inspect Build job" });
+  await build.click();
+  const graphRegion = app.locator(".react-flow");
+  await graphRegion.locator(".react-flow__edge").nth(2).waitFor();
+  const originalPosition = await build.evaluate((node) => node.style.transform);
+  const box = await build.boundingBox();
+  assert.ok(box);
+  await graphRegion.evaluate((graph) => {
+    window.dragVisibilityLost = false;
+    window.dragObserver = new MutationObserver(() => {
+      const jobs = [...graph.querySelectorAll(".react-flow__node")];
+      if (
+        jobs.length !== 4 ||
+        jobs.some((node) => getComputedStyle(node).visibility !== "visible") ||
+        graph.querySelectorAll(".react-flow__edge").length !== 3
+      ) {
+        window.dragVisibilityLost = true;
+      }
+    });
+    window.dragObserver.observe(graph, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+  });
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 24, { steps: 12 });
+  await page.mouse.up();
+  assert.equal(
+    await graphRegion.evaluate(() => {
+      window.dragObserver.disconnect();
+      return window.dragVisibilityLost;
+    }),
+    false,
+    "Dragging a job must keep the graph visible",
+  );
+  assert.notEqual(
+    await build.evaluate((node) => node.style.transform),
+    originalPosition,
+  );
+  assert.equal(
+    await workspace.getByRole("button", { name: "Diff", exact: true }).count(),
+    0,
+  );
+
   await page.goto(`${url}/?mode=fullscreen&file`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
@@ -271,7 +320,7 @@ try {
   assert.equal(await card.count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Verified inline cards, composer drafts, fullscreen workflow, revision-guarded YAML saves, and sandbox approval and receipt.",
+    "Verified inline cards, composer drafts, fullscreen workflow, continuous graph rendering, revision-guarded YAML saves, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
