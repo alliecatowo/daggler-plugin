@@ -118,6 +118,7 @@ export const jobLogSchema = z.object({
 
 export const repositoryListSchema = z.object({
   kind: z.literal("github-repositories"),
+  defaultRepositoryUnavailable: z.literal(true).optional(),
   defaultRepository: repositoryInput
     .extend({ repositoryId: githubId })
     .optional(),
