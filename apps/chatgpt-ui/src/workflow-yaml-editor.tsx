@@ -12,6 +12,7 @@ import {
   indentOnInput,
   indentUnit,
   syntaxHighlighting,
+  syntaxTree,
 } from "@codemirror/language";
 import {
   lintGutter,
@@ -127,6 +128,30 @@ export function WorkflowYamlEditor({
   const [feedback, setFeedback] = useState<string>();
   const keyboardHelpId = useId();
   const [issueIndex, setIssueIndex] = useState(0);
+  const [ancestors, setAncestors] = useState<{ line: number; key: string }[]>(
+    [],
+  );
+  const rail = useMemo(() => {
+    const lines = source.split(/\r\n|\r|\n/).length;
+    const marks = new Map<
+      number,
+      { index: number; severity: WorkflowDiagnostic["severity"]; line: number }
+    >();
+    diagnostics.forEach((item, index) => {
+      if (!item.line) return;
+      const position = Math.min(
+        99,
+        Math.round((98 * (item.line - 1)) / Math.max(1, lines - 1)),
+      );
+      if (!marks.has(position) || item.severity === "error")
+        marks.set(position, {
+          index,
+          severity: item.severity,
+          line: item.line,
+        });
+    });
+    return [...marks];
+  }, [source, diagnostics]);
   const currentIndex = Math.min(issueIndex, diagnostics.length - 1);
   const issue = diagnostics[currentIndex];
   const repair = useMemo(
@@ -179,7 +204,9 @@ export function WorkflowYamlEditor({
     });
     view.focus();
     setFeedback(
-      `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
+      repair.command.type === "step.pinAction"
+        ? `Pinned ${repair.command.ref} to the reviewed commit.`
+        : `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
     );
   }
 
@@ -267,7 +294,39 @@ export function WorkflowYamlEditor({
       ],
     });
     editor.current = view;
+    function updateScope() {
+      const { state } = view;
+      const line = state.doc.lineAt(
+        view.lineBlockAtHeight(view.scrollDOM.scrollTop).from,
+      );
+      const position = line.from + (line.text.match(/^\s*/)?.[0].length ?? 0);
+      const scope: { line: number; key: string }[] = [];
+      for (
+        let node = syntaxTree(state).resolveInner(position, 1);
+        node && scope.length < 3;
+        node = node.parent!
+      ) {
+        const key = node.firstChild;
+        if (node.name !== "Pair" || key?.name !== "Key") continue;
+        const parentLine = state.doc.lineAt(key.from).number;
+        if (parentLine < line.number)
+          scope.unshift({
+            line: parentLine,
+            key: state.sliceDoc(key.from, key.to) + ":",
+          });
+      }
+      setAncestors((previous) =>
+        previous.length === scope.length &&
+        previous.every(
+          (item, i) => item.line === scope[i].line && item.key === scope[i].key,
+        )
+          ? previous
+          : scope,
+      );
+    }
+    view.scrollDOM.addEventListener("scroll", updateScope, { passive: true });
     return () => {
+      view.scrollDOM.removeEventListener("scroll", updateScope);
       editor.current = null;
       view.destroy();
     };
@@ -354,7 +413,11 @@ export function WorkflowYamlEditor({
                 variant="outline"
                 size="xs"
                 key={`${revision}:${currentIndex}`}
-                aria-label={`Fix ${issue.code}: remove ${repair.command.need} from ${repair.command.jobId}`}
+                aria-label={
+                  repair.command.type === "step.pinAction"
+                    ? `Fix ${issue.code}: pin ${repair.command.ref} to the reviewed commit`
+                    : `Fix ${issue.code}: remove ${repair.command.need} from ${repair.command.jobId}`
+                }
                 onClick={fixIssue}
               >
                 Fix
@@ -377,7 +440,48 @@ export function WorkflowYamlEditor({
           </div>
         </div>
       )}
-      <div ref={container} />
+      <div className="yaml-code-frame">
+        {ancestors.length > 0 && (
+          <div className="yaml-sticky-scope" aria-label="YAML scope">
+            {ancestors.map((item) => (
+              <button
+                key={item.line}
+                type="button"
+                onClick={() => {
+                  const view = editor.current;
+                  if (!view || item.line > view.state.doc.lines) return;
+                  view.dispatch({
+                    selection: { anchor: view.state.doc.line(item.line).from },
+                    scrollIntoView: true,
+                  });
+                  view.focus();
+                }}
+              >
+                <span>{item.line}</span>
+                {item.key}
+              </button>
+            ))}
+          </div>
+        )}
+        <div ref={container} />
+        {rail.length > 0 && (
+          <div className="yaml-issue-rail" aria-label="Lint overview">
+            {rail.map(([position, mark]) => (
+              <button
+                type="button"
+                key={position}
+                data-severity={mark.severity}
+                style={{ top: position + "%" }}
+                title={mark.severity + " · Line " + mark.line}
+                aria-label={
+                  "Jump to " + mark.severity + " on line " + mark.line
+                }
+                onClick={() => jumpTo(mark.index)}
+              />
+            ))}
+          </div>
+        )}
+      </div>
       <p className="yaml-editor-keyboard-help" id={keyboardHelpId}>
         Press Escape, then Tab to leave the editor.
       </p>

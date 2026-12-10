@@ -39,3 +39,16 @@ export const runOrigin = {
   attempt: 2,
   headSha: "1".repeat(40),
 };
+
+export const repositoryWorkflowOrigin = {
+  owner: "sample",
+  repo: "sandbox",
+  workflowId: 78,
+  expectedRepositoryId: 21,
+  ref: "refs/heads/main",
+  path: ".github/workflows/nightly.yml",
+  headSha: "2".repeat(40),
+};
+
+export const repositoryWorkflowSource =
+  "name: Nightly checks\non: workflow_dispatch\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo nightly\n";

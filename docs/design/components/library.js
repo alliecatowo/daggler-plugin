@@ -73,13 +73,33 @@ const specimens = [
     scene: "failure",
   },
   {
+    id: "execution",
+    title: "Run outcome canvas",
+    file: "workflow-graph.tsx",
+    purpose: "Trace job and step outcomes to the selected GitHub attempt.",
+    check:
+      "Run 89, attempt 2 marks Typecheck and Check types as failed. The Typecheck corner opens job rerun review. The canvas toolbar opens workflow rerun review.",
+    scene: "failure",
+    view: ["Read failed step", "Workflow at this commit", "Graph"],
+  },
+  {
+    id: "file",
+    title: "YAML file editor",
+    file: "workflow-yaml-editor.tsx",
+    purpose: "Review and edit the current workflow source buffer.",
+    check:
+      "The editor opens at ci.yml and links the current lint finding to its source line.",
+    scene: "file",
+    view: "YAML",
+  },
+  {
     id: "canvas",
     title: "Expanded canvas",
     file: "workflow-graph.tsx",
     purpose:
       "Inspect the selected job in context with the remainder of the dependency graph.",
     check:
-      "The same three-job file is shown with Build selected. Compare the outgoing node stem, edge insertion control and step outlines with the previous packaged widget.",
+      "Build is selected. Source lint and unrun step markers are visible on the dependency map.",
     scene: "file",
     view: "Graph",
   },
@@ -111,7 +131,8 @@ async function openFixture(selected, token) {
     load: String(token),
   });
   frame.src = fixture.href;
-  let clickedView = !selected.view;
+  const views = [selected.view].flat().filter(Boolean);
+  let nextView = 0;
   for (let i = 0; i < 100; i++) {
     if (token !== version) return;
     if (frame.contentDocument?.URL !== fixture.href) {
@@ -124,16 +145,16 @@ async function openFixture(selected, token) {
       await delay(80);
       continue;
     }
-    if (!clickedView) {
+    if (nextView < views.length) {
       const button = Array.from(doc.querySelectorAll("button")).find(
-        (el) => el.textContent.trim() === selected.view,
+        (el) => !el.hidden && el.textContent.trim() === views[nextView],
       );
       if (!button) {
         await delay(80);
         continue;
       }
       button.click();
-      clickedView = true;
+      nextView++;
       await delay(80);
       continue;
     }
@@ -154,7 +175,7 @@ async function openFixture(selected, token) {
   }
   status.textContent =
     "The fixture is open. Use its toolbar to select " +
-    (selected.view || "the result") +
+    (views.at(-1) || "the result") +
     ".";
 }
 function render() {

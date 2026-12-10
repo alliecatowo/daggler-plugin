@@ -5,6 +5,7 @@ import {
   runActionInputValue,
   runActionRefName,
   runActionReviewedSha,
+  sandboxPublishPolicySchema,
   type DispatchInputs,
 } from "@daggler/ci-contracts";
 import { z } from "zod";
@@ -19,6 +20,9 @@ const sandboxPolicySchema = repositoryInput
     rerun: z.literal(true).optional(),
     dispatch: z
       .strictObject({
+        published: z
+          .strictObject({ path: sandboxPublishPolicySchema.shape.path })
+          .optional(),
         inputs: z
           .record(
             runActionInputKey,
@@ -57,6 +61,21 @@ export function parseSandboxRunAllowlist(
     );
     if (new Set(keys).size !== keys.length)
       throw new Error("Duplicate sandbox targets.");
+    const publicationKeys = policies.flatMap((policy) =>
+      policy.dispatch?.published
+        ? [
+            JSON.stringify([
+              policy.owner.toLowerCase(),
+              policy.repo.toLowerCase(),
+              policy.ref,
+              policy.headSha,
+              policy.dispatch.published.path,
+            ]),
+          ]
+        : [],
+    );
+    if (new Set(publicationKeys).size !== publicationKeys.length)
+      throw new Error("Duplicate publication dispatch policies.");
     return policies;
   } catch {
     throw new Error(

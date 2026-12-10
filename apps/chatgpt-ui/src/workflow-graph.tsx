@@ -1,5 +1,12 @@
 import { JobNodeCard, StemAction } from "./atlas/job-node";
 import type { WorkflowInspection } from "@daggler/workflow";
+import type { RunWorkflowOrigin } from "@daggler/ci-contracts";
+import {
+  matchingGraphExecution,
+  projectJobEvidence,
+  type GraphExecution,
+  type JobEvidence,
+} from "./workflow-graph-evidence";
 import {
   Branch,
   Expand,
@@ -37,12 +44,14 @@ type WorkflowJob = WorkflowInspection["jobs"][number];
 type JobNode = Node<
   {
     job: WorkflowJob;
+    evidence: JobEvidence;
     selected: boolean;
     vertical?: boolean;
     hasIncoming: boolean;
     hasOutgoing: boolean;
     editable?: boolean;
     onAddDependent?: () => void;
+    onReviewJob?: (jobId: number) => void;
   },
   "job"
 >;
@@ -50,20 +59,27 @@ type JobNode = Node<
 function JobTile({
   data: {
     job,
+    evidence,
     selected,
     vertical,
     hasIncoming,
     hasOutgoing,
     editable,
     onAddDependent,
+    onReviewJob,
   },
 }: NodeProps<JobNode>) {
+  const { rerunJobId } = evidence;
   return (
     <JobNodeCard
       job={job}
+      evidence={evidence}
       selected={selected}
       vertical={vertical}
       onAddDependent={onAddDependent}
+      onReviewJob={
+        onReviewJob && rerunJobId ? () => onReviewJob(rerunJobId) : undefined
+      }
     >
       {(hasIncoming || editable) && (
         <Handle
@@ -127,7 +143,7 @@ export const JOB_DRAG_TYPE = "application/x-daggler-job";
 export type JobPlacement = { jobId: string; position: XYPosition };
 
 function layoutCoordinates(position: XYPosition, vertical: boolean) {
-  return vertical ? { x: position.y / 0.54, y: position.x / 0.88 } : position;
+  return vertical ? { x: position.y / 0.6, y: position.x / 0.88 } : position;
 }
 
 function clientPoint(event: MouseEvent | TouchEvent) {
@@ -209,7 +225,10 @@ function GraphControls({ dragging }: { dragging: boolean }) {
   );
 }
 
-function initialNodes(inspection: WorkflowInspection): JobNode[] {
+function initialNodes(
+  inspection: WorkflowInspection,
+  evidence: ReadonlyMap<string, JobEvidence>,
+): JobNode[] {
   const incoming = new Map(inspection.jobs.map(({ id }) => [id, 0]));
   const outgoing = new Map<string, string[]>();
   const hasIncoming = new Set<string>();
@@ -281,6 +300,7 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
       },
       data: {
         job,
+        evidence: evidence.get(job.id)!,
         selected: false,
         hasIncoming: hasIncoming.has(job.id),
         hasOutgoing: outgoing.has(job.id),
@@ -310,6 +330,11 @@ function readLayout(key?: string): Map<string, XYPosition> {
 
 type WorkflowGraphProps = {
   inspection: WorkflowInspection;
+  source: string;
+  origin?: RunWorkflowOrigin;
+  execution?: GraphExecution;
+  onReviewExecution?: () => void;
+  onReviewJob?: (jobId: number) => void;
   draftId?: string;
   selectedJobId: string | null;
   theme: "dark" | "light";
@@ -325,6 +350,11 @@ type WorkflowGraphProps = {
 
 export function WorkflowGraph({
   inspection,
+  source,
+  origin,
+  execution,
+  onReviewExecution,
+  onReviewJob,
   draftId,
   selectedJobId,
   theme,
@@ -348,7 +378,7 @@ export function WorkflowGraph({
   }, []);
   // Keep one saved layout. A rotated projection gives narrow hosts readable stages.
   const project = (position: XYPosition) =>
-    vertical ? { x: position.y * 0.88, y: position.x * 0.54 } : position;
+    vertical ? { x: position.y * 0.88, y: position.x * 0.6 } : position;
   const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
   const [positions, setPositions] = useState(() => readLayout(layoutKey));
   const [measurements, setMeasurements] = useState(
@@ -365,7 +395,15 @@ export function WorkflowGraph({
       // The graph remains usable when storage is unavailable.
     }
   }, [dragging, layoutKey, positions]);
-  const nodes = useMemo(() => initialNodes(inspection), [inspection]);
+  const exactExecution = matchingGraphExecution(origin, execution);
+  const nodes = useMemo(
+    () =>
+      initialNodes(
+        inspection,
+        projectJobEvidence(source, inspection, exactExecution, Boolean(origin)),
+      ),
+    [source, inspection, exactExecution, origin],
+  );
   const flow = useRef<ReactFlowInstance<JobNode, Dependency> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const connectionStart = useRef<XYPosition | null>(null);
@@ -543,6 +581,7 @@ export function WorkflowGraph({
             ...node.data,
             vertical,
             editable: Boolean(onConnect),
+            onReviewJob,
             onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
             selected: node.id === selectedJobId,
           },
@@ -584,8 +623,25 @@ export function WorkflowGraph({
       >
         <Background gap={12} size={0.8} color="var(--atlas-dot)" />
         <Panel position="top-left" className="graph-label">
-          <Branch aria-hidden="true" /> Dependencies
+          <Branch aria-hidden="true" />{" "}
+          {exactExecution
+            ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
+            : "Dependencies"}
         </Panel>
+        {exactExecution && onReviewExecution && (
+          <Panel position="top-right" className="graph-run-actions">
+            <Button
+              size="sm"
+              color="secondary"
+              variant="outline"
+              onClick={onReviewExecution}
+            >
+              {exactExecution.sandboxControls?.rerun
+                ? "Review rerun"
+                : "View attempt"}
+            </Button>
+          </Panel>
+        )}
         {selectedEdge && onDisconnect && (
           <Panel position="bottom-left">
             <Button

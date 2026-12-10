@@ -770,3 +770,43 @@ test("uses existing workflow validation when a scalar would break a known field"
   assert(!result.ok);
   assert.equal(result.code, "VALIDATION_FAILED");
 });
+
+test("previews and applies a verified exact-release pin without changing neighboring source", () => {
+  const ref = "actions/checkout@v4.2.2";
+  const commit = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683";
+  const source = base
+    .replace(
+      "      - run: |\n          echo 'build'",
+      `      - uses: '${ref}' # preserve note\n      - run: npm ci`,
+    )
+    .replace(
+      '[{run: "pnpm test"}]',
+      '[{uses: actions/checkout@v4}, {run: "pnpm test"}]',
+    )
+    .replaceAll("\n", "\r\n")
+    .trimEnd();
+  const records = inspectWorkflow(source).diagnostics.filter(
+    ({ code }) => code === "SEC_MUTABLE_REF",
+  );
+  assert.equal(records.length, 2);
+  const snapshot = { source, revision: 3, path: ".github/workflows/ci.yml" };
+  const pin = previewWorkflowRepair(snapshot, records[0]);
+  assert.ok(pin);
+  assert.equal(pin.source, source.replace(ref, commit));
+  assert.equal(applyPatch(source, pin.diff), pin.source);
+  assert.equal(previewWorkflowRepair(snapshot, records[1]), undefined);
+  assert.equal(
+    previewWorkflowRepair(
+      { ...snapshot, source: source.replace(ref, "actions/checkout@v4") },
+      records[0],
+    ),
+    undefined,
+  );
+  const wrongTarget = edit(
+    [pin.command],
+    source.replace(ref, "actions/checkout@v4"),
+  );
+  assert.ok(!wrongTarget.ok && wrongTarget.code === "TARGET_NOT_FOUND");
+  const stale = edit([pin.command], source, 2);
+  assert.ok(!stale.ok && stale.code === "REVISION_CONFLICT");
+});

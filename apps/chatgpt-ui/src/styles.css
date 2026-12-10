@@ -1297,3 +1297,66 @@ body {
   border: 1px solid var(--color-border-default);
   max-width: min(28rem, 85vw);
 }
+
+.yaml-code-frame {
+  position: relative;
+}
+.yaml-issue-rail {
+  position: absolute;
+  inset: 4px 0 4px auto;
+  width: 9px;
+  pointer-events: none;
+}
+.yaml-issue-rail button {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 5px;
+  min-height: 5px;
+  padding: 0;
+  border: 0;
+  background: var(--color-text-warning, #bf861b);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.yaml-issue-rail button[data-severity="error"] {
+  background: var(--color-text-danger, #d84946);
+}
+.yaml-issue-rail button:is(:hover, :focus-visible) {
+  width: 14px;
+  height: 8px;
+  z-index: 1;
+}
+.yaml-sticky-scope {
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+  inset: 0 10px auto 0;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-surface);
+  box-shadow: 0 2px 4px #0001;
+}
+.yaml-sticky-scope button {
+  pointer-events: auto;
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: 12px/1.4 var(--font-mono, monospace);
+  background: transparent;
+  border: 0;
+  color: var(--yaml-key);
+}
+.yaml-sticky-scope span {
+  display: inline-block;
+  min-width: 3.5em;
+  padding-right: 0.6em;
+  text-align: right;
+  color: var(--color-text-secondary);
+}
+.yaml-sticky-scope button:nth-child(2) {
+  text-indent: 0.5em;
+}
+.yaml-sticky-scope button:nth-child(3) {
+  text-indent: 1em;
+}

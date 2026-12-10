@@ -203,3 +203,33 @@ export function outlineWorkflowYAML(source: string): {
     return { nodes: [], message: "This YAML is too deeply nested to outline." };
   }
 }
+
+export function workflowJobSourceRanges(source: string) {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return [];
+  const lineCounter = new LineCounter();
+  const document = parseDocument(source, {
+    lineCounter,
+    prettyErrors: false,
+    schema: "core",
+  });
+  if (document.errors.length) return [];
+  const jobs = document.get("jobs", true);
+  if (!isMap(jobs)) return [];
+  return jobs.items.flatMap(({ key, value }) => {
+    if (
+      !isScalar(key) ||
+      typeof key.value !== "string" ||
+      !key.range ||
+      !isMap(value) ||
+      !value.range
+    )
+      return [];
+    return [
+      {
+        id: key.value,
+        start: lineCounter.linePos(key.range[0]),
+        end: lineCounter.linePos(value.range[1]),
+      },
+    ];
+  });
+}

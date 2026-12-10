@@ -24,14 +24,81 @@ export const runInput = repositoryInput.extend({
   attempt: githubId.optional(),
 });
 
+export const runDetailsInputSchema = runInput.extend({
+  workflowId: githubId.optional(),
+  headSha: z
+    .string()
+    .regex(/^[a-f\d]{40}$/i)
+    .optional(),
+});
+
 export const runWorkflowOriginSchema = runInput.extend({
   attempt: githubId,
   headSha: z.string().regex(/^[a-f\d]{40}$/i),
 });
 export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
 
+export const repositoryWorkflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+
+const repositoryWorkflowRef = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^\s~^:?*\[\\]+$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("@{") &&
+      !ref.includes("//") &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      ref
+        .split("/")
+        .every(
+          (segment) => !segment.startsWith(".") && !segment.endsWith(".lock"),
+        ),
+  );
+
+export const repositoryWorkflowInput = repositoryInput.extend({
+  workflowId: githubId,
+  expectedRepositoryId: githubId.optional(),
+  ref: repositoryWorkflowRef.optional(),
+});
+
+export const repositoryWorkflowOriginSchema = repositoryWorkflowInput.extend({
+  expectedRepositoryId: githubId,
+  ref: repositoryWorkflowRef,
+  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+  path: repositoryWorkflowPath,
+});
+
+export type RepositoryWorkflowOrigin = z.infer<
+  typeof repositoryWorkflowOriginSchema
+>;
+
+export const repositoryBranchesInput = repositoryInput.extend({
+  expectedRepositoryId: githubId.optional(),
+  page: z.number().int().min(1).max(50).default(1),
+});
+export const repositoryBranchesSchema = z.object({
+  repository: repositorySchema,
+  expectedRepositoryId: githubId,
+  branches: z.array(
+    z.object({ name: z.string(), headSha: z.string().regex(/^[a-f\d]{40}$/i) }),
+  ),
+  page: z.number().int().positive(),
+  hasNextPage: z.boolean(),
+});
+export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
+
 export const liveRunSchema = z.object({
   id: githubId,
+  runNumber: githubId.optional(),
+  workflowId: githubId.optional(),
+  path: repositoryWorkflowPath.optional(),
   name: z.string(),
   status: z.string(),
   conclusion: z.string().nullable(),
@@ -310,11 +377,14 @@ export const prepareRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    jobId: githubId.optional(),
   }),
   repositoryInput.strict().extend({
     action: z.literal("dispatch"),
     workflowId: githubId,
     ref: runActionRefName,
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs.default({}),
   }),
 ]);
@@ -331,9 +401,12 @@ export const boundRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    job: z.object({ id: githubId, name: z.string().min(1) }).optional(),
   }),
   approvedTarget.extend({
     action: z.literal("dispatch"),
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs,
   }),
 ]);
@@ -357,6 +430,7 @@ export const receiptSchema = z.object({
   target: boundRunActionSchema,
   githubStatus: z.number().int().min(100).max(599).nullable(),
   runId: githubId.nullable(),
+  attempt: githubId.optional(),
   url: z.url(),
   observedAt: z.iso.datetime(),
   message: z.string(),
@@ -395,6 +469,8 @@ export const publishReceiptSchema = z.object({
   status: z.enum(["published", "unknown"]),
   commitSha: runActionReviewedSha,
   url: z.url(),
+  dispatchEligible: z.literal(true).optional(),
+  dispatch: sandboxControlsSchema.shape.dispatch,
 });
 export type PublishPreview = z.infer<typeof publishPreviewSchema>;
 export type PublishReceipt = z.infer<typeof publishReceiptSchema>;

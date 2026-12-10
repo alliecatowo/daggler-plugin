@@ -1,6 +1,7 @@
 import {
   inspectActionRef,
   inspectJobExpressions,
+  inspectWorkflowPolicy,
   workflowInputNames,
   type Report,
 } from "./inspection-rules.ts";
@@ -8,7 +9,11 @@ import { dependencyStages } from "./dependency-stages.ts";
 import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
-export { outlineWorkflowYAML, type YAMLOutlineNode } from "./yaml-outline.ts";
+export {
+  outlineWorkflowYAML,
+  workflowJobSourceRanges,
+  type YAMLOutlineNode,
+} from "./yaml-outline.ts";
 
 import {
   workflowDependencyRepairSchema,
@@ -338,6 +343,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
       });
     }
 
+    inspectWorkflowPolicy(workflow, definitions, trigger, report);
     const edges = collectEdges(definitions, report);
     if (!dependencyStages(jobs, edges)) {
       report("NEEDS_CYCLE", "The job dependencies contain a cycle.", ["jobs"]);

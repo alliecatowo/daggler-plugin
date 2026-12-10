@@ -41,6 +41,14 @@ try {
   await finding.getByText(/unexpected key "banana"/).waitFor();
   await finding.getByRole("button", { name: "Line 6" }).click();
   assert.ok(await app.locator(".cm-lintRange-error").count());
+  await app
+    .getByRole("button", { name: "Jump to error on line 6", exact: true })
+    .click();
+  assert.ok(
+    await buffer.evaluate((node) =>
+      node.contains(node.ownerDocument.activeElement),
+    ),
+  );
   assert.ok(
     revisions.some((r) =>
       r.diagnostics.some(

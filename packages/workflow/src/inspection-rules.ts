@@ -1,4 +1,4 @@
-import type { WorkflowDiagnostic } from "./schema.ts";
+import { workflowActionPinSchema, type WorkflowDiagnostic } from "./schema.ts";
 
 type Path = (string | number)[];
 type Mapping = Map<unknown, unknown>;
@@ -43,11 +43,21 @@ export function inspectActionRef(value: unknown, path: Path, report: Report) {
       path,
     );
   } else if (!/^[a-f0-9]{40}$/i.test(match[1])) {
+    const [root, jobId, list, index, field] = path;
+    const repair =
+      root === "jobs" && list === "steps" && field === "uses"
+        ? workflowActionPinSchema.safeParse({
+            type: "step.pinAction",
+            jobId,
+            index,
+            ref: value,
+          })
+        : undefined;
     report(
       "SEC_MUTABLE_REF",
       "This action or reusable workflow uses a mutable ref. Pin a reviewed commit SHA.",
       path,
-      { severity: "warning" },
+      { severity: "warning", ...(repair?.success && { repair: repair.data }) },
     );
   }
 }
@@ -90,8 +100,232 @@ export function workflowInputNames(trigger: unknown) {
   return names(ids);
 }
 
-const untrustedText =
-  /^github\s*\.\s*(?:head_ref|event\s*\.\s*(?:(?:pull_request|issue)\s*\.\s*(?:title|body)|(?:comment|review)\s*\.\s*body|pull_request\s*\.\s*head\s*\.\s*ref))$/i;
+const untrustedText = new Set([
+  "github.head_ref",
+  "github.event.issue.title",
+  "github.event.issue.body",
+  "github.event.pull_request.title",
+  "github.event.pull_request.body",
+  "github.event.pull_request.head.ref",
+  "github.event.pull_request.head.label",
+  "github.event.pull_request.head.repo.default_branch",
+  "github.event.comment.body",
+  "github.event.review.body",
+  "github.event.review_comment.body",
+  "github.event.discussion.title",
+  "github.event.discussion.body",
+  "github.event.head_commit.message",
+  "github.event.head_commit.author.email",
+  "github.event.head_commit.author.name",
+  "github.event.workflow_run.head_branch",
+  "github.event.workflow_run.display_title",
+  "github.event.workflow_run.head_commit.message",
+  "github.event.workflow_run.head_commit.author.email",
+  "github.event.workflow_run.head_commit.author.name",
+]);
+
+function expressionTokens(body: string) {
+  return body.match(/'(?:''|[^'])*'|[A-Za-z_][\w-]*|[^\s]/g) ?? [];
+}
+
+function staticPath(tokens: string[], start: number) {
+  const parts = [tokens[start].toLowerCase()];
+  let next = start + 1;
+  while (next < tokens.length) {
+    const accessor = tokens[next];
+    const property = tokens[next + 1];
+    if (accessor === "." && /^[a-z_][\w-]*$/i.test(property ?? "")) {
+      parts.push(property.toLowerCase());
+      next += 2;
+    } else if (
+      accessor === "[" &&
+      tokens[next + 2] === "]" &&
+      /^'[a-z_][\w-]*'$/i.test(property ?? "")
+    ) {
+      parts.push(property.slice(1, -1).toLowerCase());
+      next += 3;
+    } else break;
+  }
+  return { parts, end: next };
+}
+
+const privilegedEvents = new Set([
+  "pull_request_target",
+  "workflow_run",
+  "issue_comment",
+  "issues",
+  "discussion",
+  "discussion_comment",
+]);
+const cloudAuthActions = new Set([
+  "aws-actions/configure-aws-credentials",
+  "azure/login",
+  "google-github-actions/auth",
+]);
+const otherOidcConsumers = new Set([
+  "actions/attest",
+  "actions/attest-build-provenance",
+  "actions/attest-sbom",
+  "docker/login-action",
+  "pypa/gh-action-pypi-publish",
+  "rubygems/release-gem",
+]);
+
+function tokenWrites(value: unknown) {
+  const scopes = new Set<string>();
+  if (value === "write-all") scopes.add("*");
+  if (value instanceof Map)
+    for (const [scope, access] of value) {
+      if (access === "write" && typeof scope === "string") scopes.add(scope);
+    }
+  return scopes;
+}
+
+function environmentDeclared(value: unknown) {
+  const name = value instanceof Map ? value.get("name") : value;
+  return typeof name === "string" && !!name.trim();
+}
+
+function hasNamedSecret(value: unknown, condition: boolean) {
+  if (typeof value !== "string") return false;
+  for (const body of expressionBodies(value, condition)) {
+    const tokens = expressionTokens(body);
+    for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i].toLowerCase() !== "secrets" || tokens[i - 1] === ".")
+        continue;
+      const [, name] = staticPath(tokens, i).parts;
+      if (name && name !== "github_token") return true;
+    }
+  }
+  return false;
+}
+
+export function inspectWorkflowPolicy(
+  workflow: Mapping,
+  jobs: ReadonlyMap<string, Mapping>,
+  trigger: unknown,
+  report: Report,
+) {
+  const events = names(
+    trigger instanceof Map
+      ? [...trigger.keys()]
+      : Array.isArray(trigger)
+        ? trigger
+        : [trigger],
+  );
+  const privileged = [...events].some((event) => privilegedEvents.has(event));
+  const prOnly =
+    events.has("pull_request") &&
+    !privileged &&
+    !events.has("push") &&
+    !events.has("release");
+  const warning = { severity: "warning" } as const;
+  let reportedInherited = false;
+
+  function checkSecret(value: unknown, path: Path) {
+    if (
+      hasNamedSecret(value, path.at(-1) === "if") ||
+      (path.at(-1) === "secrets" && value === "inherit")
+    )
+      report(
+        "SEC_SECRET_UNTRUSTED_EVENT",
+        "This field uses a named secret on a workflow with an externally initiated trigger. Review who can reach this job and how it uses the secret.",
+        path,
+        warning,
+      );
+  }
+
+  function checkSecretMap(map: unknown, path: Path) {
+    if (!(map instanceof Map)) return;
+    for (const [key, value] of map) {
+      if (typeof key === "string") checkSecret(value, [...path, key]);
+    }
+  }
+
+  if (privileged) checkSecretMap(workflow.get("env"), ["env"]);
+  const workflowGrants = tokenWrites(workflow.get("permissions"));
+  for (const [id, job] of jobs) {
+    const path = ["jobs", id];
+    const overriding = job.has("permissions");
+    const grants = overriding
+      ? tokenWrites(job.get("permissions"))
+      : workflowGrants;
+    const all = grants.has("*");
+    const permissionPath = overriding
+      ? [...path, "permissions"]
+      : ["permissions"];
+    if (!reportedInherited || overriding) {
+      if (privileged && grants.size)
+        report(
+          "SEC_WRITE_UNTRUSTED_EVENT",
+          "A job can inherit or request write permissions on an externally initiated trigger. Review the trigger, job condition, and required scopes.",
+          permissionPath,
+          warning,
+        );
+      else if (prOnly && (all || grants.has("contents")))
+        report(
+          "SEC_PR_CONTENTS_WRITE",
+          "A pull request workflow requests contents write access. Review whether the write belongs in a separate trusted workflow.",
+          permissionPath,
+          warning,
+        );
+      else if (privileged && !overriding && !workflow.has("permissions"))
+        report(
+          "SEC_PERMISSION_DEFAULT",
+          "A job on an externally initiated trigger inherits token defaults. Declare the permissions the job needs.",
+          ["on"],
+          warning,
+        );
+      if (!overriding) reportedInherited = true;
+    }
+    const steps = job.get("steps");
+    if (privileged) {
+      checkSecretMap(job.get("env"), [...path, "env"]);
+      checkSecretMap(job.get("secrets"), [...path, "secrets"]);
+      checkSecret(job.get("secrets"), [...path, "secrets"]);
+    }
+
+    const hasOidc = all || grants.has("id-token");
+    if (!Array.isArray(steps)) continue;
+    const actionNames = new Set<string>();
+    steps.forEach((step, index) => {
+      if (!(step instanceof Map)) return;
+      const stepPath = [...path, "steps", index];
+      if (privileged) {
+        checkSecret(step.get("if"), [...stepPath, "if"]);
+        checkSecret(step.get("run"), [...stepPath, "run"]);
+        checkSecretMap(step.get("env"), [...stepPath, "env"]);
+        checkSecretMap(step.get("with"), [...stepPath, "with"]);
+      }
+      const uses = step.get("uses");
+      if (typeof uses === "string" && /^[\w.-]+\/[\w.-]+@/.test(uses)) {
+        actionNames.add(uses.split("@", 1)[0].toLowerCase());
+      }
+    });
+    const cloudAuth = [...actionNames].some((action) =>
+      cloudAuthActions.has(action),
+    );
+    if (hasOidc && cloudAuth && !environmentDeclared(job.get("environment")))
+      report(
+        "SEC_CLOUD_ENVIRONMENT",
+        "This job requests OIDC and uses a recognized cloud login action without naming an environment. Review whether it needs deployment controls.",
+        job.has("environment") ? [...path, "environment"] : path,
+        warning,
+      );
+    if (
+      !all &&
+      hasOidc &&
+      !cloudAuth &&
+      ![...actionNames].some((action) => otherOidcConsumers.has(action))
+    )
+      report(
+        "SEC_OIDC_UNRECOGNIZED",
+        "This job requests OIDC and has no recognized token consumer among its direct actions. Keep the permission if the job uses it through a script or custom action.",
+        path,
+        warning,
+      );
+  }
+}
 
 export function inspectJobExpressions(
   jobId: string,
@@ -127,13 +361,18 @@ export function inspectJobExpressions(
       value,
       context === "jobIf" || context === "stepIf",
     )) {
-      if (context === "run" && untrustedText.test(body.trim())) {
+      const tokens = expressionTokens(body);
+      const accessPath = tokens.length ? staticPath(tokens, 0) : null;
+      if (
+        context === "run" &&
+        accessPath?.end === tokens.length &&
+        untrustedText.has(accessPath.parts.join("."))
+      ) {
         warn(
           "SEC_RUN_EVENT_TEXT",
           "This command inserts event text directly into the shell script. Put the text in a step environment variable and quote it in the command.",
         );
       }
-      const tokens = body.match(/'(?:''|[^'])*'|[A-Za-z_][\w-]*|[^\s]/g) ?? [];
       for (let i = 0; i < tokens.length - 1; i++) {
         if (tokens[i - 1] === ".") continue;
         const root = tokens[i].toLowerCase();

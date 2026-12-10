@@ -58,7 +58,8 @@ try {
     .innerText();
   assert.match(source, /timeout-minutes: 14/);
   assert.match(source, /- 26/);
-  await app.getByRole("button", { name: "Simulate", exact: true }).click();
+  await app.getByRole("button", { name: "Run", exact: true }).click();
+  await app.getByRole("button", { name: /^Simulate/ }).click();
   await app.getByRole("region", { name: "Event simulation" }).waitFor();
   await app.getByRole("button", { name: "Fields", exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });

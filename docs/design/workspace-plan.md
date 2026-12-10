@@ -1,6 +1,18 @@
 # Daggler workspace plan and capability matrix
 
-**Review for Skye · December 10, 2026.** The proposed full workspace uses the existing surface atlas and field explorer. The next product decision is how a developer moves from a selected job to a source-preserving edit, then to evidence that the intended revision works. The full workspace and stem interaction described here are planned.
+**Review for Skye · December 10, 2026.** The atlas and field explorer now supply the production workspace components. The table below records the review build. The original design and gap analysis follow it for comparison.
+
+## Review build
+
+| Developer task            | Implemented in PR #37                                                                                                                                                                                                        | Outstanding acceptance                                                                                                            |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Create CI while coding    | Chat or sidebar builder, editable filename, trigger, runner and starter. Create a new paired file, download YAML, or make a shared private draft.                                                                            | Verify discovery from the installed sidebar and the save route on Skye’s checkout (#7, #36).                                      |
+| Modify a dependency graph | Hover/focus a stem, insert between two jobs, place independent jobs, drag/reorder steps and inspect the revision diff. Fields exposes 97 catalog entries with YAML fragments; unsupported shapes retain their source.        | Test touch and keyboard in installed Work. Expand policy rules and field shapes against real workflows (#8, #23, #39, #41, #42).  |
+| Select a workflow         | Local working tree, local branch or cached origin ref; remote catalog by repository and ref, including workflows without runs. Copy the verified SHA into a private draft.                                                   | Check provider scopes, branch pagination, no-run files and host context handoff (#40).                                            |
+| Investigate a failing PR  | Linked context, workflow/run selectors, attempt history, per-job outcomes and step markers, bounded logs, commit checks and inline cards.                                                                                    | Verify identity through sandbox cancellation, matrix ambiguity and installed-host PiP (#34, #43).                                 |
+| Fix the file being edited | CodeMirror YAML, live structural checks, actionlint on the paired stdio buffer, gutter and overview markers, source-linked diagnostics, eligible fixes with undo, revision-aware save and external change recovery.          | Verify native desktop file-tree routing, etag write and one-click repair in an installed host (#36).                              |
+| Run a revision            | Run menu for local act/Docker, eligible GitHub dispatch and event simulation. A historical rerun reviews the original attempt. A published candidate can be dispatched only against its owned receipt and authorized target. | Run Skye’s paired starter, then use an approved sandbox publication to prove the exact resulting SHA (#9, #34, #44).              |
+| Share and release         | Build source, component captures, installer, tests, setup skill and the review Page are linked from PR #37.                                                                                                                  | Skye reviews and tests her install. The remote staging revision and native draft callback require separate checks (#1, #10, #26). |
 
 ## What a developer comes to GPT for
 
@@ -32,7 +44,7 @@ Run `mise exec -- node scripts/verify-linked-draft.mjs` after building to repeat
 
 **Visual reference.** Use the atlas’s compact hierarchy, fine connectors and quiet surfaces, the field explorer’s typed controls and path-to-YAML relationship, and the host’s own typography and theme tokens. Reserve strong status color for actual outcomes and diagnostics. Follow progressive disclosure for advanced fields and keep labels tied to their effects. [Field explorer](fields/index.html) · [Surface atlas](surfaces/index.html) · [GitHub Primer](https://primer.style/product/ui-patterns/progressive-disclosure/) · [OpenAI UI guidance](https://developers.openai.com/plugins/concepts/ui-guidelines)
 
-## Capability matrix
+## Original capability matrix at design review
 
 **Evidence levels.** _Host_ means observed in the named installed host. _Merged_ means present in the plugin repository at `1ef7f0c`. _Branch_ means present in this review checkout. _Study_ means an interactive design or fixture. _Gap_ means the requested result still lacks implementation or proof. A capability can have a different status on each host. The original web/CLI product and this plugin are separate codebases.
 

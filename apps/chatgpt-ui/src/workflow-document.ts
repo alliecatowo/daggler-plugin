@@ -1,5 +1,9 @@
 import {
+  repositoryWorkflowOriginSchema,
   runWorkflowOriginSchema,
+  sandboxControlsSchema,
+  type RepositoryWorkflowOrigin,
+  type SandboxControls,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import {
@@ -8,6 +12,7 @@ import {
   type WorkflowInspection,
 } from "@daggler/workflow";
 
+import { z } from "zod";
 import type { FileVersion } from "./host-workflow-file";
 
 export type DraftDecision = "accept" | "discard";
@@ -24,14 +29,25 @@ export type WorkflowDocument = {
   diff: string;
   newFile?: boolean;
   builder?: boolean;
+  localOrigin?: { ref: string | null; branch: string | null; revision: string };
   externalFile?: FileVersion;
   hostFile?: { uri: string; etag: string };
   initialView?: "source" | "diff" | "fields";
   githubAvailable?: boolean;
   githubSnapshot?: { origin: RunWorkflowOrigin; privateDrafts: boolean };
   origin?: RunWorkflowOrigin;
+  fileOrigin?: RepositoryWorkflowOrigin;
+  fileDrafts?: boolean;
+  dispatch?: SandboxControls["dispatch"];
   inspection: WorkflowInspection;
 };
+
+export function isRepositorySnapshot(document: WorkflowDocument) {
+  return (
+    document.sourceKind === "provided" &&
+    Boolean(document.githubSnapshot || document.fileOrigin)
+  );
+}
 
 export const maxWorkflowBytes = 256 * 1024;
 export const largeFileMessage =
@@ -81,7 +97,28 @@ export function parseToolDocument(result?: Record<string, unknown>) {
   );
   document.builder = result.view === "create";
   document.newFile = result.newFile === true;
+  document.localOrigin = z
+    .object({
+      ref: z.string().nullable(),
+      branch: z.string().nullable(),
+      revision: z.string(),
+    })
+    .safeParse(result.localOrigin).data;
+  if (document.localOrigin) document.initialView = "source";
   const snapshot = result.githubSnapshot;
+  const file = repositoryWorkflowOriginSchema.safeParse(result.fileOrigin);
+  if (
+    result.sourceKind === "provided" &&
+    file.success &&
+    file.data.path === result.path
+  ) {
+    document.fileOrigin = file.data;
+    document.fileDrafts = result.privateDrafts === true;
+    document.dispatch = sandboxControlsSchema.shape.dispatch.safeParse(
+      result.dispatch,
+    ).data;
+    document.initialView = "source";
+  }
   if (result.view === "fields" && document.inspection.kind === "workflow")
     document.initialView = "fields";
   const origin = runWorkflowOriginSchema.safeParse(snapshot);
@@ -121,5 +158,6 @@ export function parseDraftDocument(
     diff: meta.diff,
     initialView: data.view === "diff" ? ("diff" as const) : undefined,
     origin: runWorkflowOriginSchema.safeParse(data.origin).data,
+    fileOrigin: repositoryWorkflowOriginSchema.safeParse(data.fileOrigin).data,
   };
 }

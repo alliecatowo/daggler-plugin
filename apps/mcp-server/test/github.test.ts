@@ -121,6 +121,7 @@ function setup(
         assert.equal(url.searchParams.get("ref"), sha);
         return Response.json({
           type: "file",
+          path: ".github/workflows/ci.yml",
           encoding: "base64",
           content: "bmFtZTogQ0kK",
           size: 9,
@@ -336,6 +337,62 @@ test("loads the workflow YAML at the run’s exact commit", async () => {
   assert.equal(workflow.path, ".github/workflows/ci.yml");
   assert.equal(workflow.source, "name: CI\n");
   assert.equal(workflow.run.headSha, sha);
+});
+
+test("opens a workflow with no runs by workflow ID and resolved ref", async () => {
+  const path = ".github/workflows/nightly.yml";
+  const branch = "refs/heads/feature/checks";
+  let returnedPath = path;
+  const { client, requests } = setup((url) => {
+    if (url.pathname === prefix + "/actions/workflows/45")
+      return Response.json({ id: 45, path, state: "disabled_manually" });
+    if (url.pathname.startsWith(prefix + "/commits/")) {
+      assert.equal(
+        decodeURIComponent(url.pathname.split("/commits/")[1]),
+        branch,
+      );
+      return Response.json({ sha });
+    }
+    if (
+      url.pathname ===
+      prefix + "/contents/.github%2Fworkflows%2Fnightly.yml"
+    ) {
+      assert.equal(url.searchParams.get("ref"), sha);
+      return Response.json({
+        type: "file",
+        path: returnedPath,
+        encoding: "base64",
+        content: "bmFtZTogQ0kK",
+        size: 9,
+      });
+    }
+  });
+  const input = {
+    owner: "Acme",
+    repo: "pipeline",
+    workflowId: 45,
+    expectedRepositoryId: 77,
+    ref: branch,
+  };
+  await assert.rejects(
+    client.getRepositoryWorkflowSource({ ...input, expectedRepositoryId: 98 }),
+    /repository changed/,
+  );
+  assert.equal(requests.filter((url) => url.startsWith(prefix)).length, 0);
+  const file = await client.getRepositoryWorkflowSource(input);
+  assert.deepEqual(file, {
+    source: "name: CI\n",
+    fileOrigin: { ...input, path, headSha: sha },
+  });
+  assert.equal(
+    requests.some((url) => url.includes("/actions/runs")),
+    false,
+  );
+  returnedPath = ".github/workflows/different.yml";
+  await assert.rejects(
+    client.getRepositoryWorkflowSource(input),
+    /requested workflow YAML/,
+  );
 });
 
 test("bounds both the downloaded body and returned excerpt", async () => {

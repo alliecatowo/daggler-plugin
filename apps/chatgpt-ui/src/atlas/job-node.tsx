@@ -1,12 +1,16 @@
 import type { WorkflowJob } from "@daggler/workflow";
 import {
   Branch,
+  Check,
   Code,
   PlusSm12px,
+  Reload,
   Terminal,
+  X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import type { ReactNode } from "react";
 import "./atlas.css";
+import type { JobEvidence } from "../workflow-graph-evidence";
 
 export function StemAction({
   label,
@@ -37,15 +41,19 @@ export function StemAction({
 
 export function JobNodeCard({
   job,
+  evidence,
   selected,
   vertical,
   onAddDependent,
+  onReviewJob,
   children,
 }: {
   job: WorkflowJob;
+  evidence: JobEvidence;
   selected: boolean;
   vertical?: boolean;
   onAddDependent?: () => void;
+  onReviewJob?: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -53,8 +61,46 @@ export function JobNodeCard({
       className="job-tile atlas-job"
       data-selected={selected}
       data-vertical={vertical}
+      data-rerun={Boolean(onReviewJob)}
     >
       {children}
+      <span
+        className="atlas-job-status"
+        data-source={evidence.source}
+        data-tone={evidence.tone}
+        title={
+          evidence.source === "run"
+            ? "GitHub Actions job outcome"
+            : evidence.source === "lint"
+              ? "Source lint finding"
+              : evidence.label === "Unmapped"
+                ? "This attempt does not identify one matching job"
+                : evidence.label === "No result"
+                  ? "Exact GitHub Actions outcomes are unavailable"
+                  : "No GitHub Actions attempt is attached"
+        }
+      >
+        {evidence.label}
+      </span>
+      {onReviewJob && (
+        <button
+          type="button"
+          className="atlas-job-rerun nodrag nopan"
+          aria-label={`Review rerun of ${job.name}`}
+          title={`Review rerun of ${job.name}`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ")
+              event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            onReviewJob();
+          }}
+        >
+          <Reload aria-hidden="true" />
+        </button>
+      )}
       <div className="atlas-node-heading">
         <Branch aria-hidden="true" />
         <strong title={job.name}>{job.name}</strong>
@@ -82,6 +128,40 @@ export function JobNodeCard({
           <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
         )}
       </div>
+      {evidence.steps.length > 0 && (
+        <div
+          className="atlas-step-progress"
+          role="list"
+          aria-label={
+            evidence.source === "run"
+              ? "Step outcomes in this attempt"
+              : "Step progress"
+          }
+        >
+          {evidence.steps.slice(0, 8).map(({ name, outcome, label }, index) => {
+            const Icon = outcome === "success" ? Check : X;
+            return (
+              <span
+                key={index}
+                role="listitem"
+                title={`${name} · ${label}`}
+                aria-label={`${name}: ${label}`}
+                data-outcome={outcome}
+              >
+                {outcome !== "unknown" && <Icon aria-hidden="true" />}
+              </span>
+            );
+          })}
+          {evidence.steps.length > 8 && (
+            <small
+              role="listitem"
+              aria-label={`${evidence.steps.length - 8} more steps`}
+            >
+              +{evidence.steps.length - 8}
+            </small>
+          )}
+        </div>
+      )}
       {onAddDependent && (
         <div className="atlas-outlet" data-vertical={vertical}>
           <StemAction

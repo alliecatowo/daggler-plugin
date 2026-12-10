@@ -175,6 +175,16 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     version: "0.1.0",
   });
   const workflowResourceUri = "ui://daggler/workflow.html";
+  const fileOrigin = {
+    owner: "Acme",
+    repo: "pipeline",
+    expectedRepositoryId: 7,
+    workflowId: 9,
+    ref: "refs/heads/main",
+    headSha: "c".repeat(40),
+    path: ".github/workflows/nightly.yml",
+  };
+  let repositoryReads = 0;
   let githubReads = 0;
   registerDraftTools(server, {
     authorize: async (auth) =>
@@ -183,6 +193,11 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       "https://daggler.example/.well-known/oauth-protected-resource/mcp",
     workflowResourceUri,
     store,
+    githubRepositorySource: async (auth) => {
+      repositoryReads++;
+      assert.equal(auth?.token, "owner");
+      return { fileOrigin, source: WORKFLOW_EXAMPLE };
+    },
     githubRunSource: async (auth, origin) => {
       githubReads++;
       assert.equal(auth?.token, "owner");
@@ -226,10 +241,35 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       /resource_metadata=.*\.well-known/,
     );
 
+    const fromFile = {
+      name: "create_repository_workflow_draft",
+      arguments: fileOrigin,
+    };
+    assert.equal((await client.callTool(fromFile)).isError, true);
+    assert.equal(repositoryReads, 0);
     const fromRun = { name: "create_run_workflow_draft", arguments: runOrigin };
     assert.equal((await client.callTool(fromRun)).isError, true);
     assert.equal(githubReads, 0);
     authInfo = { clientId: "client", token: "owner", scopes: ["ci:read"] };
+    for (const change of [
+      { path: ".github/workflows/moved.yml" },
+      { headSha: "d".repeat(40) },
+    ]) {
+      const staleFile = await client.callTool({
+        ...fromFile,
+        arguments: { ...fileOrigin, ...change },
+      });
+      assert.equal(staleFile._meta?.code, "SOURCE_CHANGED");
+    }
+    const fileDraft = await client.callTool(fromFile);
+    assert.deepEqual(fileDraft.structuredContent?.fileOrigin, fileOrigin);
+    assert.equal(fileDraft.structuredContent?.origin, undefined);
+    const reopenedFile = await client.callTool({
+      name: "get_workflow_draft",
+      arguments: { draftId: fileDraft.structuredContent?.draftId },
+    });
+    assert.deepEqual(reopenedFile.structuredContent?.fileOrigin, fileOrigin);
+    assert.equal(reopenedFile._meta?.source, WORKFLOW_EXAMPLE);
     const stale = await client.callTool({
       ...fromRun,
       arguments: { ...runOrigin, headSha: "a".repeat(40) },
