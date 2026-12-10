@@ -12,6 +12,8 @@ export interface EventFilters {
   workflowId?: number;
   runId?: number;
   attempt?: number;
+  pullRequestNumber?: number;
+  conclusion?: string;
 }
 
 export interface Subscription {
@@ -79,6 +81,8 @@ export class EventStore {
         workflow_id INTEGER,
         run_id INTEGER,
         attempt INTEGER,
+        pull_request_number INTEGER,
+        conclusion TEXT,
         expires INTEGER NOT NULL,
         secret_value BLOB NOT NULL
       ) STRICT;
@@ -110,6 +114,30 @@ export class EventStore {
         ON ci_event_callback_receipts (event_id, user_id);
 
     `);
+    this.#addFilterColumns();
+  }
+
+  #addFilterColumns() {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const columns = this.#db
+        .prepare("PRAGMA table_info(ci_event_subscriptions)")
+        .all();
+      if (!columns.some(({ name }) => name === "pull_request_number")) {
+        this.#db.exec(
+          "ALTER TABLE ci_event_subscriptions ADD COLUMN pull_request_number INTEGER",
+        );
+      }
+      if (!columns.some(({ name }) => name === "conclusion")) {
+        this.#db.exec(
+          "ALTER TABLE ci_event_subscriptions ADD COLUMN conclusion TEXT",
+        );
+      }
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   record(receipt: GitHubReceipt, now: number): boolean {
@@ -175,6 +203,10 @@ export class EventStore {
             AND (workflow_id IS NULL OR workflow_id = ?)
             AND (run_id IS NULL OR run_id = ?)
             AND (attempt IS NULL OR attempt = ?)
+            AND (conclusion IS NULL OR conclusion = ?)
+            AND (pull_request_number IS NULL OR EXISTS (
+              SELECT 1 FROM json_each(?) WHERE value = pull_request_number
+            ))
         `,
           )
           .run(
@@ -186,6 +218,8 @@ export class EventStore {
             workflowId,
             runId,
             attempt,
+            event.data.conclusion,
+            JSON.stringify(event.data.pullRequestNumbers ?? []),
           );
       }
 
@@ -230,8 +264,8 @@ export class EventStore {
       .prepare(
         `
       INSERT INTO ci_event_subscriptions
-        (id, user_id, repo_id, event, workflow_id, run_id, attempt, expires, secret_value)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE
+        (id, user_id, repo_id, event, workflow_id, run_id, attempt, pull_request_number, conclusion, expires, secret_value)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE
         EXISTS (SELECT 1 FROM ci_event_subscriptions WHERE id = ?)
         OR (SELECT count(*) FROM ci_event_subscriptions WHERE user_id = ? AND expires > ?) < ?
       ON CONFLICT(id) DO UPDATE SET
@@ -246,6 +280,8 @@ export class EventStore {
         args.workflowId ?? null,
         args.runId ?? null,
         args.attempt ?? null,
+        args.pullRequestNumber ?? null,
+        args.conclusion ?? null,
         expires,
         value,
         id,

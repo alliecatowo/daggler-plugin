@@ -85,6 +85,25 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   });
   assert.notEqual(validation.isError, true);
   assert.deepEqual(validation.structuredContent, inspection);
+
+  const brokenSource = WORKFLOW_EXAMPLE.replace(
+    "needs: build",
+    "needs: missing",
+  );
+  const broken = await client.callTool({
+    name: "validate_workflow",
+    arguments: { source: brokenSource },
+  });
+  assert.notEqual(broken.isError, true);
+  const brokenInspection = inspectWorkflow(brokenSource);
+  assert.deepEqual(broken.structuredContent, brokenInspection);
+  assert.deepEqual(brokenInspection.diagnostics[0]?.repair, {
+    type: "job.removeNeed",
+    jobId: "test",
+    need: "missing",
+  });
+  const validationTool = tools.find(({ name }) => name === "validate_workflow");
+  assert.match(JSON.stringify(validationTool?.outputSchema), /"repair":\{/);
 });
 
 test("local transport rejects untrusted Host and Origin headers", async (t) => {

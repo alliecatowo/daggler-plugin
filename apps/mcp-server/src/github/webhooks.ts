@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { githubId, repositorySchema } from "@daggler/ci-contracts";
 import { verify } from "@octokit/webhooks-methods";
 import { z } from "zod";
+import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
 
 export const GITHUB_WEBHOOK_PATH = "/webhooks/github";
 const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -33,6 +34,7 @@ const workflowRun = deliverySchema.extend({
     head_sha: githubSha,
     run_started_at: githubDate.nullable().optional(),
     updated_at: githubDate,
+    pull_requests: z.unknown().optional(),
   }),
 });
 
@@ -70,6 +72,7 @@ export const ciEventDataSchema = z.object({
   status: githubStatus,
   conclusion: githubConclusion,
   headSha: githubSha,
+  pullRequestNumbers: z.array(githubId).optional(),
 });
 
 export const ciEventSchema = z.object({
@@ -114,6 +117,7 @@ function normalizeWebhook(
       | "status"
       | "conclusion"
       | "headSha"
+      | "pullRequestNumbers"
     >,
   ): GitHubReceipt {
     const { repository, installation } = payload;
@@ -142,6 +146,10 @@ function normalizeWebhook(
     const payload = workflowRun.parse(source);
     const run = payload.workflow_run;
     const started = payload.action === "in_progress";
+    const pullRequestNumbers = associatedPullRequestNumbers(
+      run.pull_requests,
+      payload.repository.id,
+    );
     return build(
       payload,
       started ? "ci.run.started" : "ci.run.completed",
@@ -154,6 +162,7 @@ function normalizeWebhook(
         status: run.status,
         conclusion: run.conclusion,
         headSha: run.head_sha,
+        ...(pullRequestNumbers.length ? { pullRequestNumbers } : {}),
       },
     );
   }

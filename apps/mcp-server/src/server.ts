@@ -3,7 +3,7 @@ import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
   WORKFLOW_EXAMPLE,
-  type WorkflowInspection,
+  workflowInspectionSchema,
 } from "@daggler/workflow";
 import {
   registerAppResource,
@@ -37,35 +37,6 @@ const readOnly = {
   idempotentHint: true,
   openWorldHint: false,
 };
-
-const inspectionSchema = z.object({
-  kind: z.enum(["workflow", "invalid", "unsupported"]),
-  evidence: z.literal("static"),
-  name: z.string().nullable(),
-  jobs: z.array(
-    z.object({
-      id: z.string(),
-      name: z.string(),
-      runsOn: z.string().nullable(),
-      steps: z.array(
-        z.object({
-          name: z.string(),
-          kind: z.enum(["run", "uses", "unknown"]),
-        }),
-      ),
-    }),
-  ),
-  edges: z.array(z.object({ source: z.string(), target: z.string() })),
-  diagnostics: z.array(
-    z.object({
-      code: z.string(),
-      severity: z.enum(["error", "warning"]),
-      message: z.string(),
-      line: z.number().int().positive().optional(),
-      column: z.number().int().positive().optional(),
-    }),
-  ),
-}) satisfies z.ZodType<WorkflowInspection>;
 
 export function createMcpServer({
   uiFile = defaultUi,
@@ -135,7 +106,7 @@ export function createMcpServer({
         sourceKind: z.literal("example"),
         path: z.string(),
         source: z.string(),
-        inspection: inspectionSchema,
+        inspection: workflowInspectionSchema,
       }),
       annotations: readOnly,
       _meta: {
@@ -200,7 +171,7 @@ export function createMcpServer({
           .max(MAX_WORKFLOW_SOURCE_LENGTH)
           .describe("GitHub Actions workflow YAML text"),
       }),
-      outputSchema: inspectionSchema,
+      outputSchema: workflowInspectionSchema,
       annotations: readOnly,
     },
     async ({ source }) => {
