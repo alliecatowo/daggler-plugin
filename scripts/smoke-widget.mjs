@@ -12,7 +12,10 @@ const widget = await readFile(
 const example = {
   sourceKind: "example",
   path: ".github/workflows/ci.yml",
-  source: WORKFLOW_EXAMPLE,
+  source: WORKFLOW_EXAMPLE.replace(
+    "  lint:",
+    "      - name: Verify build output\n        run: echo 'Verifying output'\n  lint:",
+  ),
 };
 
 const hostHtml = `<!doctype html>
@@ -164,12 +167,55 @@ try {
         ?.params.mode,
   );
   assert.equal(displayMode, "fullscreen");
-  await workspace.getByRole("button", { name: "YAML" }).click();
-  const yamlSource = app.getByLabel("Workflow YAML");
-  await yamlSource.locator(".hljs-attr").first().waitFor();
+  const graph = workspace.getByRole("button", { name: "Graph", exact: true });
+  const blocks = workspace.getByRole("button", { name: "Blocks", exact: true });
+  const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
+  const diff = workspace.getByRole("button", { name: "Diff", exact: true });
+  const inspector = app.getByRole("complementary", { name: "Job details" });
+  const source = app.getByLabel("Workflow YAML");
+  await yaml.click();
+  await source.locator(".hljs-attr").first().waitFor();
+  assert.equal(await source.locator("code").textContent(), example.source);
+
+  await blocks.press("Enter");
+  const jobBlocks = app.getByRole("list", { name: "Workflow jobs" });
+  const build = jobBlocks.getByRole("button", { name: "Build", exact: true });
+  assert.deepEqual(await jobBlocks.getByRole("button").allTextContents(), [
+    "Build",
+    "Lint",
+    "Test",
+    "Verify",
+  ]);
+  assert.deepEqual(
+    await jobBlocks
+      .getByRole("list", { name: "Steps in build" })
+      .getByRole("listitem")
+      .locator("span")
+      .allTextContents(),
+    ["Build the application", "Verify build output"],
+  );
+  await build.press("Enter");
+  assert.equal(await build.getAttribute("aria-pressed"), "true");
+  await inspector
+    .getByRole("heading", { name: "Build", exact: true })
+    .waitFor();
+  await graph.click();
+  await inspector
+    .getByRole("heading", { name: "Build", exact: true })
+    .waitFor();
+  await blocks.click();
+  assert.equal(await build.getAttribute("aria-pressed"), "true");
+  await yaml.click();
+  await source.locator(".hljs-attr").first().waitFor();
+  assert.equal(await source.locator("code").textContent(), example.source);
+  assert.equal(await diff.count(), 0);
   assert.equal(
-    await yamlSource.locator("code").textContent(),
-    WORKFLOW_EXAMPLE,
+    await page.evaluate(() =>
+      window.requests.some(({ method }) =>
+        ["tools/call", "openai/resources/write"].includes(method),
+      ),
+    ),
+    false,
   );
 
   await page.evaluate(() => window.setDisplayMode("inline"));
@@ -269,8 +315,6 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&file`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
-  const graph = workspace.getByRole("button", { name: "Graph", exact: true });
-  const diff = workspace.getByRole("button", { name: "Diff", exact: true });
   const save = app.getByRole("button", { name: "Save file", exact: true });
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
@@ -323,8 +367,8 @@ try {
   await save.click();
   await app.getByText("This revision has no source changes.").waitFor();
 
-  await graph.click();
-  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
+  await blocks.click();
+  await inspector.getByRole("button", { name: "Edit step 1: Step 1" }).click();
   await app.getByLabel("Command", { exact: true }).fill("echo second save");
   await app.getByRole("button", { name: "Save step" }).click();
   await diff.click();
@@ -360,7 +404,7 @@ try {
   await page.getByRole("button", { name: "Open YAML" }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views, default repository navigation, composer drafts, and revision-guarded YAML saves.",
+    "Verified native result views, workflow Blocks, default repository navigation, composer drafts, and revision-guarded YAML saves.",
   );
 } finally {
   await browser?.close();
