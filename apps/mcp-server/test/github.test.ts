@@ -283,6 +283,14 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
       scopedQueries.push(url.searchParams.get("branch") ?? "");
       scopedQueries.push(url.searchParams.get("status") ?? "");
       scopedQueries.push(url.searchParams.get("page") ?? "");
+      return Response.json(
+        { total_count: 60, workflow_runs: [run] },
+        {
+          headers: {
+            link: '<https://api.github.com/example?page=3>; rel="next"',
+          },
+        },
+      );
     }
   });
   const mcp = new McpServer({ name: "daggler-test", version: "1.0.0" });
@@ -343,6 +351,7 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     });
     assert.equal(filtered.isError, undefined);
     assert.deepEqual(scopedQueries, ["main", "failure", "2"]);
+    assert.equal(filtered.structuredContent?.hasNextPage, true);
     assert.deepEqual(filtered.structuredContent?.filters, {
       branch: "main",
       status: "failure",
