@@ -48,7 +48,7 @@ const retryableGitHubReads = new Set([
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView }
+  | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "error"; message: string; retry?: GitHubRequest };
 
@@ -380,7 +380,7 @@ export function useWorkflowHost() {
   async function openGitHubTool(
     name: string,
     args: Record<string, unknown>,
-    retainPrevious = true,
+    { retainPrevious = true }: { retainPrevious?: boolean } = {},
   ) {
     const host = activeHost.current;
     if (!host) return;
@@ -390,7 +390,30 @@ export function useWorkflowHost() {
     setState({ kind: "loading" });
     try {
       const result = await host.app.callServerTool(tool);
-      if (id === requestId.current) setState(toolView(result, tool));
+      if (id !== requestId.current) return;
+      let next = toolView(result, tool);
+      if (
+        tool.name === "list_repositories" &&
+        tool.arguments.includeDefault === true &&
+        next.kind === "github" &&
+        next.view.kind === "github-repositories" &&
+        next.view.defaultRepository
+      ) {
+        const { owner, repo, repositoryId } = next.view.defaultRepository;
+        const runsResult = await host.app
+          .callServerTool({
+            name: "list_workflow_runs",
+            arguments: { owner, repo, expectedRepositoryId: repositoryId },
+          })
+          .catch(() => undefined);
+        if (id !== requestId.current) return;
+        const runs = runsResult && toolView(runsResult);
+        next =
+          runs?.kind === "github" && runs.view.kind === "github-runs"
+            ? runs
+            : { ...next, defaultRepositoryUnavailable: true };
+      }
+      setState(next);
     } catch {
       if (id === requestId.current) {
         setState({

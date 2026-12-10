@@ -64,6 +64,9 @@ const hostHtml = `<!doctype html>
   const query = new URLSearchParams(location.search);
   const mode = query.get("mode") || "inline";
   const openFile = query.has("file");
+  const github = query.has("github");
+  const failDefault = query.has("failDefault");
+  let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
   let fileText = fixture.source;
@@ -100,7 +103,7 @@ const hostHtml = `<!doctype html>
       } else {
         notify("ui/notifications/tool-result", query.has("approval")
           ? ${JSON.stringify(approval)}
-          : {content: [], structuredContent: fixture});
+          : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -122,6 +125,38 @@ const hostHtml = `<!doctype html>
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
+    if (github && method === "tools/call" && params.name === "list_repositories") {
+      if (failDiscovery && params.arguments.includeDefault === true) {
+        failDiscovery = false;
+        send({id, result: {
+          isError: true, content: [{type: "text", text: "GitHub is temporarily unavailable."}]
+        }});
+        return;
+      }
+      const repositories = ["pipeline", "other"].map((name, index) => ({
+        id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
+        url: "https://github.com/Acme/" + name
+      }));
+      const defaultRepository = params.arguments.includeDefault
+        ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
+        : undefined;
+      send({id, result: {
+        content: [], structuredContent: {kind: "github-repositories", repositories, defaultRepository}
+      }});
+    }
+    if (github && method === "tools/call" && params.name === "list_workflow_runs") {
+      if (failDefault && params.arguments.expectedRepositoryId === 70) {
+        send({id, result: {
+          isError: true, content: [{type: "text", text: "This repository is unavailable."}]
+        }});
+        return;
+      }
+      send({id, result: {content: [], structuredContent: {
+        kind: "github-runs", evidence: "github-actions",
+        repository: {owner: params.arguments.owner, name: params.arguments.repo},
+        runs: [], total: 0, page: 1
+      }}});
+    }
   });
 </script>`;
 
@@ -258,6 +293,72 @@ try {
   await workspace.getByRole("button", { name: "Graph", exact: true }).click();
   assert.equal(await buildJob.count(), 0);
 
+  await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
+  const browseGitHub = app.getByRole("button", { name: "Browse GitHub" });
+  await browseGitHub.click();
+  await app
+    .getByRole("alert")
+    .getByText("GitHub is temporarily unavailable.")
+    .waitFor();
+  await app.getByRole("button", { name: "Retry GitHub read" }).click();
+  await app.getByRole("heading", { name: "Acme/pipeline" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await browseGitHub.click();
+  await app.getByRole("heading", { name: "Acme/pipeline" }).waitFor();
+  await app.getByRole("button", { name: "Browse repositories" }).click();
+  const chooseOther = app.getByRole("button", {
+    name: "View runs for Acme/other",
+  });
+  await chooseOther.click();
+  const otherRuns = app.getByRole("heading", { name: "Acme/other" });
+  await otherRuns.waitFor();
+  const githubToolCalls = () =>
+    page.evaluate(() =>
+      window.requests
+        .filter(({ method }) => method === "tools/call")
+        .map(({ params }) => ({
+          name: params.name,
+          arguments: params.arguments,
+        })),
+    );
+  const requestDefault = {
+    name: "list_repositories",
+    arguments: { includeDefault: true },
+  };
+  const openDefault = {
+    name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "pipeline", expectedRepositoryId: 70 },
+  };
+  const openOther = {
+    name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "other" },
+  };
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    requestDefault,
+    openDefault,
+    requestDefault,
+    openDefault,
+    { name: "list_repositories", arguments: {} },
+    openOther,
+  ]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&failDefault`);
+  await browseGitHub.click();
+  await app
+    .getByRole("status")
+    .getByText(
+      "Couldn’t open your default repository. Choose a connected repository.",
+    )
+    .waitFor();
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    openDefault,
+    openOther,
+  ]);
+
   await page.goto(`${url}/?mode=fullscreen&file`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
@@ -353,7 +454,7 @@ try {
   assert.equal(await card.count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Verified inline cards, composer drafts, fullscreen workflow, continuous graph rendering, revision-guarded YAML saves, and sandbox approval and receipt.",
+    "Verified native cards, default repository navigation, composer drafts, continuous graph rendering, revision-guarded YAML saves, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
