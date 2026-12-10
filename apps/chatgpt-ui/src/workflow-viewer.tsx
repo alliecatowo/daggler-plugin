@@ -1386,6 +1386,7 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const home = state.kind === "home" ? state : null;
+  const browseGitHub = home?.githubAvailable || environment?.githubAvailable;
   const pairedCheckout =
     environment?.transport === "stdio" && environment.localRun;
   const document = state.kind === "ready" ? state.document : null;
@@ -1737,7 +1738,7 @@ export function WorkflowViewer() {
               </Button>
             </section>
           ) : (
-            !home.githubAvailable && (
+            !browseGitHub && (
               <section
                 className="workspace-home-card"
                 aria-label="Local workflows"
@@ -1752,7 +1753,7 @@ export function WorkflowViewer() {
               </section>
             )
           )}
-          {home.githubAvailable && (
+          {browseGitHub && (
             <section
               className="workspace-home-card"
               aria-label="GitHub Actions"
@@ -1767,7 +1768,7 @@ export function WorkflowViewer() {
                 size="sm"
                 onClick={() =>
                   void openGitHubTool("list_repositories", {
-                    includeDefault: true,
+                    ...(home.githubAvailable && { includeDefault: true }),
                   })
                 }
               >

@@ -422,7 +422,7 @@ const hostHtml = `<!doctype html>
         notify("ui/notifications/tool-input", {
           arguments: {file: {name: fixture.path, resourceUri: fileUri}}
         });
-      } else {
+      } else if (!query.has("sidebarNoResult")) {
         notify("ui/notifications/tool-result", openDraft
           ? currentDraft
           : query.has("approval") ? ${JSON.stringify(approval)}
@@ -508,6 +508,12 @@ const hostHtml = `<!doctype html>
         ? ${JSON.stringify(comparisonResult)}
         : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
       send({id, result: {content: [], structuredContent: result}});
+    }
+    if (method === "tools/call" && params.name === "get_workflow_environment") {
+      send({id, result: {content: [], structuredContent: {
+        transport: "http", localRun: false, githubAvailable: github,
+        actionlint: {available: false}
+      }}});
     }
     if (method === "tools/call" && params.name === "open_daggler_workspace") {
       send({id, result: workspaceHome});
@@ -892,7 +898,11 @@ try {
   const githubToolCalls = () =>
     page.evaluate(() =>
       window.requests
-        .filter(({ method }) => method === "tools/call")
+        .filter(
+          ({ method, params }) =>
+            method === "tools/call" &&
+            params.name !== "get_workflow_environment",
+        )
         .map(({ params }) => ({
           name: params.name,
           arguments: params.arguments,
@@ -1085,6 +1095,15 @@ try {
   await page.evaluate(() => window.openAppPath("/"));
   await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), [openHome, linkedOther, openHome]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&path=%2F&sidebarNoResult`);
+  await app.getByRole("button", { name: "Browse GitHub", exact: true }).click();
+  await app.getByRole("heading", { name: "GitHub repositories" }).waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    { name: "list_repositories", arguments: {} },
+  ]);
+  await app.getByText("Acme/pipeline", { exact: true }).waitFor();
+  await app.getByText("Acme/other", { exact: true }).waitFor();
 
   // A delayed repository result must not overwrite a newer navigation.
   await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);
