@@ -199,8 +199,17 @@ export class GitHubActions {
   }
 
   async #authorizeRepo(target: RepositoryTarget) {
+    const { owner, repo } = await this.resolveRepository(target);
+    return { owner, repo };
+  }
+
+  async resolveRepository(target: RepositoryTarget) {
     const repository = await this.#findRepository(target);
-    return { owner: repository.owner.login, repo: repository.name };
+    return {
+      repositoryId: repository.id,
+      owner: repository.owner.login,
+      repo: repository.name,
+    };
   }
 
   async resolveEventScope(
@@ -275,12 +284,25 @@ export class GitHubActions {
     branch,
     status,
     page,
+    expectedRepositoryId,
   }: RepositoryTarget & {
     branch?: string;
     status?: "failure" | "in_progress" | "completed";
     page: number;
+    expectedRepositoryId?: number;
   }) {
-    const target = await this.#authorizeRepo({ owner, repo });
+    const { repositoryId, ...target } = await this.resolveRepository({
+      owner,
+      repo,
+    });
+    if (
+      expectedRepositoryId !== undefined &&
+      expectedRepositoryId !== repositoryId
+    ) {
+      throw new GitHubToolError(
+        "The default repository has changed. Choose a connected repository to continue.",
+      );
+    }
     const { data, headers } =
       await this.#api.rest.actions.listWorkflowRunsForRepo({
         ...target,

@@ -25,6 +25,7 @@ const hostHtml = `<!doctype html>
   const query = new URLSearchParams(location.search);
   const mode = query.get("mode") || "inline";
   const openFile = query.has("file");
+  const github = query.has("github");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
   let fileText = fixture.source;
@@ -59,7 +60,9 @@ const hostHtml = `<!doctype html>
           arguments: {file: {name: fixture.path, resourceUri: fileUri}}
         });
       } else {
-        notify("ui/notifications/tool-result", {content: [], structuredContent: fixture});
+        notify("ui/notifications/tool-result", {
+          content: [], structuredContent: fixture, _meta: {githubAvailable: github}
+        });
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -78,6 +81,25 @@ const hostHtml = `<!doctype html>
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
+    if (github && method === "tools/call" && params.name === "list_repositories") {
+      const repositories = ["pipeline", "other"].map((name, index) => ({
+        id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
+        url: "https://github.com/Acme/" + name
+      }));
+      const defaultRepository = params.arguments.includeDefault
+        ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
+        : undefined;
+      send({id, result: {
+        content: [], structuredContent: {kind: "github-repositories", repositories, defaultRepository}
+      }});
+    }
+    if (github && method === "tools/call" && params.name === "list_workflow_runs") {
+      send({id, result: {content: [], structuredContent: {
+        kind: "github-runs", evidence: "github-actions",
+        repository: {owner: params.arguments.owner, name: params.arguments.repo},
+        runs: [], total: 0, page: 1
+      }}});
+    }
   });
 </script>`;
 
@@ -142,6 +164,30 @@ try {
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
 
+  await page.goto(`${url}/?mode=fullscreen&github`);
+  await app.getByRole("button", { name: "Browse GitHub" }).click();
+  await app.getByRole("heading", { name: "Acme/pipeline" }).waitFor();
+  await app.getByRole("button", { name: "All repositories" }).click();
+  await app.getByRole("button", { name: "View runs for Acme/other" }).click();
+  await app.getByRole("heading", { name: "Acme/other" }).waitFor();
+  const scopes = await page.evaluate(() =>
+    window.requests
+      .filter(({ method }) => method === "tools/call")
+      .map(({ params }) => ({
+        name: params.name,
+        arguments: params.arguments,
+      })),
+  );
+  assert.deepEqual(scopes, [
+    { name: "list_repositories", arguments: { includeDefault: true } },
+    {
+      name: "list_workflow_runs",
+      arguments: { owner: "Acme", repo: "pipeline", expectedRepositoryId: 70 },
+    },
+    { name: "list_repositories", arguments: {} },
+    { name: "list_workflow_runs", arguments: { owner: "Acme", repo: "other" } },
+  ]);
+
   await page.goto(`${url}/?mode=fullscreen&file`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
@@ -193,7 +239,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Verified inline cards, composer drafts, fullscreen workflow, and revision-guarded YAML saves.",
+    "Verified native result views, default repository navigation, composer drafts, and revision-guarded YAML saves.",
   );
 } finally {
   await browser?.close();

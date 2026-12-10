@@ -508,7 +508,13 @@ export function WorkflowViewer() {
               color="secondary"
               variant="outline"
               size="sm"
-              onClick={() => void openGitHubTool("list_repositories", {})}
+              onClick={() =>
+                void openGitHubTool(
+                  "list_repositories",
+                  { includeDefault: true },
+                  true,
+                )
+              }
             >
               Browse GitHub
             </Button>

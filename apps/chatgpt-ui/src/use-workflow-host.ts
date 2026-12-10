@@ -341,7 +341,11 @@ export function useWorkflowHost() {
     setState({ kind: "ready", document: exampleDocument() });
   }
 
-  async function openGitHubTool(name: string, args: Record<string, unknown>) {
+  async function openGitHubTool(
+    name: string,
+    args: Record<string, unknown>,
+    preferDefaultRepository = false,
+  ) {
     const host = activeHost.current;
     if (!host) return;
     const id = ++requestId.current;
@@ -349,7 +353,29 @@ export function useWorkflowHost() {
     setState({ kind: "loading" });
     try {
       const result = await host.app.callServerTool({ name, arguments: args });
-      if (id === requestId.current) setState(toolView(result));
+      if (id !== requestId.current) return;
+      let next = toolView(result);
+      if (
+        preferDefaultRepository &&
+        next.kind === "github" &&
+        next.view.kind === "github-repositories" &&
+        next.view.defaultRepository
+      ) {
+        const { owner, repo, repositoryId } = next.view.defaultRepository;
+        try {
+          const runs = toolView(
+            await host.app.callServerTool({
+              name: "list_workflow_runs",
+              arguments: { owner, repo, expectedRepositoryId: repositoryId },
+            }),
+          );
+          if (runs.kind === "github" && runs.view.kind === "github-runs")
+            next = runs;
+        } catch {
+          // Keep the connected repository picker if the preference cannot be opened.
+        }
+      }
+      if (id === requestId.current) setState(next);
     } catch {
       if (id === requestId.current) {
         setState({

@@ -97,7 +97,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
   }
 
   if (view.kind === "github-runs") {
-    const { filters, page, hasNextPage } = view;
+    const { filters, page, hasNextPage, expectedRepositoryId } = view;
     const fetchRuns = (
       targetPage: number,
       status: NonNullable<typeof filters>["status"],
@@ -106,6 +106,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
         ...repository,
         ...(filters?.branch && { branch: filters.branch }),
         ...(status && { status }),
+        ...(expectedRepositoryId && { expectedRepositoryId }),
         page: targetPage,
       });
     };
@@ -118,6 +119,14 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
             Showing {view.runs.length} of {view.total}
           </span>
         </header>
+        <Button
+          color="secondary"
+          variant="ghost"
+          size="sm"
+          onClick={() => void openTool("list_repositories", {})}
+        >
+          All repositories
+        </Button>
         <div
           className="ci-actions"
           role="group"
