@@ -12,12 +12,13 @@ import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
+import { WorkflowBlocks } from "./workflow-blocks";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
-type View = "graph" | "source" | "diff";
+type View = "graph" | "blocks" | "source" | "diff";
 
 type DocumentViewProps = {
   document: WorkflowDocument;
@@ -44,6 +45,7 @@ function WorkflowContent({
   const [editingJob, setEditingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const showJobs = view === "graph" || view === "blocks";
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const editable =
@@ -84,6 +86,15 @@ function WorkflowContent({
             onClick={() => setView("graph")}
           >
             <Branch aria-hidden="true" /> Graph
+          </Button>
+          <Button
+            color="secondary"
+            variant={view === "blocks" ? "soft" : "ghost"}
+            size="sm"
+            aria-pressed={view === "blocks"}
+            onClick={() => setView("blocks")}
+          >
+            Blocks
           </Button>
           <Button
             color="secondary"
@@ -146,7 +157,7 @@ function WorkflowContent({
               Copy YAML
             </Button>
           )}
-          {editable && view === "graph" && (
+          {editable && showJobs && (
             <Button
               color="secondary"
               variant="outline"
@@ -179,37 +190,46 @@ function WorkflowContent({
           <p className="viewer-message">This revision has no source changes.</p>
         ))}
 
-      <div hidden={view !== "graph"} className="graph-workspace">
+      <div hidden={!showJobs} className="graph-workspace">
         {jobs.length > 0 && (
           <>
-            <WorkflowGraph
-              inspection={document.inspection}
-              draftId={
-                document.sourceKind === "draft"
-                  ? document.documentId
-                  : undefined
-              }
-              selectedJobId={selectedJobId}
-              theme={theme}
-              onSelect={select}
-              onAddDependent={
-                editable
-                  ? (prerequisite) => setAddingJob({ prerequisite })
-                  : undefined
-              }
-              onDisconnect={
-                editable
-                  ? (need, jobId) =>
-                      commit({ type: "job.removeNeed", jobId, need })
-                  : undefined
-              }
-              onConnect={
-                editable
-                  ? (need, jobId) =>
-                      void commit({ type: "job.addNeed", jobId, need })
-                  : undefined
-              }
-            />
+            <div hidden={view !== "graph"}>
+              <WorkflowGraph
+                inspection={document.inspection}
+                draftId={
+                  document.sourceKind === "draft"
+                    ? document.documentId
+                    : undefined
+                }
+                selectedJobId={selectedJobId}
+                theme={theme}
+                onSelect={select}
+                onAddDependent={
+                  editable
+                    ? (prerequisite) => setAddingJob({ prerequisite })
+                    : undefined
+                }
+                onDisconnect={
+                  editable
+                    ? (need, jobId) =>
+                        commit({ type: "job.removeNeed", jobId, need })
+                    : undefined
+                }
+                onConnect={
+                  editable
+                    ? (need, jobId) =>
+                        void commit({ type: "job.addNeed", jobId, need })
+                    : undefined
+                }
+              />
+            </div>
+            {view === "blocks" && (
+              <WorkflowBlocks
+                jobs={jobs}
+                selectedJobId={selectedJobId}
+                onSelect={select}
+              />
+            )}
             <aside
               className="inspector"
               aria-label="Job details"
@@ -343,7 +363,9 @@ function WorkflowContent({
             <h2>
               {kind === "unsupported"
                 ? "This file is not a GitHub Actions workflow"
-                : "No workflow graph available"}
+                : view === "blocks"
+                  ? "No workflow jobs available"
+                  : "No workflow graph available"}
             </h2>
             <p>
               {kind === "unsupported"

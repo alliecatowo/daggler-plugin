@@ -98,6 +98,8 @@ body {
   min-height: 49px;
   padding: 8px 18px;
   border-bottom: 1px solid var(--color-border-subtle);
+  flex-wrap: wrap;
+  row-gap: 4px;
 }
 
 .view-switch {
@@ -137,6 +139,51 @@ body {
 .graph .react-flow {
   --xy-edge-stroke-default: var(--color-text-tertiary);
   --xy-edge-stroke-width-default: 1.4px;
+}
+
+.workflow-blocks {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  font-size: 13px;
+  border-inline-end: 1px solid var(--color-border-subtle);
+}
+
+.workflow-block {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  padding: 4px;
+  overflow-wrap: anywhere;
+}
+
+.workflow-block .workflow-block-select {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  text-align: start;
+  min-height: 32px;
+  height: auto;
+  white-space: normal;
+}
+
+.workflow-block ol {
+  list-style: decimal;
+  margin: 4px 8px 6px;
+  padding-inline-start: 20px;
+}
+
+.workflow-block ol li {
+  padding-block: 2px;
+}
+
+.workflow-block code {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.workflow-block ol code {
+  margin-inline-start: 8px;
 }
 
 .graph-label {
@@ -365,6 +412,9 @@ body {
   .graph {
     height: 250px;
     border-right: 0;
+  }
+  .workflow-blocks {
+    border-inline-end: 0;
   }
   .inspector {
     border-top: 1px solid var(--color-border-subtle);
