@@ -1,5 +1,14 @@
-import { hasFailureConclusion, maxRunListPage } from "@daggler/ci-contracts";
-import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import { isDeepStrictEqual } from "node:util";
+import {
+  hasFailureConclusion,
+  maxRunListPage,
+  runActionReviewedSha,
+  type SandboxPublishPolicy,
+} from "@daggler/ci-contracts";
+import {
+  MAX_WORKFLOW_SOURCE_LENGTH,
+  sandboxPublicationTriggers,
+} from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
 import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
@@ -142,9 +151,9 @@ export class GitHubActions {
   async *#repositories(
     owner?: string,
     {
-      requireWrite = false,
+      purpose = "read",
       pageLimit = maxRepoPages,
-    }: { requireWrite?: boolean; pageLimit?: number } = {},
+    }: { purpose?: "read" | "run" | "publish"; pageLimit?: number } = {},
   ) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
@@ -153,8 +162,12 @@ export class GitHubActions {
     const matching = installations.data.installations.filter(
       (installation) =>
         !installation.suspended_at &&
-        (installation.permissions.actions === "write" ||
-          (!requireWrite && installation.permissions.actions === "read")) &&
+        (purpose === "publish"
+          ? installation.permissions.contents === "write" &&
+            installation.permissions.workflows === "write"
+          : installation.permissions.actions === "write" ||
+            (purpose === "read" &&
+              installation.permissions.actions === "read")) &&
         (owner === undefined ||
           (installation.account != null &&
             "login" in installation.account &&
@@ -203,9 +216,12 @@ export class GitHubActions {
     return repositories;
   }
 
-  async #findRepository(target: RepositoryTarget, requireWrite = false) {
+  async #findRepository(
+    target: RepositoryTarget,
+    purpose: "read" | "run" | "publish" = "read",
+  ) {
     for await (const repository of this.#repositories(target.owner, {
-      requireWrite,
+      purpose,
     })) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
@@ -234,7 +250,7 @@ export class GitHubActions {
   }
 
   async #authorizeSandboxRepository(target: RepositoryTarget) {
-    const repository = await this.#findRepository(target, true);
+    const repository = await this.#findRepository(target, "run");
     const params = { owner: repository.owner.login, repo: repository.name };
     const { data } = await this.#api.rest.repos.get(params);
     if (
@@ -268,6 +284,196 @@ export class GitHubActions {
       ref: run.head_branch,
       headSha: run.head_sha,
     };
+  }
+
+  async verifySandboxPublishBase(policy: SandboxPublishPolicy) {
+    const repository = await this.#findRepository(policy, "publish");
+    const target = { owner: repository.owner.login, repo: repository.name };
+    const { data } = await this.#api.rest.repos.get(target);
+    if (
+      repository.id !== policy.repositoryId ||
+      data.id !== policy.repositoryId ||
+      !data.private ||
+      data.archived ||
+      data.disabled ||
+      data.permissions?.push !== true
+    ) {
+      throw new GitHubToolError(
+        "The connected account cannot publish to this private sandbox repository.",
+      );
+    }
+    const { data: branch } = await this.#api.rest.repos.getBranch({
+      ...target,
+      branch: policy.baseBranch,
+    });
+    if (branch.commit.sha !== policy.baseSha)
+      throw new GitHubToolError(
+        "The sandbox base has moved. Open the reviewed workflow at the current allowed base.",
+      );
+    return target;
+  }
+
+  async verifySandboxWorkflow(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    source: string,
+  ) {
+    const draftTriggers = sandboxPublicationTriggers(source, branch);
+    if (!draftTriggers)
+      throw new GitHubToolError(
+        "The draft must use manual dispatch or literal push branches that exclude the publication branch.",
+      );
+
+    const target = await this.verifySandboxPublishBase(policy);
+    const { data: parent } = await this.#api.rest.git.getCommit({
+      ...target,
+      commit_sha: policy.baseSha,
+    });
+    if (
+      parent.sha !== policy.baseSha ||
+      !runActionReviewedSha.safeParse(parent.tree.sha).success
+    )
+      throw new GitHubToolError(
+        "GitHub did not return the reviewed commit tree.",
+      );
+    const { data: base } = await this.#api.rest.git.getTree({
+      ...target,
+      tree_sha: parent.tree.sha,
+      recursive: "1",
+    });
+    const workflows = base.tree.filter(
+      ({ path }) => path && /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(path),
+    );
+    if (base.truncated || base.sha !== parent.tree.sha || workflows.length > 20)
+      throw new GitHubToolError(
+        "GitHub did not return a reviewable sandbox workflow tree.",
+      );
+
+    let mode: "100644" | "100755" | undefined;
+    for (const entry of workflows) {
+      if (
+        entry.type !== "blob" ||
+        (entry.mode !== "100644" && entry.mode !== "100755") ||
+        !entry.sha ||
+        !runActionReviewedSha.safeParse(entry.sha).success ||
+        entry.size === undefined ||
+        entry.size > MAX_WORKFLOW_SOURCE_LENGTH
+      )
+        throw new GitHubToolError(
+          "The sandbox workflow is not a supported regular file.",
+        );
+
+      const { data: blob } = await this.#api.rest.git.getBlob({
+        ...target,
+        file_sha: entry.sha,
+      });
+      if (
+        blob.sha !== entry.sha ||
+        blob.encoding !== "base64" ||
+        blob.size !== entry.size
+      )
+        throw new GitHubToolError(
+          "GitHub did not return the reviewed workflow blob.",
+        );
+
+      const bytes = Buffer.from(blob.content, "base64");
+      if (bytes.byteLength !== entry.size)
+        throw new GitHubToolError(
+          "GitHub did not return complete workflow source.",
+        );
+      const baseSource = new TextDecoder("utf-8", { fatal: true }).decode(
+        bytes,
+      );
+      const baseTriggers = sandboxPublicationTriggers(baseSource, branch);
+      if (!baseTriggers)
+        throw new GitHubToolError(
+          "A workflow in the pinned sandbox tree has triggers that cannot be verified to exclude publication.",
+        );
+      if (entry.path === policy.path) {
+        if (!isDeepStrictEqual(baseTriggers, draftTriggers))
+          throw new GitHubToolError(
+            "The draft changes the workflow triggers. Preserve the reviewed sandbox triggers before publishing.",
+          );
+        mode = entry.mode;
+      }
+    }
+    if (!mode)
+      throw new GitHubToolError("The reviewed sandbox workflow is missing.");
+    return { target, baseTree: parent.tree.sha, mode };
+  }
+
+  async stageSandboxWorkflow(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    source: string,
+  ) {
+    const { target, baseTree, mode } = await this.verifySandboxWorkflow(
+      policy,
+      branch,
+      source,
+    );
+    const { data: tree } = await this.#api.rest.git.createTree({
+      ...target,
+      base_tree: baseTree,
+      tree: [{ path: policy.path, mode, type: "blob", content: source }],
+    });
+    const { data: commit } = await this.#api.rest.git.createCommit({
+      ...target,
+      message: "Publish reviewed Daggler workflow draft",
+      tree: runActionReviewedSha.parse(tree.sha),
+      parents: [policy.baseSha],
+    });
+    if (
+      commit.tree.sha !== tree.sha ||
+      commit.parents.length !== 1 ||
+      commit.parents[0]?.sha !== policy.baseSha
+    )
+      throw new GitHubToolError(
+        "GitHub did not confirm the reviewed commit contents and parent.",
+      );
+    return runActionReviewedSha.parse(commit.sha);
+  }
+
+  async createSandboxPublicationBranch(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    sha: string,
+  ) {
+    if (
+      !/^daggler\/publish\/[a-f0-9-]{36}-[1-9]\d*$/.test(branch) ||
+      branch === policy.baseBranch
+    )
+      throw new GitHubToolError(
+        "Publication requires a new Daggler sandbox branch.",
+      );
+    const target = { owner: policy.owner, repo: policy.repo };
+    const ref = `refs/heads/${branch}`;
+    const matches = (value: {
+      ref: string;
+      object: { type: string; sha: string };
+    }) =>
+      value.ref === ref &&
+      value.object.type === "commit" &&
+      value.object.sha === sha;
+    try {
+      const { data } = await this.#api.rest.git.createRef({
+        ...target,
+        ref,
+        sha,
+      });
+      if (matches(data)) return true;
+    } catch {
+      // A lost receipt or a racing creation is resolved by checking the exact ref.
+    }
+    try {
+      const { data } = await this.#api.rest.git.getRef({
+        ...target,
+        ref: `heads/${branch}`,
+      });
+      return matches(data);
+    } catch {
+      return false;
+    }
   }
 
   async getSandboxDispatchState(
