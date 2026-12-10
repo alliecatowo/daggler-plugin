@@ -1,4 +1,8 @@
 import {
+  runWorkflowOriginSchema,
+  type RunWorkflowOrigin,
+} from "@daggler/ci-contracts";
+import {
   inspectWorkflow,
   WORKFLOW_EXAMPLE,
   type WorkflowInspection,
@@ -15,6 +19,8 @@ export type WorkflowDocument = {
   hostFile?: { uri: string; etag: string };
   openDiff?: boolean;
   githubAvailable?: boolean;
+  githubSnapshot?: { origin: RunWorkflowOrigin; privateDrafts: boolean };
+  origin?: RunWorkflowOrigin;
   inspection: WorkflowInspection;
 };
 
@@ -58,7 +64,24 @@ export function parseToolDocument(result?: Record<string, unknown>) {
   ) {
     return null;
   }
-  return inspectDocument(result.sourceKind, result.path, result.source);
+  const document = inspectDocument(
+    result.sourceKind,
+    result.path,
+    result.source,
+  );
+  const snapshot = result.githubSnapshot;
+  const origin = runWorkflowOriginSchema.safeParse(snapshot);
+  if (result.sourceKind === "provided" && origin.success) {
+    document.githubSnapshot = {
+      origin: origin.data,
+      privateDrafts:
+        snapshot !== null &&
+        typeof snapshot === "object" &&
+        "privateDrafts" in snapshot &&
+        snapshot.privateDrafts === true,
+    };
+  }
+  return document;
 }
 
 export function parseDraftDocument(
@@ -82,5 +105,6 @@ export function parseDraftDocument(
     revision: data.revision,
     diff: meta.diff,
     openDiff: data.view === "diff",
+    origin: runWorkflowOriginSchema.safeParse(data.origin).data,
   };
 }

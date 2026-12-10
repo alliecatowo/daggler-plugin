@@ -45,6 +45,7 @@ function WorkflowContent({
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const editable =
     kind === "workflow" &&
+    !document.githubSnapshot &&
     !diagnostics.some(({ severity }) => severity === "error");
   const prerequisites = document.inspection.edges
     .filter((edge) => edge.target === selectedJobId)
@@ -406,6 +407,10 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
+  const origin = document?.githubSnapshot?.origin ?? document?.origin;
+  const draftOrigin = document?.githubSnapshot?.privateDrafts
+    ? document.githubSnapshot.origin
+    : undefined;
   const github = state.kind === "github" ? state.view : null;
 
   useEffect(() => {
@@ -440,6 +445,15 @@ export function WorkflowViewer() {
                 <>Local draft · </>
               )}
               {document?.path ?? "GitHub Actions"}
+              {origin && (
+                <>
+                  {" "}
+                  · GitHub commit{" "}
+                  <code title={origin.headSha}>
+                    {origin.headSha.slice(0, 8)}
+                  </code>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -464,6 +478,22 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
+          {draftOrigin &&
+            document &&
+            document.inspection.kind === "workflow" &&
+            !document.inspection.diagnostics.some(
+              ({ severity }) => severity === "error",
+            ) && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() =>
+                  void openGitHubTool("create_run_workflow_draft", draftOrigin)
+                }
+              >
+                Create private draft
+              </Button>
+            )}
           {document?.githubAvailable && (
             <Button
               color="secondary"
