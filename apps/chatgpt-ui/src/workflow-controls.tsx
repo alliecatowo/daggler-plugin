@@ -14,8 +14,64 @@ import { useId, useState, type FormEvent } from "react";
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];
 
-function newStep() {
-  return { id: crypto.randomUUID(), kind: "run" as StepKind };
+type JobActionInput = {
+  id: string;
+  name: string;
+  value: string | number | boolean;
+};
+
+type JobStepFields = {
+  id: string;
+  kind: StepKind;
+  run: string;
+  uses: string;
+  inputs: JobActionInput[];
+};
+
+const checkout = {
+  type: "uses",
+  uses: "actions/checkout@v7",
+  with: { "persist-credentials": false },
+} satisfies WorkflowEditStep;
+
+const jobTemplates: { id: string; label: string; steps: WorkflowEditStep[] }[] =
+  [
+    {
+      id: "repository-command",
+      label: "Repository command",
+      steps: [checkout, { type: "run", run: "" }],
+    },
+    {
+      id: "node-checks",
+      label: "Node.js checks",
+      steps: [
+        checkout,
+        {
+          type: "uses",
+          uses: "actions/setup-node@v7",
+          with: { "node-version": "24", "package-manager-cache": false },
+        },
+        { type: "run", run: "npm ci" },
+        { type: "run", run: "npm test" },
+      ],
+    },
+  ];
+
+function newStep(step?: WorkflowEditStep): JobStepFields {
+  return {
+    id: crypto.randomUUID(),
+    kind: step?.type ?? "run",
+    run: step?.type === "run" ? step.run : "",
+    uses: step?.type === "uses" ? step.uses : "",
+    inputs:
+      step?.type === "uses"
+        ? Object.entries(step.with ?? {}).map(([name, value]) => ({
+            id: crypto.randomUUID(),
+            name,
+            value,
+          }))
+        : [],
+  };
 }
 
 export function AddJob({
@@ -30,8 +86,31 @@ export function AddJob({
   close: () => void;
 }) {
   const [steps, setSteps] = useState(() => [newStep()]);
+  const [templateId, setTemplateId] = useState("");
+  const [feedback, setFeedback] = useState<string>();
   const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
   const [saving, setSaving] = useState(false);
+  const template = jobTemplates.find(({ id }) => id === templateId);
+  const [first] = steps;
+  const empty =
+    steps.length === 1 && !first.run && !first.uses && !first.inputs.length;
+  const canInsert = Boolean(
+    template && (empty ? 0 : steps.length) + template.steps.length <= 50,
+  );
+
+  function insertTemplate() {
+    if (!template || !canInsert) return;
+    const additions = template.steps.map((step) => newStep(step));
+    setSteps(empty ? additions : [...steps, ...additions]);
+    setTemplateId("");
+  }
+
+  function updateStep(id: string, fields: Partial<JobStepFields>) {
+    setSteps((previous) =>
+      previous.map((step) => (step.id === id ? { ...step, ...fields } : step)),
+    );
+    setFeedback(undefined);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -39,22 +118,41 @@ export function AddJob({
     const name = String(data.get("name")).trim();
     const needs = data.getAll("need").map(String);
     if (prerequisite) needs.unshift(prerequisite);
+    for (const [index, step] of steps.entries()) {
+      if (step.kind !== "uses") continue;
+      const names = step.inputs.map(({ name }) => name.toLowerCase());
+      if (new Set(names).size !== names.length) {
+        setFeedback(`Use each action input name once in step ${index + 1}.`);
+        return;
+      }
+    }
+    setFeedback(undefined);
     setSaving(true);
-    const saved = await commit({
-      type: "job.add",
-      jobId: String(data.get("jobId")).trim(),
-      name: name || undefined,
-      runsOn: String(data.get("runner")),
-      needs,
-      steps: steps.map(({ id, kind }) => {
-        const body = String(data.get(id));
-        return kind === "run"
-          ? { type: "run", run: body }
-          : { type: "uses", uses: body.trim() };
-      }),
-    });
-    setSaving(false);
-    if (saved) close();
+    try {
+      const saved = await commit({
+        type: "job.add",
+        jobId: String(data.get("jobId")).trim(),
+        name: name || undefined,
+        runsOn: String(data.get("runner")),
+        needs,
+        steps: steps.map(({ kind, run, uses, inputs }) =>
+          kind === "run"
+            ? { type: "run", run }
+            : {
+                type: "uses",
+                uses: uses.trim(),
+                ...(inputs.length && {
+                  with: Object.fromEntries(
+                    inputs.map(({ name, value }) => [name, value]),
+                  ),
+                }),
+              },
+        ),
+      });
+      if (saved) close();
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -96,22 +194,44 @@ export function AddJob({
           ))}
         </details>
       )}
-      {steps.map(({ id, kind }, index) => (
+      <div className="job-template-controls">
+        <label>
+          Job template
+          <select
+            value={templateId}
+            onChange={(event) => setTemplateId(event.currentTarget.value)}
+          >
+            <option value="">Choose a template</option>
+            {jobTemplates.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Button
+          type="button"
+          color="secondary"
+          variant="outline"
+          size="sm"
+          disabled={!canInsert || saving}
+          onClick={insertTemplate}
+        >
+          Insert template steps
+        </Button>
+      </div>
+      {steps.map(({ id, kind, run, uses, inputs }, index) => (
         <fieldset className="new-job-step" key={id}>
           <legend>Step {index + 1}</legend>
           <label>
             Step type
             <select
               value={kind}
-              onChange={(event) => {
-                const nextKind =
-                  event.currentTarget.value === "uses" ? "uses" : "run";
-                setSteps((prior) =>
-                  prior.map((step) =>
-                    step.id === id ? { ...step, kind: nextKind } : step,
-                  ),
-                );
-              }}
+              onChange={(event) =>
+                updateStep(id, {
+                  kind: event.currentTarget.value === "uses" ? "uses" : "run",
+                })
+              }
             >
               <option value="run">Run a command</option>
               <option value="uses">Use an action</option>
@@ -121,24 +241,100 @@ export function AddJob({
             <label>
               Command
               <Textarea
-                key="run"
-                name={id}
                 required
                 maxLength={16384}
                 rows={2}
+                value={run}
+                onChange={(event) =>
+                  updateStep(id, { run: event.currentTarget.value })
+                }
               />
             </label>
           ) : (
-            <label>
-              Action reference
-              <Input
-                key="uses"
-                name={id}
-                required
-                maxLength={512}
-                placeholder="owner/action@version"
-              />
-            </label>
+            <>
+              <label>
+                Action reference
+                <Input
+                  required
+                  maxLength={512}
+                  value={uses}
+                  placeholder="owner/action@version"
+                  onChange={(event) =>
+                    updateStep(id, { uses: event.currentTarget.value })
+                  }
+                />
+              </label>
+              {inputs.map((input, inputIndex) => (
+                <div className="job-action-input" key={input.id}>
+                  <label>
+                    Input name
+                    <Input
+                      required
+                      pattern={String.raw`[A-Za-z_][A-Za-z0-9_\-]*`}
+                      maxLength={100}
+                      value={input.name}
+                      onChange={(event) =>
+                        updateStep(id, {
+                          inputs: inputs.map((entry) =>
+                            entry.id === input.id
+                              ? { ...entry, name: event.currentTarget.value }
+                              : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <label>
+                    Input value
+                    <Input
+                      maxLength={4096}
+                      value={String(input.value)}
+                      onChange={(event) =>
+                        updateStep(id, {
+                          inputs: inputs.map((entry) =>
+                            entry.id === input.id
+                              ? { ...entry, value: event.currentTarget.value }
+                              : entry,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
+                  <Button
+                    type="button"
+                    color="secondary"
+                    variant="ghost"
+                    size="xs"
+                    aria-label={`Remove action input ${inputIndex + 1}`}
+                    onClick={() =>
+                      updateStep(id, {
+                        inputs: inputs.filter((entry) => entry.id !== input.id),
+                      })
+                    }
+                  >
+                    Remove input
+                  </Button>
+                </div>
+              ))}
+              <div>
+                <Button
+                  type="button"
+                  color="secondary"
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    updateStep(id, {
+                      inputs: [
+                        ...inputs,
+                        { id: crypto.randomUUID(), name: "", value: "" },
+                      ],
+                    })
+                  }
+                >
+                  Add action input
+                </Button>
+              </div>
+            </>
           )}
           {steps.length > 1 && (
             <Button
@@ -168,6 +364,7 @@ export function AddJob({
           Add step
         </Button>
       </div>
+      {feedback && <p role="alert">{feedback}</p>}
       <div className="edit-actions">
         <Button type="submit" color="primary" size="sm" disabled={saving}>
           Add job
