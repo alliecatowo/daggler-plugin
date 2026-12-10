@@ -72,6 +72,10 @@ function provider() {
     originRepo: policy.repositoryId,
     dispatchStatus: 200,
     rerunStatus: 201,
+    rerunJobRunId: rerun.runId,
+    rerunJobSha: sha,
+    rerunJobConclusion: "failure",
+
     publishedRefSha: publishedSha,
     publishedRunSha: publishedSha,
     publishedRunAttempt: 1,
@@ -137,6 +141,7 @@ function provider() {
           head_sha: state.revision,
           head_branch: policy.ref,
           head_repository: { id: state.originRepo },
+          repository: { id: policy.repositoryId },
         });
         break;
       case "GET /repos/acme/sandbox/actions/workflows/155":
@@ -171,6 +176,24 @@ function provider() {
         break;
       case "GET /repos/acme/sandbox/commits/demo":
         response = Response.json({ sha: state.revision });
+        break;
+      case "GET /repos/acme/sandbox/actions/runs/814/attempts/2/jobs":
+        response = Response.json({
+          total_count: 1,
+          jobs: [
+            {
+              id: 123,
+              name: "Unit tests (node 24)",
+              run_id: state.rerunJobRunId,
+              head_sha: state.rerunJobSha,
+              status: "completed",
+              conclusion: state.rerunJobConclusion,
+            },
+          ],
+        });
+        break;
+      case "POST /repos/acme/sandbox/actions/jobs/123/rerun":
+        response = new Response(null, { status: state.rerunStatus });
         break;
       case "POST /repos/acme/sandbox/actions/runs/814/rerun":
         response = new Response(null, { status: state.rerunStatus });
@@ -578,4 +601,51 @@ test("only the current allowed sandbox attempt offers review controls; discovery
   state.attempt++;
   assert.equal(await actions.controlsForRun(auth, repo, run), undefined);
   assert.deepEqual(writes(), []);
+});
+
+test("rerun a selected exact failed job using the job endpoint and one-use approval", async (context) => {
+  const { actions, state, writes } = setup(context);
+  const request = { ...rerun, jobId: 123 };
+  await assert.rejects(
+    actions.prepare(auth, { ...request, jobId: 456 }),
+    /did not verify a failed job/,
+  );
+  state.rerunJobRunId++;
+  await assert.rejects(
+    actions.prepare(auth, request),
+    /did not verify a failed job/,
+  );
+  state.rerunJobRunId = rerun.runId;
+  state.rerunJobConclusion = "success";
+  await assert.rejects(
+    actions.prepare(auth, request),
+    /did not verify a failed job/,
+  );
+  state.rerunJobConclusion = "failure";
+
+  const stale = await actions.prepare(auth, request);
+  state.rerunJobSha = publishedSha;
+  await assert.rejects(
+    actions.confirm(auth, stale.approvalToken),
+    /did not verify a failed job/,
+  );
+  assert.deepEqual(writes(), []);
+  state.rerunJobSha = sha;
+  const approved = await actions.prepare(auth, request);
+  assert.equal(approved.preview.target.action, "rerun");
+  assert.deepEqual(approved.preview.target.job, {
+    id: 123,
+    name: "Unit tests (node 24)",
+  });
+  const result = await actions.confirm(auth, approved.approvalToken);
+  assert.equal(result.status, "accepted");
+  assert.match(result.message, /selected job and its dependent jobs/);
+  assert.deepEqual(
+    writes().map(({ path }) => path),
+    ["/repos/acme/sandbox/actions/jobs/123/rerun"],
+  );
+  await assert.rejects(
+    actions.confirm(auth, approved.approvalToken),
+    /expired|used/,
+  );
 });

@@ -319,6 +319,7 @@ export class GitHubActions {
     return {
       repositoryId,
       sourceRepositoryId: run.head_repository?.id,
+      runRepositoryId: run.repository?.id,
       workflowId: run.workflow_id,
       runId: run.id,
       attempt: run.run_attempt,
@@ -326,6 +327,34 @@ export class GitHubActions {
       ref: run.head_branch,
       headSha: run.head_sha,
     };
+  }
+
+  async verifySandboxRerunJob(
+    target: RepositoryTarget & {
+      runId: number;
+      attempt: number;
+      jobId: number;
+      headSha: string;
+    },
+  ) {
+    for await (const page of this.#jobPages(
+      { owner: target.owner, repo: target.repo },
+      { id: target.runId, run_attempt: target.attempt },
+    )) {
+      const job = page.find(({ id }) => id === target.jobId);
+      if (!job) continue;
+      if (
+        job.run_id === target.runId &&
+        job.head_sha === target.headSha &&
+        job.status === "completed" &&
+        hasFailureConclusion(job.conclusion)
+      )
+        return { id: job.id, name: job.name.trim() || `Job ${job.id}` };
+      break;
+    }
+    throw new GitHubToolError(
+      "GitHub did not verify a failed job at the selected run attempt and commit.",
+    );
   }
 
   async verifySandboxPublishBase(policy: SandboxPublishPolicy) {
@@ -622,6 +651,16 @@ export class GitHubActions {
     return status;
   }
 
+  async postSandboxJobRerun(target: RepositoryTarget & { jobId: number }) {
+    const { status } = await this.#api.rest.actions.reRunJobForWorkflowRun({
+      owner: target.owner,
+      repo: target.repo,
+      job_id: target.jobId,
+      enable_debug_logging: false,
+    });
+    return status;
+  }
+
   async postSandboxDispatch(
     target: RepositoryTarget & {
       workflowId: number;
@@ -831,7 +870,10 @@ export class GitHubActions {
     };
   }
 
-  async *#jobPages(target: RepositoryTarget, run: Run) {
+  async *#jobPages(
+    target: RepositoryTarget,
+    run: Pick<Run, "id" | "run_attempt">,
+  ) {
     let pageCount = 0;
     for await (const { data: page } of this.#api.paginate.iterator(
       this.#api.rest.actions.listJobsForWorkflowRunAttempt,

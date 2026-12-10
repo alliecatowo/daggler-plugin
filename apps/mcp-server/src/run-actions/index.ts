@@ -41,6 +41,9 @@ const prepareToolInput = repositoryInput.strict().extend({
   attempt: githubId
     .optional()
     .describe("Required for a rerun. The current completed attempt number."),
+  jobId: githubId
+    .optional()
+    .describe("When supplied, rerun this failed job and its dependent jobs."),
   workflowId: githubId.optional().describe("Required for a dispatch."),
   ref: dispatchShape.ref
     .optional()
@@ -285,6 +288,19 @@ class SandboxRunActions {
           "The original run does not match the reviewed sandbox workflow, ref and commit.",
         );
       }
+      if (input.jobId && run.runRepositoryId !== policy.repositoryId)
+        throw new RunActionError(
+          "GitHub did not verify the owning repository for this attempt.",
+        );
+      const job = input.jobId
+        ? await github.verifySandboxRerunJob({
+            ...repo,
+            runId: input.runId,
+            attempt: input.attempt,
+            headSha: policy.headSha,
+            jobId: input.jobId,
+          })
+        : undefined;
       return {
         ...repo,
         action: "rerun",
@@ -294,6 +310,7 @@ class SandboxRunActions {
         headSha: policy.headSha,
         runId: input.runId,
         attempt: input.attempt,
+        ...(job && { job }),
       };
     }
 
@@ -402,7 +419,13 @@ class SandboxRunActions {
       fetch: this.#fetch,
     });
     const { approvalId, target } = approval;
-    const current = await this.#resolve(github, target, identity.userId);
+    const current = await this.#resolve(
+      github,
+      target.action === "rerun" && target.job
+        ? { ...target, jobId: target.job.id }
+        : target,
+      identity.userId,
+    );
     if (approval.expires <= this.#now()) {
       throw new RunActionError(
         "The approval expired during provider verification. Prepare a new approval.",
@@ -413,7 +436,11 @@ class SandboxRunActions {
       current.repositoryId !== target.repositoryId ||
       current.workflowId !== target.workflowId ||
       current.ref !== target.ref ||
-      current.headSha !== target.headSha
+      current.headSha !== target.headSha ||
+      (target.action === "rerun" &&
+        (current.action !== "rerun" ||
+          current.job?.id !== target.job?.id ||
+          current.job?.name !== target.job?.name))
     ) {
       throw new RunActionError(
         "The sandbox target changed after review. Prepare a new approval.",
@@ -436,11 +463,17 @@ class SandboxRunActions {
     let attempt: number | undefined;
     try {
       if (target.action === "rerun") {
-        githubStatus = await github.postSandboxRerun(target);
+        githubStatus = target.job
+          ? await github.postSandboxJobRerun({
+              ...target,
+              jobId: target.job.id,
+            })
+          : await github.postSandboxRerun(target);
         if (githubStatus === 201) {
           status = "accepted";
-          message =
-            "GitHub accepted the rerun request for the original workflow commit.";
+          message = target.job
+            ? "GitHub accepted the rerun request for the selected job and its dependent jobs at the original workflow commit."
+            : "GitHub accepted the rerun request for the original workflow commit.";
         }
       } else {
         const response = await github.postSandboxDispatch(target);

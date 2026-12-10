@@ -377,6 +377,7 @@ export const prepareRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    jobId: githubId.optional(),
   }),
   repositoryInput.strict().extend({
     action: z.literal("dispatch"),
@@ -400,6 +401,7 @@ export const boundRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    job: z.object({ id: githubId, name: z.string().min(1) }).optional(),
   }),
   approvedTarget.extend({
     action: z.literal("dispatch"),
