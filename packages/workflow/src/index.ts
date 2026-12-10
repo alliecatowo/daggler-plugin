@@ -2,12 +2,13 @@ import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
 
-import type {
-  WorkflowDiagnostic,
-  WorkflowStep,
-  WorkflowJob,
-  WorkflowEdge,
-  WorkflowInspection,
+import {
+  workflowDependencyRepairSchema,
+  type WorkflowDiagnostic,
+  type WorkflowStep,
+  type WorkflowJob,
+  type WorkflowEdge,
+  type WorkflowInspection,
 } from "./schema.ts";
 
 export {
@@ -26,7 +27,7 @@ type Report = (
   code: string,
   message: string,
   path: (string | number)[],
-  severity?: WorkflowDiagnostic["severity"],
+  options?: Partial<Pick<WorkflowDiagnostic, "severity" | "repair">>,
 ) => void;
 
 const YAML_MESSAGES: Record<string, string> = {
@@ -104,7 +105,7 @@ function inspectSteps(
         "STEP_UNRECOGNIZED",
         "This step has no run command or uses reference.",
         path,
-        "warning",
+        { severity: "warning" },
       );
     }
     return { name, kind: "unknown" };
@@ -157,13 +158,20 @@ function collectEdges(
           "Each dependency must be a non-empty job ID.",
           path,
         );
-      } else if (source === target) {
-        report("NEEDS_SELF", `Job "${target}" cannot depend on itself.`, path);
-      } else if (!definitions.has(source)) {
+      } else if (source === target || !definitions.has(source)) {
+        const repair = workflowDependencyRepairSchema.safeParse({
+          type: "job.removeNeed",
+          jobId: target,
+          need: source,
+        });
+        const self = source === target;
         report(
-          "NEEDS_UNKNOWN",
-          `Job "${target}" references an unknown prerequisite.`,
+          self ? "NEEDS_SELF" : "NEEDS_UNKNOWN",
+          self
+            ? `Job "${target}" cannot depend on itself.`
+            : `Job "${target}" references an unknown prerequisite.`,
           path,
+          repair.success ? { repair: repair.data } : undefined,
         );
       } else if (!seen.has(source)) {
         seen.add(source);
@@ -234,7 +242,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     }
     if (document.errors.length) return emptyInspection("invalid", diagnostics);
 
-    const report: Report = (code, message, path, severity = "error") => {
+    const report: Report = (code, message, path, options) => {
       const node = document.getIn(path, true);
       const position =
         isNode(node) && node.range
@@ -243,7 +251,8 @@ export function inspectWorkflow(source: string): WorkflowInspection {
       diagnostics.push({
         code,
         message,
-        severity,
+        severity: options?.severity ?? "error",
+        ...(options?.repair && { repair: options.repair }),
         ...(position && { line: position.line, column: position.col }),
       });
     };
@@ -260,7 +269,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
         "WORKFLOW_UNRECOGNIZED",
         "This YAML does not have a GitHub Actions workflow structure.",
         [],
-        "warning",
+        { severity: "warning" },
       );
       return emptyInspection("unsupported", diagnostics);
     }
@@ -359,6 +368,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
 export {
   applyWorkflowEdit,
   createWorkflowDiff,
+  previewWorkflowRepair,
   readWorkflowStep,
   workflowEditCommandSchema,
   workflowEditCommandsSchema,

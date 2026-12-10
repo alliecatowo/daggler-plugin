@@ -1,11 +1,23 @@
 import { z } from "zod";
 
+export const workflowJobIdSchema = z
+  .string()
+  .max(100)
+  .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/);
+
+export const workflowDependencyRepairSchema = z.strictObject({
+  type: z.literal("job.removeNeed"),
+  jobId: workflowJobIdSchema,
+  need: workflowJobIdSchema,
+});
+
 const diagnostic = z.object({
   code: z.string(),
   severity: z.enum(["error", "warning"]),
   message: z.string(),
   line: z.number().int().positive().optional(),
   column: z.number().int().positive().optional(),
+  repair: workflowDependencyRepairSchema.optional(),
 });
 
 const step = z.object({
