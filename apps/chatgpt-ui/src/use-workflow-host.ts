@@ -7,6 +7,7 @@ import {
 import {
   applyWorkflowEdit,
   createWorkflowDiff,
+  inspectWorkflow,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
@@ -23,6 +24,7 @@ import {
   maxWorkflowBytes,
   parseDraftDocument,
   parseToolDocument,
+  type DraftDecision,
   type WorkflowDocument,
 } from "./workflow-document";
 
@@ -420,6 +422,7 @@ export function useWorkflowHost() {
           document: {
             ...document,
             source: edit.source,
+            accepted: false,
             revision: edit.revision,
             inspection: edit.inspection,
             diff: createWorkflowDiff(
@@ -452,6 +455,78 @@ export function useWorkflowHost() {
       if (id === requestId.current) setState(next);
     } catch {
       return "The edit could not be confirmed. Refresh the draft before trying again.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
+  async function reviewWorkflow(
+    document: WorkflowDocument,
+    decision: DraftDecision,
+  ) {
+    if (editInFlight.current)
+      return { message: "A draft operation is already in progress." };
+    if (document.sourceKind !== "draft") {
+      const discard = decision === "discard";
+      const source = discard ? document.base : document.source;
+      const revision = discard ? document.revision + 1 : document.revision;
+      setState({
+        kind: "ready",
+        document: {
+          ...document,
+          source,
+          revision,
+          accepted: !discard,
+          diff: discard ? "" : document.diff,
+          inspection: inspectWorkflow(source),
+        },
+      });
+      return {
+        message: discard
+          ? `Restored the base YAML in draft revision ${revision}.`
+          : `Accepted draft revision ${revision}.`,
+      };
+    }
+    const host = activeHost.current;
+    if (!host)
+      return { message: "Open this private draft in the connected host." };
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const response = await host.app.callServerTool({
+        name: "review_workflow_draft",
+        arguments: {
+          draftId: document.documentId,
+          expectedRevision: document.revision,
+          decision,
+        },
+      });
+      const next = toolView(response);
+      if (next.kind === "error")
+        return {
+          message: next.message,
+          stale: response._meta?.code === "REVISION_CONFLICT",
+        };
+      if (
+        next.kind !== "ready" ||
+        next.document.sourceKind !== "draft" ||
+        next.document.documentId !== document.documentId
+      ) {
+        return { message: "The host did not return this draft." };
+      }
+      if (id === requestId.current) setState(next);
+      const { revision } = next.document;
+      return {
+        message:
+          decision === "accept"
+            ? `Accepted draft revision ${revision}.`
+            : `Restored the original YAML in draft revision ${revision}.`,
+      };
+    } catch {
+      return {
+        message:
+          "The host did not confirm the review. Refresh the diff to see the current draft.",
+      };
     } finally {
       editInFlight.current = false;
     }
@@ -509,6 +584,8 @@ export function useWorkflowHost() {
           document: {
             ...document,
             base: document.source,
+            baseRevision: document.revision,
+            accepted: false,
             diff: "",
             hostFile: { uri: file.uri, etag: result.etag },
           },
@@ -563,6 +640,7 @@ export function useWorkflowHost() {
     openExample,
     shareSelection,
     editWorkflow,
+    reviewWorkflow,
     refreshDraft,
     saveHostFile,
     openGitHubTool,

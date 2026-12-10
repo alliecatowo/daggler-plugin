@@ -13,8 +13,12 @@ import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
-import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
-import type { WorkflowDocument } from "./workflow-document";
+import {
+  WorkflowDiagnostics,
+  WorkflowDiff,
+  WorkflowSource,
+} from "./workflow-diagnostics";
+import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
 type View = "graph" | "source" | "diff";
@@ -25,6 +29,9 @@ type DocumentViewProps = {
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onSave: () => Promise<string>;
+  onReview: (
+    decision: DraftDecision,
+  ) => Promise<{ message: string; stale?: boolean }>;
   refreshDraft: () => Promise<string | undefined>;
 };
 
@@ -34,6 +41,7 @@ function WorkflowContent({
   shareSelection,
   onEdit,
   onSave,
+  onReview,
   refreshDraft,
 }: DocumentViewProps) {
   const [view, setView] = useState<View>(document.openDiff ? "diff" : "graph");
@@ -43,6 +51,13 @@ function WorkflowContent({
   const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
+  const [anchor, setAnchor] = useState<{ line: number } | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [staleRevision, setStaleRevision] = useState<number | null>(null);
+  const [discardRevision, setDiscardRevision] = useState<number | null>(null);
+  const staleReview = staleRevision === document.revision;
+  const confirmDiscard = discardRevision === document.revision;
+  const discardButton = useRef<HTMLButtonElement>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
@@ -72,6 +87,25 @@ function WorkflowContent({
     return !failure;
   }
 
+  async function refreshReview() {
+    const failure = await refreshDraft();
+    setFeedback(failure);
+    if (!failure) setStaleRevision(null);
+  }
+
+  async function review(decision: DraftDecision) {
+    if (reviewing) return;
+    setReviewing(true);
+    try {
+      const result = await onReview(decision);
+      if (result.stale) setStaleRevision(document.revision);
+      setFeedback(result.message);
+      setDiscardRevision(null);
+    } finally {
+      setReviewing(false);
+    }
+  }
+
   return (
     <>
       <div className="viewer-toolbar">
@@ -90,7 +124,10 @@ function WorkflowContent({
             variant={view === "source" ? "soft" : "ghost"}
             size="sm"
             aria-pressed={view === "source"}
-            onClick={() => setView("source")}
+            onClick={() => {
+              setAnchor(null);
+              setView("source");
+            }}
           >
             <Code aria-hidden="true" /> YAML
           </Button>
@@ -107,12 +144,12 @@ function WorkflowContent({
           )}
         </div>
         <div className="view-switch">
-          {document.sourceKind === "draft" && (
+          {document.sourceKind === "draft" && view !== "diff" && (
             <Button
               color="secondary"
               variant="ghost"
               size="sm"
-              onClick={() => void refreshDraft().then(setFeedback)}
+              onClick={() => void refreshReview()}
             >
               Refresh revision
             </Button>
@@ -168,16 +205,105 @@ function WorkflowContent({
         </p>
       )}
       {view === "source" && (
-        <pre className="source-view" tabIndex={0} aria-label="Workflow YAML">
-          <code>{document.source}</code>
-        </pre>
+        <WorkflowSource source={document.source} anchor={anchor} />
       )}
-      {view === "diff" &&
-        (document.diff ? (
-          <WorkflowDiff diff={document.diff} />
-        ) : (
-          <p className="viewer-message">This revision has no source changes.</p>
-        ))}
+      {view === "diff" && (
+        <section
+          aria-labelledby="draft-review-heading"
+          className="draft-review"
+        >
+          <div className="draft-review-header">
+            <div>
+              <h2 id="draft-review-heading">Review draft</h2>
+              <p>
+                Base revision {document.baseRevision} · Draft revision{" "}
+                {document.revision}
+              </p>
+            </div>
+            <div className="edit-actions">
+              {document.accepted && <strong>Accepted</strong>}
+              {document.sourceKind === "draft" && (
+                <Button
+                  size="sm"
+                  color="secondary"
+                  variant="ghost"
+                  disabled={reviewing}
+                  onClick={() => void refreshReview()}
+                >
+                  Refresh diff
+                </Button>
+              )}
+            </div>
+          </div>
+          {document.diff ? (
+            <>
+              <WorkflowDiff diff={document.diff} />
+              {!document.accepted && (
+                <div className="draft-review-actions">
+                  <div className="edit-actions">
+                    <Button
+                      size="sm"
+                      color="primary"
+                      disabled={reviewing || staleReview || confirmDiscard}
+                      onClick={() => void review("accept")}
+                    >
+                      Accept draft
+                    </Button>
+                    <Button
+                      ref={discardButton}
+                      size="sm"
+                      color="secondary"
+                      variant="outline"
+                      aria-expanded={confirmDiscard}
+                      disabled={reviewing || staleReview}
+                      onClick={() =>
+                        setDiscardRevision(
+                          confirmDiscard ? null : document.revision,
+                        )
+                      }
+                    >
+                      Discard
+                    </Button>
+                  </div>
+                  {confirmDiscard && (
+                    <>
+                      <p>
+                        Restore the base YAML and discard all changes in this
+                        diff?
+                      </p>
+                      <div className="edit-actions">
+                        <Button
+                          size="sm"
+                          color="secondary"
+                          variant="outline"
+                          onClick={() => {
+                            setDiscardRevision(null);
+                            discardButton.current?.focus();
+                          }}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          size="sm"
+                          color="danger"
+                          disabled={reviewing || staleReview}
+                          onClick={() => void review("discard")}
+                        >
+                          Discard changes
+                        </Button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="viewer-message">
+              This revision has no source changes.
+            </p>
+          )}
+        </section>
+      )}
 
       <div hidden={view !== "graph"} className="graph-workspace">
         {jobs.length > 0 && (
@@ -356,6 +482,10 @@ function WorkflowContent({
 
       <WorkflowDiagnostics
         document={document}
+        onSourceLine={(line) => {
+          setAnchor({ line });
+          setView("source");
+        }}
         apply={async (command, expectedRevision) => {
           if (document.revision !== expectedRevision) {
             setFeedback("The workflow changed. Open the fix again.");
@@ -380,6 +510,7 @@ export function WorkflowViewer() {
     openExample,
     shareSelection,
     editWorkflow,
+    reviewWorkflow,
     refreshDraft,
     saveHostFile,
     openGitHubTool,
@@ -594,6 +725,7 @@ export function WorkflowViewer() {
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onSave={() => saveHostFile(document)}
+          onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={() => refreshDraft(document)}
         />
       )}
