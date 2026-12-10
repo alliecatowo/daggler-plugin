@@ -47,7 +47,7 @@ export function registerWorkflowBuilder(
     {
       title: "Create workflow",
       description:
-        "Prepare an editable GitHub Actions workflow for review. For a specific workflow request, compose new YAML from the user's requirements and supply source and the desired .github/workflows path. Only send generated YAML or YAML the user explicitly provided. Without source, open the starter, or set form to true to collect starter details. Preparing a workflow does not create a file or run it.",
+        "Prepare an editable GitHub Actions workflow for review. For a specific workflow request, compose new YAML from the user's requirements and supply source and the desired .github/workflows path. Only send generated YAML or YAML the user explicitly provided. Without source, open the starter, or set form to true to collect starter details. When the user wants a locally runnable workflow, use a supported Ubuntu runner, inline commands, and optional actions/checkout with default settings or persist-credentials: false. The default local Docker image already includes Node.js. Preparing a workflow does not create a file or run it.",
       inputSchema: z.strictObject({
         form: z.boolean().optional(),
         path: newWorkflowFileSchema.shape.path

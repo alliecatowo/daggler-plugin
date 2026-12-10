@@ -240,14 +240,13 @@ try {
   await app.getByRole("button", { name: "Run", exact: true }).click();
   await app.getByRole("button", { name: /^Run locally/ }).click();
   const panel = app.getByRole("region", { name: "Local runner" });
-  await panel.getByRole("button", { name: "Review local run" }).click();
   await panel.getByText(revision, { exact: true }).waitFor();
   await panel
     .getByText(createHash("sha256").update(source).digest("hex"), {
       exact: true,
     })
     .waitFor();
-  assert.ok(calls.includes("prepare_local_run"));
+  assert.equal(calls.filter((name) => name === "prepare_local_run").length, 1);
   assert.ok(!calls.includes("execute_local_run"));
   await panel.getByRole("button", { name: "Run locally", exact: true }).click();
   const log = panel.getByLabel("Local run output");
@@ -332,11 +331,8 @@ try {
   const runMenu = app.getByRole("button", { name: "Run", exact: true });
   await runMenu.click();
   const runLocal = app.getByRole("button", { name: /^Run locally/ });
-  assert.equal(await runLocal.isDisabled(), true);
-  assert.match(
-    await runLocal.innerText(),
-    /Create file before running locally/,
-  );
+  assert.equal(await runLocal.isEnabled(), true);
+  assert.match(await runLocal.innerText(), /Unsaved draft/);
   assert.equal(
     await app.getByRole("button", { name: /^Simulate/ }).isEnabled(),
     true,
@@ -455,6 +451,37 @@ try {
   await assert.rejects(readFile(join(fixture, generatedPath)), {
     code: "ENOENT",
   });
+  const countCalls = (tool) => calls.filter((name) => name === tool).length;
+  const preparedBefore = countCalls("prepare_local_run");
+  const executedBefore = countCalls("execute_local_run");
+  const savedBefore = countCalls("create_local_workflow_file");
+  await runMenu.click();
+  await runLocal.click();
+  await panel
+    .getByText(`${generatedPath} · Unsaved draft`, { exact: true })
+    .waitFor();
+  await panel
+    .getByText(createHash("sha256").update(revisedSource).digest("hex"), {
+      exact: true,
+    })
+    .waitFor();
+  assert.equal(countCalls("prepare_local_run"), preparedBefore + 1);
+  assert.equal(countCalls("execute_local_run"), executedBefore);
+  await panel.getByRole("button", { name: "Run locally", exact: true }).click();
+  await panel
+    .getByLabel("Local run output")
+    .locator(".local-run-log-line")
+    .filter({ hasText: "| Reviewed command" })
+    .waitFor();
+  await panel
+    .getByRole("status")
+    .getByText("Passed", { exact: true })
+    .waitFor();
+  assert.equal(countCalls("execute_local_run"), executedBefore + 1);
+  assert.equal(countCalls("create_local_workflow_file"), savedBefore);
+  await assert.rejects(readFile(join(fixture, generatedPath)), {
+    code: "ENOENT",
+  });
   await app
     .getByRole("button", { name: "Create file", exact: true })
     .press("Enter");
@@ -468,7 +495,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio verified native-style Home, branch browsing, live act/Docker output, paired file repair, live graph updates, and explicit saving of generated YAML.",
+    "Packaged stdio verified native-style Home, branch browsing, live act/Docker output, paired file repair, and execution of exact edited draft YAML without creating a checkout file.",
   );
 } finally {
   await browser?.close();
