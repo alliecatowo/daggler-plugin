@@ -1,4 +1,8 @@
-import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
+import {
+  createWorkflowDiff,
+  readWorkflowStep,
+  type WorkflowEditCommand,
+} from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ArrowDownSm,
@@ -61,6 +65,7 @@ type DocumentViewProps = {
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
+  onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
   onExport?: () => Promise<string>;
   onReview: (
@@ -80,6 +85,7 @@ function WorkflowContent({
   onEdit,
   onEditYaml,
   onSave,
+  onResolveFile,
   onCreateFile,
   onExport,
   onReview,
@@ -406,15 +412,18 @@ function WorkflowContent({
               Refresh revision
             </Button>
           )}
-          {view === "diff" && document.diff && document.hostFile && (
-            <Button
-              color="primary"
-              size="sm"
-              onClick={() => void onSave().then(setFeedback)}
-            >
-              Save file
-            </Button>
-          )}
+          {view === "diff" &&
+            document.diff &&
+            document.hostFile &&
+            !document.externalFile && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() => void onSave().then(setFeedback)}
+              >
+                Save file
+              </Button>
+            )}
           {(view === "source" || view === "diff") && (
             <>
               {document.newFile &&
@@ -521,6 +530,47 @@ function WorkflowContent({
         <p className="edit-feedback" role="alert">
           {feedback}
         </p>
+      )}
+      {document.externalFile && (view === "diff" || view === "source") && (
+        <section className="file-conflict" aria-label="External file change">
+          <h2>File changed outside Daggler</h2>
+          <p>Compare the latest file with your unsaved buffer.</p>
+          <WorkflowDiff
+            label="Latest file to current buffer"
+            compact
+            diff={createWorkflowDiff(
+              document.externalFile.source,
+              document.source,
+              document.path ?? undefined,
+            )}
+          />
+          <div className="edit-actions">
+            <Button
+              size="sm"
+              color="secondary"
+              variant="outline"
+              onClick={() => {
+                onResolveFile("buffer");
+                setView("diff");
+                setFeedback("Review your changes against the latest file.");
+              }}
+            >
+              Keep my buffer
+            </Button>
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
+              onClick={() => {
+                onResolveFile("file");
+                setView("source");
+                setFeedback("Loaded the latest file.");
+              }}
+            >
+              Use latest file
+            </Button>
+          </div>
+        </section>
       )}
       {view === "validate" && (
         <>
@@ -1180,6 +1230,7 @@ export function WorkflowViewer() {
     editYaml,
     reviewWorkflow,
     refreshDraft,
+    resolveFile,
     saveHostFile,
     saveNewFile,
     exportYaml,
@@ -1519,6 +1570,7 @@ export function WorkflowViewer() {
           onEdit={(command) => editWorkflow(document, command)}
           onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
+          onResolveFile={(choice) => resolveFile(document, choice)}
           onCreateFile={() => saveNewFile(document)}
           onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}

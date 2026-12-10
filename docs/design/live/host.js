@@ -368,6 +368,16 @@ const send = (message) =>
     { jsonrpc: "2.0", ...message },
     location.origin,
   );
+// The file QA host can deliver the same update notification as a host editor.
+if (scene === "file")
+  window.replaceFixtureFile = (next) => {
+    source = String(next);
+    revision++;
+    send({
+      method: "notifications/resources/updated",
+      params: { uri: fileUri },
+    });
+  };
 function layout() {
   document
     .querySelector("article")

@@ -49,6 +49,12 @@ import {
   type WorkflowDocument,
 } from "./workflow-document";
 
+import {
+  readFileVersion,
+  receiveFileVersion,
+  writableFile,
+} from "./host-workflow-file";
+
 const embedded = window.parent !== window;
 const themePreferenceKey = "daggler:theme";
 type Theme = "light" | "dark";
@@ -202,6 +208,7 @@ export function useWorkflowHost() {
     const extensions = new OpenAIExtensions(app);
     let disposed = false;
     let fileEntrypoint = false;
+    let stopWatching: (() => void) | undefined;
     let activeLink: string | undefined;
     let interruptedRead = readPendingGitHubRead();
 
@@ -278,6 +285,7 @@ export function useWorkflowHost() {
       const input = OpenAIFileEntrypointInputSchema.safeParse(args);
       if (!input.success) return;
 
+      stopWatching?.();
       fileEntrypoint = true;
       const id = ++requestId.current;
       setState({ kind: "loading" });
@@ -291,35 +299,39 @@ export function useWorkflowHost() {
           );
 
         const { name, resourceUri } = input.data.file;
-        const result = await resources.read({
-          uri: resourceUri,
-          representation: "text",
-        });
-        const file = result.contents.find((entry) => entry.uri === resourceUri);
+        const version = await readFileVersion(resources, resourceUri);
         if (disposed || id !== requestId.current) return;
-        if (!file)
-          throw new Error("The host did not return the selected file.");
-        let source: string;
-        if ("text" in file) {
-          source = file.text;
-        } else {
-          if (file.blob.length > Math.ceil(maxWorkflowBytes / 3) * 4)
-            throw new Error(largeFileMessage);
-          const bytes = Uint8Array.from(atob(file.blob), (byte) =>
-            byte.charCodeAt(0),
-          );
-          source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        }
-        const document = inspectDocument("provided", name, source);
-        document.initialView = "source";
-        const etag = file.openaiMetadata?.etag;
-        if (file.openaiMetadata?.writable && etag) {
-          document.hostFile = { uri: resourceUri, etag };
-        }
-        setState({
-          kind: "ready",
-          document,
+        const doc = inspectDocument("provided", name, version.source);
+        doc.initialView = "source";
+        doc.hostFile = writableFile(version);
+        setState({ kind: "ready", document: doc });
+        let active = true;
+        let sequence = 0;
+        const remove = resources.addUpdateHandler(async (notification) => {
+          if (!active || notification.params.uri !== resourceUri) return;
+          const started = ++sequence;
+          try {
+            const latest = await readFileVersion(resources, resourceUri);
+            if (!active || disposed || started !== sequence) return;
+            setState((current) =>
+              current.kind === "ready" &&
+              current.document.documentId === doc.documentId
+                ? {
+                    kind: "ready",
+                    document: receiveFileVersion(current.document, latest),
+                  }
+                : current,
+            );
+          } catch {
+            /* The version-checked Save still detects a conflicting update. */
+          }
         });
+        void resources.subscribe({ uri: resourceUri }).catch(() => {});
+        stopWatching = () => {
+          active = false;
+          remove();
+          void resources.unsubscribe({ uri: resourceUri }).catch(() => {});
+        };
       } catch (error) {
         if (!disposed && id === requestId.current) {
           setState({
@@ -387,6 +399,7 @@ export function useWorkflowHost() {
 
     return () => {
       disposed = true;
+      stopWatching?.();
       activeHost.current = null;
       void app.close().catch(() => {});
     };
@@ -894,8 +907,24 @@ export function useWorkflowHost() {
         ifMatch: file.etag,
         text: document.source,
       });
-      if (result.outcome === "conflict")
-        return "This file changed outside Daggler. Reopen it and review your diff before trying again.";
+      if (result.outcome === "conflict") {
+        try {
+          const latest = await readFileVersion(resources, file.uri);
+          if (id === requestId.current)
+            setState((current) =>
+              current.kind === "ready" &&
+              current.document.documentId === document.documentId
+                ? {
+                    kind: "ready",
+                    document: receiveFileVersion(current.document, latest),
+                  }
+                : current,
+            );
+        } catch {
+          /* Keep the open buffer if the host cannot reread the file. */
+        }
+        return "This file changed outside Daggler. Review the latest file before saving.";
+      }
       if (result.outcome === "too-large")
         return "The file exceeds the host’s save limit.";
       if (id === requestId.current)
@@ -928,6 +957,21 @@ export function useWorkflowHost() {
     } finally {
       editInFlight.current = false;
     }
+  }
+
+  function resolveFile(doc: WorkflowDocument, choice: "buffer" | "file") {
+    const version = doc.externalFile;
+    if (!version) return;
+    setState((current) =>
+      current.kind === "ready" &&
+      current.document.documentId === doc.documentId &&
+      current.document.externalFile === version
+        ? {
+            kind: "ready",
+            document: receiveFileVersion(current.document, version, choice),
+          }
+        : current,
+    );
   }
 
   const shareSelection = useCallback(function (
@@ -988,6 +1032,7 @@ export function useWorkflowHost() {
     editYaml,
     reviewWorkflow,
     refreshDraft,
+    resolveFile,
     saveHostFile,
     saveNewFile,
     exportYaml: canExport ? exportYaml : undefined,

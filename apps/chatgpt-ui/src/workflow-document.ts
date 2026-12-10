@@ -8,6 +8,8 @@ import {
   type WorkflowInspection,
 } from "@daggler/workflow";
 
+import type { FileVersion } from "./host-workflow-file";
+
 export type DraftDecision = "accept" | "discard";
 
 export type WorkflowDocument = {
@@ -22,6 +24,7 @@ export type WorkflowDocument = {
   diff: string;
   newFile?: boolean;
   builder?: boolean;
+  externalFile?: FileVersion;
   hostFile?: { uri: string; etag: string };
   initialView?: "source" | "diff" | "fields";
   githubAvailable?: boolean;
