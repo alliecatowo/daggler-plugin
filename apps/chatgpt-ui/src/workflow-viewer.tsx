@@ -1323,6 +1323,8 @@ function WorkflowContent({
       <WorkflowDiagnostics
         document={diagnosed}
         reveal={view === "validate"}
+        runRemote={lint.runRemote}
+        lintPending={lint.pending}
         engineStatus={
           lint.pending
             ? "Checking with actionlint…"
