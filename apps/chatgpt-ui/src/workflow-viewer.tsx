@@ -26,6 +26,10 @@ import {
   contextualPrompt,
   failureRepairPrompt,
   localWorkflowRepairPrompt,
+  selectedJobPrompt,
+  workflowDiagnosticContext,
+  workflowSelectionText,
+  workflowYamlSelectionContext,
 } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -68,7 +72,7 @@ import {
   WorkflowYamlEditor,
   type YamlEditorActions,
 } from "./workflow-yaml-editor";
-import type { SourceAnchor } from "./workflow-source-anchor";
+import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 import {
   FixtureBranchPicker,
   FixtureFilePicker,
@@ -92,7 +96,7 @@ type DocumentViewProps = {
   callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
-  shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
+  shareSelection: (text?: string, title?: string) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
@@ -168,6 +172,9 @@ function WorkflowContent({
   const anchor =
     sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
   const yamlActions = useRef<YamlEditorActions>(null);
+  const [yamlSelection, setYamlSelection] = useState<YamlTextSelection | null>(
+    null,
+  );
   const [reviewing, setReviewing] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
@@ -209,6 +216,9 @@ function WorkflowContent({
       ),
     [document.source, diagnosed.inspection, execution, document.githubSnapshot],
   );
+  const jobPrompt = onAsk
+    ? selectedJobPrompt(document, selectedJob?.id ?? null)
+    : undefined;
   const selectedSource = useMemo(
     () =>
       view === "graph" && selectedJobId
@@ -263,6 +273,7 @@ function WorkflowContent({
     !document.localOrigin?.ref &&
     document.sourceKind === "provided" &&
     !snapshot &&
+    !document.newFile &&
     document.path
       ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
         ? ".github/workflows/" + document.path
@@ -288,9 +299,26 @@ function WorkflowContent({
     (view === "graph" || view === "fields") && !addingJob
       ? (selectedJob?.id ?? null)
       : null;
+  const diagnosticContext =
+    view === "source" || lintOpen
+      ? workflowDiagnosticContext(diagnosed, anchor)
+      : undefined;
+  const highlighted =
+    view === "source" && yamlSelection
+      ? workflowYamlSelectionContext(diagnosed, yamlSelection)
+      : undefined;
+  const attachment =
+    highlighted?.text ??
+    diagnosticContext?.text ??
+    workflowSelectionText(document, contextJob);
+  const attachmentTitle = highlighted
+    ? "Daggler YAML selection"
+    : diagnosticContext
+      ? "Daggler workflow diagnostics"
+      : undefined;
   useEffect(() => {
-    shareSelection(document, contextJob);
-  }, [document, contextJob, shareSelection]);
+    shareSelection(attachment, attachmentTitle);
+  }, [attachment, attachmentTitle, shareSelection]);
 
   useLayoutEffect(() => {
     if (
@@ -432,6 +460,17 @@ function WorkflowContent({
     }
   }
 
+  const diagnosticAction = onAsk &&
+    diagnosticContext &&
+    !highlighted &&
+    !localRepairPrompt && (
+      <AskChatGPTAction
+        key={diagnosticContext.prompt}
+        label="Ask about diagnostics"
+        prompt={diagnosticContext.prompt}
+        onAsk={onAsk}
+      />
+    );
   const diagnosticPanel = diagnostics.length > 0 && (
     <WorkflowDiagnostics
       document={diagnosed}
@@ -552,6 +591,7 @@ function WorkflowContent({
               </section>
             )}
             {diagnosticPanel}
+            {lintOpen && diagnosticAction}
           </LintStatus>
         </div>
         <div
@@ -619,6 +659,15 @@ function WorkflowContent({
               Add job
             </Button>
           )}
+          {onAsk && highlighted && (
+            <AskChatGPTAction
+              key={highlighted.prompt}
+              label="Ask about selection"
+              prompt={highlighted.prompt}
+              onAsk={onAsk}
+            />
+          )}
+          {!lintOpen && diagnosticAction}
           <WorkspaceJobSelectors
             jobs={jobs}
             evidence={selectorEvidence}
@@ -640,6 +689,11 @@ function WorkflowContent({
           />
           <RunDestinations
             local={Boolean(localFile)}
+            localUnavailable={
+              document.newFile && environment?.localRun
+                ? "Create file before running locally"
+                : undefined
+            }
             cloud={Boolean(dispatch && cloudOrigin)}
             select={(destination) => {
               if (destination === "simulate") setSimulated(true);
@@ -812,6 +866,7 @@ function WorkflowContent({
             visible={view === "source"}
             anchor={anchor}
             onEdit={onEditYaml}
+            onSelectionChange={setYamlSelection}
           />
         ) : (
           view === "source" && (
@@ -1041,6 +1096,14 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      {onAsk && jobPrompt && (
+                        <AskChatGPTAction
+                          key={jobPrompt}
+                          prompt={jobPrompt}
+                          onAsk={onAsk}
+                          label="Ask about this job"
+                        />
+                      )}
                       {selectedSource && (
                         <Button
                           size="xs"
@@ -1162,120 +1225,122 @@ function WorkflowContent({
                                     </div>
                                   )}
                                 </div>
-                                {sourceSpan && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    color="secondary"
-                                    variant="ghost"
-                                    uniform
-                                    aria-label={`View YAML for step ${index + 1}: ${step.name}`}
-                                    onClick={() => openSourceAt(sourceSpan)}
-                                  >
-                                    <Code aria-hidden="true" />
-                                  </Button>
-                                )}
-                                {editable && selectedJob.steps.length > 1 && (
-                                  <div className="edit-actions">
+                                <div className="inspector-step-controls">
+                                  {sourceSpan && (
                                     <Button
+                                      type="button"
+                                      size="xs"
                                       color="secondary"
                                       variant="ghost"
-                                      size="xs"
                                       uniform
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        index === 0
-                                      }
-                                      data-step-move="up"
-                                      aria-label={`Move step ${index + 1} up: ${step.name}`}
-                                      onClick={(event) =>
-                                        void moveStep(
-                                          selectedJob.id,
-                                          index,
-                                          "up",
-                                          event.currentTarget,
-                                        )
-                                      }
+                                      aria-label={`View YAML for step ${index + 1}: ${step.name}`}
+                                      onClick={() => openSourceAt(sourceSpan)}
                                     >
-                                      <ArrowUpSm aria-hidden="true" />
+                                      <Code aria-hidden="true" />
                                     </Button>
-                                    <Button
-                                      color="secondary"
-                                      variant="ghost"
-                                      size="xs"
-                                      uniform
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        index === selectedJob.steps.length - 1
-                                      }
-                                      data-step-move="down"
-                                      aria-label={`Move step ${index + 1} down: ${step.name}`}
-                                      onClick={(event) =>
-                                        void moveStep(
-                                          selectedJob.id,
-                                          index,
-                                          "down",
-                                          event.currentTarget,
-                                        )
-                                      }
-                                    >
-                                      <ArrowDownSm aria-hidden="true" />
-                                    </Button>
-                                    <Button
-                                      color="secondary"
-                                      variant="ghost"
-                                      size="xs"
-                                      uniform
-                                      data-step-remove
-                                      aria-label={`Remove step ${index + 1}: ${step.name}`}
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        runnableSteps <=
-                                          Number(kind !== "unknown")
-                                      }
-                                      onClick={(event) =>
-                                        void updateSteps(
-                                          {
-                                            type: "step.remove",
-                                            jobId: selectedJob.id,
+                                  )}
+                                  {editable && selectedJob.steps.length > 1 && (
+                                    <div className="edit-actions">
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          index === 0
+                                        }
+                                        data-step-move="up"
+                                        aria-label={`Move step ${index + 1} up: ${step.name}`}
+                                        onClick={(event) =>
+                                          void moveStep(
+                                            selectedJob.id,
                                             index,
-                                          },
-                                          index,
-                                          Math.min(
+                                            "up",
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <ArrowUpSm aria-hidden="true" />
+                                      </Button>
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          index === selectedJob.steps.length - 1
+                                        }
+                                        data-step-move="down"
+                                        aria-label={`Move step ${index + 1} down: ${step.name}`}
+                                        onClick={(event) =>
+                                          void moveStep(
+                                            selectedJob.id,
                                             index,
-                                            selectedJob.steps.length - 2,
-                                          ),
-                                          event.currentTarget,
+                                            "down",
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <ArrowDownSm aria-hidden="true" />
+                                      </Button>
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        data-step-remove
+                                        aria-label={`Remove step ${index + 1}: ${step.name}`}
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          runnableSteps <=
+                                            Number(kind !== "unknown")
+                                        }
+                                        onClick={(event) =>
+                                          void updateSteps(
+                                            {
+                                              type: "step.remove",
+                                              jobId: selectedJob.id,
+                                              index,
+                                            },
+                                            index,
+                                            Math.min(
+                                              index,
+                                              selectedJob.steps.length - 2,
+                                            ),
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <Trash aria-hidden="true" />
+                                      </Button>
+                                    </div>
+                                  )}
+                                  {editable && kind !== "unknown" ? (
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      aria-label={`Edit step ${index + 1}: ${step.name}`}
+                                      aria-expanded={editingStep === index}
+                                      data-step-edit
+                                      disabled={movingStep}
+                                      onClick={() =>
+                                        setEditingStep(
+                                          editingStep === index ? null : index,
                                         )
                                       }
                                     >
-                                      <Trash aria-hidden="true" />
+                                      Edit
                                     </Button>
-                                  </div>
-                                )}
-                                {editable && kind !== "unknown" ? (
-                                  <Button
-                                    color="secondary"
-                                    variant="ghost"
-                                    size="xs"
-                                    aria-label={`Edit step ${index + 1}: ${step.name}`}
-                                    aria-expanded={editingStep === index}
-                                    data-step-edit
-                                    disabled={movingStep}
-                                    onClick={() =>
-                                      setEditingStep(
-                                        editingStep === index ? null : index,
-                                      )
-                                    }
-                                  >
-                                    Edit
-                                  </Button>
-                                ) : (
-                                  <code>{kind}</code>
-                                )}
+                                  ) : (
+                                    <code>{kind}</code>
+                                  )}
+                                </div>
                               </div>
                               {advisories.map(
                                 (
@@ -1533,7 +1598,7 @@ export function WorkflowViewer() {
   }, [theme]);
 
   useEffect(() => {
-    if (!document) shareSelection(null, null);
+    if (!document) shareSelection();
   }, [document, shareSelection]);
 
   if (state.kind === "cancelled")

@@ -357,6 +357,7 @@ const hostHtml = `<!doctype html>
   const recoverGitHub = query.has("recoverGitHub");
   let authorized = false;
   if (recoverGitHub) frame.src = "/widget?widgetState";
+  if (query.has("diagnosticContext")) frame.src = "/widget?diagnosticContext";
   window.reloadAfterGitHubSignIn = () => {
     authorized = true;
     widget.location.reload();
@@ -402,7 +403,8 @@ const hostHtml = `<!doctype html>
         hostCapabilities: {
           message: {text: {}},
           ...(openFile && {serverResources: {}}),
-          experimental: {"openai/message": {}, ...(openFile && {"openai/resource": {}})}
+          ...(query.has("selectionContext") && {updateModelContext: {text: {}}}),
+          experimental: {"openai/message": {}, ...(openFile && {"openai/resource": {}}), ...(query.has("selectionContext") && {"openai/modelContext": {}})}
         },
         hostContext: {
           theme: openDraft ? "light" : "dark",
@@ -519,7 +521,19 @@ const hostHtml = `<!doctype html>
       send({id, result: workspaceHome});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
-    if (method === "ui/message") send({id, result: {}});
+    if (method === "ui/message" || method === "ui/update-model-context") send({id, result: {}});
+    if (method === "tools/call" && params.name === "get_open_workflow_path") {
+      const path = query.has("selectionContext") && !query.has("unpaired") ? fixture.path : undefined;
+      send({id, result: {content: [], structuredContent: path ? {path} : {}}});
+    }
+    if (method === "tools/call" && params.name === "lint_workflow_actionlint" && query.has("diagnosticContext")) {
+      const {source, revision} = params.arguments;
+      const diagnostics = source.includes("concurrncy") ? [{
+        code: "actionlint/syntax-check", severity: "error", line: 12, column: 3,
+        message: 'unexpected key "concurrncy" near fixture-private-source'
+      }] : [];
+      send({id, result: {content: [], structuredContent: {revision, version: "1.7.12", diagnostics}}});
+    }
     if (github && method === "tools/call" && params.name === "list_repositories") {
       if (failDiscovery && params.arguments.includeDefault === true) {
         failDiscovery = false;
@@ -584,8 +598,14 @@ const server = createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
-  const widgetSource =
+  let widgetSource =
     request.url === "/widget?widgetState" ? widgetWithState : widget;
+  if (request.url === "/widget?diagnosticContext") {
+    widgetSource = widget.replace(
+      "<head>",
+      `<head><meta name="daggler-environment" content='{"transport":"stdio","localRun":true,"actionlint":{"available":true}}'>`,
+    );
+  }
   response
     .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
     .end(path === "/widget" ? widgetSource : hostHtml);
@@ -1365,6 +1385,194 @@ try {
     ),
     false,
   );
+  // A native file selection sends only the verified relative file and job ID.
+  await page.goto(`${url}/?mode=fullscreen&file&selectionContext`);
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
+  await graph.click();
+  await app.getByLabel("Inspect Build job", { exact: true }).click();
+  await page.waitForFunction(() =>
+    window.requests.some(
+      ({ method, params }) =>
+        method === "ui/update-model-context" &&
+        params.content[0]?.text.includes(".github/workflows/ci.yml"),
+    ),
+  );
+  const readSelection = () =>
+    page.evaluate(
+      () =>
+        window.requests
+          .filter(({ method }) => method === "ui/update-model-context")
+          .at(-1)?.params.content,
+    );
+  const [selected] = await readSelection();
+  assert.equal(selected._meta["openai/title"], "Daggler job selection");
+  assert.match(selected.text, /Selected job ID: build/i);
+  assert.match(
+    selected.text,
+    /Use local file tools to read this exact checkout-relative file/,
+  );
+  assert.doesNotMatch(selected.text, /host-resource:|runs-on:|echo|\/Users\//);
+  assert.equal(
+    await page.evaluate(() =>
+      window.requests.some(({ method }) => method === "ui/message"),
+    ),
+    false,
+  );
+  await app.getByRole("button", { name: "Ask about this job" }).click();
+  await app.getByText("Follow-up added to your composer.").waitFor();
+  const jobMessage = await page.evaluate(
+    () => window.requests.find(({ method }) => method === "ui/message").params,
+  );
+  assert.equal(jobMessage._meta["openai/message"].send, false);
+  assert.match(
+    jobMessage.content[0].text,
+    /Selected job ID: build.*\.github\/workflows\/ci\.yml/i,
+  );
+  await app.getByRole("button", { name: "Close job details" }).click();
+  await page.waitForFunction(
+    () =>
+      window.requests
+        .filter(({ method }) => method === "ui/update-model-context")
+        .at(-1)?.params.content.length === 0,
+  );
+
+  await page.goto(`${url}/?mode=fullscreen&file&selectionContext&unpaired`);
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
+  await graph.click();
+  await app.getByLabel("Inspect Build job", { exact: true }).click();
+  await page.waitForFunction(() =>
+    window.requests.some(({ method }) => method === "ui/update-model-context"),
+  );
+  const [unpaired] = await readSelection();
+  assert.match(unpaired.text, /The host opened ci\.yml/);
+  assert.doesNotMatch(unpaired.text, /\.github\/workflows/);
+
+  await page.goto(
+    `${url}/?mode=fullscreen&file&selectionContext&diagnosticContext`,
+  );
+  await raw.waitFor();
+  await raw.fill(
+    [
+      "name: Selection smoke",
+      "on: push",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - run: echo private-other-line",
+      "",
+      "",
+      "",
+      "",
+      "concurrncy: fixture-private-source",
+      "",
+    ].join("\n"),
+  );
+  await page.waitForFunction(() =>
+    window.requests.some(
+      ({ method, params }) =>
+        method === "ui/update-model-context" &&
+        params.content[0]?.text.includes(
+          "actionlint/syntax-check at line 12, column 3",
+        ),
+    ),
+  );
+  const [diagnosticContext] = await readSelection();
+  assert.equal(
+    diagnosticContext._meta["openai/title"],
+    "Daggler workflow diagnostics",
+  );
+  assert.match(diagnosticContext.text, /1 errors.*unsaved editor buffer/);
+  assert.doesNotMatch(
+    diagnosticContext.text,
+    /concurrncy|fixture-private-source|host-resource:/,
+  );
+  await app.getByRole("button", { name: "Ask about diagnostics" }).click();
+  await app.getByText("Follow-up added to your composer.").waitFor();
+  const diagnosticMessage = await page.evaluate(
+    () => window.requests.find(({ method }) => method === "ui/message").params,
+  );
+  assert.equal(diagnosticMessage._meta["openai/message"].send, false);
+  assert.match(
+    diagnosticMessage.content[0].text,
+    /workflow key `concurrncy` was unexpected/,
+  );
+  assert.doesNotMatch(
+    diagnosticMessage.content[0].text,
+    /fixture-private-source/,
+  );
+  await app.getByRole("button", { name: "Jump to error on line 12" }).click();
+  assert.equal(
+    await app.getByRole("button", { name: "Ask about selection" }).count(),
+    0,
+  );
+  assert.equal(
+    (await readSelection())[0]._meta["openai/title"],
+    "Daggler workflow diagnostics",
+  );
+
+  const highlightedLine = raw
+    .locator(".cm-line")
+    .filter({ hasText: "concurrncy: fixture-private-source" });
+  await highlightedLine.click();
+  await raw.press("Home");
+  await raw.press("Shift+End");
+  await page.waitForFunction(
+    () =>
+      window.requests
+        .filter(({ method }) => method === "ui/update-model-context")
+        .at(-1)?.params.content[0]?._meta["openai/title"] ===
+      "Daggler YAML selection",
+  );
+  const [excerpt] = await readSelection();
+  assert.match(excerpt.text, /actionlint\/syntax-check at line 12, column 3/);
+  assert.match(excerpt.text, /"concurrncy: fixture-private-source"/);
+  assert.doesNotMatch(excerpt.text, /private-other-line/);
+  await app.getByRole("button", { name: "Ask about selection" }).click();
+  await app.getByText("Follow-up added to your composer.").waitFor();
+  const selectionMessage = await page.evaluate(
+    () =>
+      window.requests.filter(({ method }) => method === "ui/message").at(-1)
+        .params,
+  );
+  assert.match(
+    selectionMessage.content[0].text,
+    /"concurrncy: fixture-private-source"/,
+  );
+
+  await raw.press("ControlOrMeta+a");
+  await page.waitForFunction(
+    () =>
+      window.requests
+        .filter(({ method }) => method === "ui/update-model-context")
+        .at(-1)?.params.content[0]?._meta["openai/title"] ===
+      "Daggler workflow diagnostics",
+  );
+  assert.doesNotMatch(
+    (await readSelection())[0].text,
+    /fixture-private-source/,
+  );
+  const noSelection = () =>
+    page.waitForFunction(
+      () =>
+        window.requests
+          .filter(({ method }) => method === "ui/update-model-context")
+          .at(-1)?.params.content.length === 0,
+    );
+  await graph.click();
+  await noSelection();
+  const lint = app.getByRole("button", { name: "Lint", exact: true });
+  await lint.press("Enter");
+  await app.getByRole("button", { name: "Ask about diagnostics" }).waitFor();
+  await page.waitForFunction(() =>
+    window.requests
+      .filter(({ method }) => method === "ui/update-model-context")
+      .at(-1)
+      ?.params.content[0]?.text.includes("unsaved editor buffer"),
+  );
+  await lint.press("Escape");
+  await noSelection();
+
   // Lint the open host file's unsaved buffer. A quick fix is a single undoable
   // editor change and enters the same revision-guarded save path as typing.
   for (const width of [390, 1200]) {

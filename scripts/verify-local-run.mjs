@@ -329,6 +329,19 @@ try {
     exact: true,
   });
   await createFile.waitFor();
+  const runMenu = app.getByRole("button", { name: "Run", exact: true });
+  await runMenu.click();
+  const runLocal = app.getByRole("button", { name: /^Run locally/ });
+  assert.equal(await runLocal.isDisabled(), true);
+  assert.match(
+    await runLocal.innerText(),
+    /Create file before running locally/,
+  );
+  assert.equal(
+    await app.getByRole("button", { name: /^Simulate/ }).isEnabled(),
+    true,
+  );
+  await runMenu.press("Escape");
   await app.getByRole("button", { name: "Back", exact: true }).click();
   const pending = app.getByRole("region", { name: "Unsaved workflow" });
   await pending.getByRole("heading", { name: "paired-new.yml" }).waitFor();
@@ -339,6 +352,9 @@ try {
     .getByRole("alert")
     .filter({ hasText: "Created .github/workflows/paired-new.yml" })
     .waitFor();
+  await runMenu.click();
+  assert.equal(await runLocal.isEnabled(), true);
+  await runMenu.press("Escape");
   assert.match(
     await readFile(join(fixture, ".github/workflows/paired-new.yml"), "utf8"),
     /Workflow ready/,

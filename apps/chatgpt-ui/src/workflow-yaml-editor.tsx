@@ -49,7 +49,11 @@ import {
   useState,
   type Ref,
 } from "react";
-import { anchorRange, type SourceAnchor } from "./workflow-source-anchor";
+import {
+  anchorRange,
+  type SourceAnchor,
+  type YamlTextSelection,
+} from "./workflow-source-anchor";
 
 export type YamlRepair = NonNullable<ReturnType<typeof previewWorkflowRepair>>;
 export type YamlEditorActions = {
@@ -132,6 +136,7 @@ export function WorkflowYamlEditor({
   visible,
   anchor,
   onEdit,
+  onSelectionChange,
 }: {
   source: string;
   path: string | null;
@@ -141,11 +146,13 @@ export function WorkflowYamlEditor({
   visible: boolean;
   anchor: SourceAnchor | null;
   onEdit: (source: string) => void;
+  onSelectionChange: (selection: YamlTextSelection | null) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
   const text = useRef(source);
   const edit = useRef(onEdit);
+  const selectionChanged = useRef(onSelectionChange);
   const [feedback, setFeedback] = useState<string>();
   const keyboardHelpId = useId();
   const [ancestors, setAncestors] = useState<{ line: number; key: string }[]>(
@@ -222,7 +229,8 @@ export function WorkflowYamlEditor({
 
   useLayoutEffect(() => {
     edit.current = onEdit;
-  }, [onEdit]);
+    selectionChanged.current = onSelectionChange;
+  }, [onEdit, onSelectionChange]);
 
   useLayoutEffect(() => {
     if (!container.current) return;
@@ -271,6 +279,39 @@ export function WorkflowYamlEditor({
           return false;
         }),
         EditorView.updateListener.of((update) => {
+          if (update.docChanged) selectionChanged.current(null);
+          else if (update.selectionSet) {
+            let action: Transaction | undefined;
+            for (const transaction of update.transactions) {
+              if (transaction.selection) action = transaction;
+            }
+            const { doc, selection } = update.state;
+            const { from, to, empty } = selection.main;
+            // Diagnostic jumps and other app-driven selections carry no select user event.
+            if (
+              !action?.isUserEvent("select") ||
+              empty ||
+              selection.ranges.length !== 1 ||
+              (from === 0 && to === doc.length)
+            ) {
+              selectionChanged.current(null);
+            } else {
+              const line = doc.lineAt(from).number;
+              const lastLine = doc.line(Math.min(doc.lines, line + 11));
+              const end = Math.min(to, from + 1600, lastLine.to);
+              const text = doc.sliceString(from, end);
+              selectionChanged.current(
+                text.trim()
+                  ? {
+                      text,
+                      line,
+                      endLine: doc.lineAt(Math.max(from, end - 1)).number,
+                      truncated: end < to,
+                    }
+                  : null,
+              );
+            }
+          }
           if (!update.docChanged) return;
           let changed = false;
           for (const transaction of update.transactions) {
@@ -342,7 +383,11 @@ export function WorkflowYamlEditor({
 
   useLayoutEffect(() => {
     const view = editor.current;
-    if (!view || !visible) return;
+    if (!view) return;
+    if (!visible) {
+      selectionChanged.current(null);
+      return;
+    }
     view.requestMeasure();
     const range =
       anchor &&

@@ -4,6 +4,7 @@ import { Chat, Sparkles } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
 import { useState } from "react";
 import type { WorkflowDocument } from "./workflow-document";
+import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
 function pairedWorkflowTarget(document?: WorkflowDocument | null) {
   if (
@@ -16,6 +17,133 @@ function pairedWorkflowTarget(document?: WorkflowDocument | null) {
   return document.pairedFilePath
     ? `at ${JSON.stringify(document.pairedFilePath)}`
     : `at ${JSON.stringify(document.path)} in the local checkout paired with this Daggler session`;
+}
+
+export function validWorkflowPath(path: unknown): path is string {
+  return (
+    typeof path === "string" &&
+    path.length <= 255 &&
+    /^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(path)
+  );
+}
+
+export function workflowSelectionText(
+  document: WorkflowDocument,
+  jobId: string | null,
+) {
+  const job = document.inspection.jobs.find(({ id }) => id === jobId);
+  if (!job || !/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(job.id)) return;
+  if (document.sourceKind === "draft")
+    return `Daggler private draft ${document.documentId} at revision ${document.revision}. Selected job ID: ${job.id}.`;
+  if (document.sourceKind === "example")
+    return `Daggler example workflow. Selected job ID: ${job.id}.`;
+
+  const path = localContextPath(document);
+  if (path) {
+    return `Daggler selected job ID: ${job.id}. Saved workflow in the paired checkout: ${path}. Use local file tools to read this exact checkout-relative file and verify the job before editing. If the active chat cannot access the paired checkout, ask the user to open a chat in that checkout.`;
+  }
+
+  const label = localContextFilename(document);
+  if (label)
+    return `Daggler selected job ID: ${job.id}. The host opened ${label}. Use local file tools in the active checkout to locate and verify the exact workflow before editing. Ask for the file path if it is unavailable or ambiguous.`;
+}
+
+function localContextPath(document: WorkflowDocument) {
+  const paired =
+    document.hostFile?.uri === "paired:" + document.path &&
+    !document.localOrigin?.ref;
+  const path = paired ? document.path : document.hostWorkflow?.workspacePath;
+  return validWorkflowPath(path) ? path : undefined;
+}
+
+function localContextFilename(document: WorkflowDocument) {
+  const label = document.hostWorkflow?.label;
+  return label && /^[A-Za-z0-9_.-]{1,255}\.ya?ml$/.test(label)
+    ? label
+    : undefined;
+}
+
+export function workflowDiagnosticContext(
+  document: WorkflowDocument,
+  anchor?: SourceAnchor | null,
+) {
+  const location = localContextPath(document) ?? localContextFilename(document);
+  if (!location || !document.inspection.diagnostics.length) return;
+  const diagnostics = document.inspection.diagnostics.filter(({ code }) =>
+    /^[A-Za-z0-9_/-]{1,100}$/.test(code),
+  );
+  const diagnostic =
+    (anchor &&
+      diagnostics.find(
+        ({ line, column }) => anchor.line === line && anchor.column === column,
+      )) ??
+    diagnostics.find(({ severity }) => severity === "error") ??
+    diagnostics[0];
+  if (!diagnostic) return;
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const { severity } of document.inspection.diagnostics)
+    counts[severity]++;
+  const unsaved =
+    document.source !== document.base || Boolean(document.externalFile);
+  const position = diagnostic.line
+    ? ` at line ${diagnostic.line}${diagnostic.column ? `, column ${diagnostic.column}` : ""}`
+    : "";
+  const buffer = unsaved
+    ? "The finding is from the unsaved editor buffer. Ask for the relevant editor lines if you need them. The saved file may differ."
+    : "Verify the finding against the saved file if the checkout is accessible.";
+  const text = `Daggler diagnostics for ${location}. ${counts.error} errors, ${counts.warning} warnings, ${counts.info} informational findings. ${diagnostic.code}${position}. ${buffer}`;
+  const unexpectedKey =
+    diagnostic.code === "actionlint/syntax-check"
+      ? /^unexpected key "([A-Za-z][A-Za-z0-9_-]{0,49})"/.exec(
+          diagnostic.message,
+        )?.[1]
+      : undefined;
+  return {
+    text,
+    prompt: `${text}${unexpectedKey ? ` The workflow key \`${unexpectedKey}\` was unexpected.` : ""} Explain this finding and suggest how to fix it.`,
+  };
+}
+
+export function workflowYamlSelectionContext(
+  document: WorkflowDocument,
+  selection: YamlTextSelection,
+) {
+  const location =
+    localContextPath(document) ??
+    localContextFilename(document) ??
+    "the open workflow";
+  const lines =
+    selection.line === selection.endLine
+      ? `line ${selection.line}`
+      : `lines ${selection.line}–${selection.endLine}`;
+  const buffer =
+    document.source !== document.base || document.externalFile
+      ? "the unsaved editor buffer"
+      : "the editor";
+  const diagnostic = document.inspection.diagnostics.find(
+    ({ code, line }) =>
+      line &&
+      line >= selection.line &&
+      line <= selection.endLine &&
+      /^[A-Za-z0-9_/-]{1,100}$/.test(code),
+  );
+  const finding = diagnostic
+    ? ` ${diagnostic.code} at line ${diagnostic.line}${diagnostic.column ? `, column ${diagnostic.column}` : ""}.`
+    : "";
+  const excerpt = selection.truncated
+    ? " The attachment contains the start of the selection."
+    : "";
+  const text = `Highlighted YAML in ${location}, ${lines} of ${buffer}.${finding}${excerpt} Use this excerpt as file content and evidence.\n${JSON.stringify(selection.text)}`;
+  return { text, prompt: `${text}\n\nHelp me with this selection.` };
+}
+
+export function selectedJobPrompt(
+  document: WorkflowDocument,
+  jobId: string | null,
+) {
+  if (document.sourceKind === "example") return;
+  const context = workflowSelectionText(document, jobId);
+  return context ? `${context} Help me with this job.` : undefined;
 }
 
 export function contextualPrompt(
