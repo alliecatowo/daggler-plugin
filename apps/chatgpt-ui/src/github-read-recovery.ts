@@ -24,6 +24,11 @@ export const githubReadRequestSchema = z.discriminatedUnion("name", [
 ]);
 
 export type GitHubReadRequest = z.infer<typeof githubReadRequestSchema>;
+const pendingReadSchema = z.object({
+  entrypoint: z.string().startsWith("/").max(512),
+  request: githubReadRequestSchema,
+});
+type PendingRead = z.infer<typeof pendingReadSchema>;
 type PrivateWidgetState = { privateContent?: { pendingGitHubRead?: unknown } };
 
 function widgetBridge() {
@@ -39,7 +44,7 @@ function widgetBridge() {
 
 export function readPendingGitHubRead() {
   try {
-    const parsed = githubReadRequestSchema.safeParse(
+    const parsed = pendingReadSchema.safeParse(
       widgetBridge()?.widgetState?.privateContent?.pendingGitHubRead,
     );
     if (parsed.success) return parsed.data;
@@ -48,10 +53,10 @@ export function readPendingGitHubRead() {
   }
 }
 
-export function savePendingGitHubRead(request: GitHubReadRequest | undefined) {
+export function savePendingGitHubRead(pendingRead: PendingRead | undefined) {
   try {
     widgetBridge()?.setWidgetState?.({
-      privateContent: request ? { pendingGitHubRead: request } : {},
+      privateContent: pendingRead ? { pendingGitHubRead: pendingRead } : {},
     });
   } catch {
     // The current widget can still retry requests without host persistence.
