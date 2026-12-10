@@ -12,6 +12,7 @@ import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/share
 export type ScopedGrant = {
   scopes?: string[];
   sandboxPolicyFingerprint?: string;
+  publishPolicyFingerprint?: string;
 };
 
 type Pending = ScopedGrant & {

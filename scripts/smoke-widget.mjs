@@ -53,6 +53,38 @@ const receipt = {
     message: "GitHub accepted the rerun.",
   },
 };
+const publishTarget = {
+  owner: "sample",
+  repo: "sandbox",
+  repositoryId: 21,
+  draftId: approvalId,
+  revision: 2,
+  branch: `daggler/publish/${approvalId}-2`,
+  baseBranch: "main",
+  baseSha: "1".repeat(40),
+  path: example.path,
+};
+const publishReview = {
+  content: [],
+  structuredContent: {
+    kind: "github-publish-preview",
+    approvalId,
+    target: publishTarget,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  },
+  _meta: { approvalToken, diff: "+    runs-on: macos-latest" },
+};
+const publishReceipt = {
+  content: [],
+  structuredContent: {
+    kind: "github-publish-receipt",
+    approvalId,
+    target: publishTarget,
+    status: "published",
+    commitSha: "2".repeat(40),
+    url: `https://github.com/sample/sandbox/tree/${publishTarget.branch}`,
+  },
+};
 
 const hostHtml = `<!doctype html>
 <title>Local MCP Apps test host</title>
@@ -100,7 +132,8 @@ const hostHtml = `<!doctype html>
       } else {
         notify("ui/notifications/tool-result", query.has("approval")
           ? ${JSON.stringify(approval)}
-          : {content: [], structuredContent: fixture});
+          : query.has("publish") ? ${JSON.stringify(publishReview)}
+            : {content: [], structuredContent: fixture});
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -119,6 +152,9 @@ const hostHtml = `<!doctype html>
     }
     if (method === "tools/call" && params.name === "confirm_run_action") {
       send({id, result: ${JSON.stringify(receipt)}});
+    }
+    if (method === "tools/call" && params.name === "confirm_workflow_publish") {
+      send({id, result: ${JSON.stringify(publishReceipt)}});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -269,6 +305,28 @@ try {
     { name: "confirm_run_action", arguments: { approvalToken } },
   ]);
   assert.equal(await card.count(), 0);
+  await page.goto(`${url}/?publish`);
+  const publication = app.getByRole("region", {
+    name: "Sandbox workflow publication",
+  });
+  await publication
+    .getByRole("heading", { name: "Review sandbox publication" })
+    .waitFor();
+  await publication
+    .getByLabel("Unified workflow diff")
+    .getByText("runs-on: macos-latest", { exact: false })
+    .waitFor();
+  assert.deepEqual(await toolCalls(), []);
+  await publication
+    .getByRole("button", { name: "Confirm publication" })
+    .press("Enter");
+  await publication
+    .getByRole("status")
+    .getByText("GitHub confirmed the new sandbox branch.")
+    .waitFor();
+  assert.deepEqual(await toolCalls(), [
+    { name: "confirm_workflow_publish", arguments: { approvalToken } },
+  ]);
   assert.deepEqual(errors, []);
   console.log(
     "Verified inline cards, composer drafts, fullscreen workflow, revision-guarded YAML saves, and sandbox approval and receipt.",

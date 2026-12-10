@@ -1,4 +1,9 @@
-import { hasFailureConclusion, maxRunListPage } from "@daggler/ci-contracts";
+import {
+  hasFailureConclusion,
+  maxRunListPage,
+  runActionReviewedSha,
+  type SandboxPublishPolicy,
+} from "@daggler/ci-contracts";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
@@ -138,7 +143,10 @@ export class GitHubActions {
     });
   }
 
-  async *#repositories(owner?: string, requireWrite = false) {
+  async *#repositories(
+    owner?: string,
+    purpose: "read" | "run" | "publish" = "read",
+  ) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
         per_page: maxInstallations,
@@ -146,8 +154,12 @@ export class GitHubActions {
     const matching = installations.data.installations.filter(
       (installation) =>
         !installation.suspended_at &&
-        (installation.permissions.actions === "write" ||
-          (!requireWrite && installation.permissions.actions === "read")) &&
+        (purpose === "publish"
+          ? installation.permissions.contents === "write" &&
+            installation.permissions.workflows === "write"
+          : installation.permissions.actions === "write" ||
+            (purpose === "read" &&
+              installation.permissions.actions === "read")) &&
         (owner === undefined ||
           (installation.account != null &&
             "login" in installation.account &&
@@ -184,11 +196,11 @@ export class GitHubActions {
     return repositories;
   }
 
-  async #findRepository(target: RepositoryTarget, requireWrite = false) {
-    for await (const repository of this.#repositories(
-      target.owner,
-      requireWrite,
-    )) {
+  async #findRepository(
+    target: RepositoryTarget,
+    purpose: "read" | "run" | "publish" = "read",
+  ) {
+    for await (const repository of this.#repositories(target.owner, purpose)) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
         repository.name.toLowerCase() === target.repo.toLowerCase()
@@ -207,7 +219,7 @@ export class GitHubActions {
   }
 
   async #authorizeSandboxRepository(target: RepositoryTarget) {
-    const repository = await this.#findRepository(target, true);
+    const repository = await this.#findRepository(target, "run");
     const params = { owner: repository.owner.login, repo: repository.name };
     const { data } = await this.#api.rest.repos.get(params);
     if (
@@ -241,6 +253,126 @@ export class GitHubActions {
       ref: run.head_branch,
       headSha: run.head_sha,
     };
+  }
+
+  async verifySandboxPublishBase(policy: SandboxPublishPolicy) {
+    const repository = await this.#findRepository(policy, "publish");
+    const target = { owner: repository.owner.login, repo: repository.name };
+    const { data } = await this.#api.rest.repos.get(target);
+    if (
+      repository.id !== policy.repositoryId ||
+      data.id !== policy.repositoryId ||
+      !data.private ||
+      data.archived ||
+      data.disabled ||
+      data.permissions?.push !== true
+    ) {
+      throw new GitHubToolError(
+        "The connected account cannot publish to this private sandbox repository.",
+      );
+    }
+    const { data: branch } = await this.#api.rest.repos.getBranch({
+      ...target,
+      branch: policy.baseBranch,
+    });
+    if (branch.commit.sha !== policy.baseSha)
+      throw new GitHubToolError(
+        "The sandbox base has moved. Open the reviewed workflow at the current allowed base.",
+      );
+    return target;
+  }
+
+  async stageSandboxWorkflow(policy: SandboxPublishPolicy, source: string) {
+    const target = await this.verifySandboxPublishBase(policy);
+    const { data: parent } = await this.#api.rest.git.getCommit({
+      ...target,
+      commit_sha: policy.baseSha,
+    });
+    if (
+      parent.sha !== policy.baseSha ||
+      !runActionReviewedSha.safeParse(parent.tree.sha).success
+    )
+      throw new GitHubToolError(
+        "GitHub did not return the reviewed commit tree.",
+      );
+    const { data: base } = await this.#api.rest.git.getTree({
+      ...target,
+      tree_sha: parent.tree.sha,
+      recursive: "1",
+    });
+    const file = base.tree.find((entry) => entry.path === policy.path);
+    if (
+      base.truncated ||
+      file?.type !== "blob" ||
+      (file.mode !== "100644" && file.mode !== "100755")
+    )
+      throw new GitHubToolError(
+        "The reviewed workflow is missing or is not a regular file.",
+      );
+    const { data: tree } = await this.#api.rest.git.createTree({
+      ...target,
+      base_tree: parent.tree.sha,
+      tree: [
+        { path: policy.path, mode: file.mode, type: "blob", content: source },
+      ],
+    });
+    const { data: commit } = await this.#api.rest.git.createCommit({
+      ...target,
+      message: "Publish reviewed Daggler workflow draft",
+      tree: runActionReviewedSha.parse(tree.sha),
+      parents: [policy.baseSha],
+    });
+    if (
+      commit.tree.sha !== tree.sha ||
+      commit.parents.length !== 1 ||
+      commit.parents[0]?.sha !== policy.baseSha
+    )
+      throw new GitHubToolError(
+        "GitHub did not confirm the reviewed commit contents and parent.",
+      );
+    return runActionReviewedSha.parse(commit.sha);
+  }
+
+  async createSandboxPublicationBranch(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    sha: string,
+  ) {
+    if (
+      !/^daggler\/publish\/[a-f0-9-]{36}-[1-9]\d*$/.test(branch) ||
+      branch === policy.baseBranch
+    )
+      throw new GitHubToolError(
+        "Publication requires a new Daggler sandbox branch.",
+      );
+    const target = { owner: policy.owner, repo: policy.repo };
+    const ref = `refs/heads/${branch}`;
+    const matches = (value: {
+      ref: string;
+      object: { type: string; sha: string };
+    }) =>
+      value.ref === ref &&
+      value.object.type === "commit" &&
+      value.object.sha === sha;
+    try {
+      const { data } = await this.#api.rest.git.createRef({
+        ...target,
+        ref,
+        sha,
+      });
+      if (matches(data)) return true;
+    } catch {
+      // A lost receipt or a racing creation is resolved by checking the exact ref.
+    }
+    try {
+      const { data } = await this.#api.rest.git.getRef({
+        ...target,
+        ref: `heads/${branch}`,
+      });
+      return matches(data);
+    } catch {
+      return false;
+    }
   }
 
   async getSandboxDispatchState(

@@ -87,3 +87,20 @@ The hosted plugin remains read-only when `DAGGLER_SANDBOX_RUN_ACTIONS` is unset.
 ```
 
 `prepare_run_action` shows the exact target. The native approval card is the only surface that can submit that approval. Refreshing the reviewed commit requires updating the allowlist and linking again for run access. Check the provider receipt before interpreting the result. A provider acknowledgement establishes that GitHub accepted a request. Inspect the resulting run to verify its commit and conclusion.
+
+## Optional sandbox publication
+
+Leave `DAGGLER_SANDBOX_PUBLISH` unset to keep publication disabled. The policy accepts one exact private sandbox repository and workflow. Review the complete base tree and verify GitHub branch-creation and push triggers exclude the generated `daggler/publish/*` branches before enabling. The linked account and GitHub App installation need write access to Contents and Workflows. The MCP connection must separately consent to `ci:publish`.
+
+```json
+{
+  "owner": "alliecatowo",
+  "repo": "daggler-ci-sandbox",
+  "repositoryId": 1491711639,
+  "baseBranch": "main",
+  "baseSha": "31487c72ac415cbc61d0fb809789dc927c4005df",
+  "path": ".github/workflows/ci.yml"
+}
+```
+
+Ask Daggler to review publication from the edited private draft. The native card binds the diff, draft revision, base commit, and generated branch to one approval. The server creates a new branch at the resulting commit and records the receipt. If GitHub does not confirm it, check the exact branch before preparing another publication. Keep workflow execution separately approved.

@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { SandboxPublishPolicy } from "@daggler/ci-contracts";
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import {
   createOAuthMetadata,
@@ -12,6 +13,7 @@ import {
   parseSandboxRunAllowlist,
   type SandboxRunPolicy,
 } from "../run-actions/policy.ts";
+import { parseSandboxPublishPolicy } from "../publish/policy.ts";
 import { createGitHubOAuth } from "./github-oauth.ts";
 import { DagglerOAuthProvider } from "./provider.ts";
 import { AuthStore } from "./storage.ts";
@@ -70,6 +72,7 @@ export function createDagglerAuth({
   encryptionKey,
   redirectUris = [],
   sandboxRunAllowlist = [],
+  publishPolicy,
   proxyHops = 0,
   request,
 }: {
@@ -80,6 +83,7 @@ export function createDagglerAuth({
   encryptionKey: Buffer;
   redirectUris?: readonly string[];
   sandboxRunAllowlist?: readonly SandboxRunPolicy[];
+  publishPolicy?: SandboxPublishPolicy;
   proxyHops?: number;
   request?: typeof fetch;
 }) {
@@ -111,6 +115,7 @@ export function createDagglerAuth({
     resource,
     new Set([defaultRedirect, ...redirectUris.map(validateRedirect)]),
     sandboxRunAllowlist,
+    publishPolicy,
   );
   const options = {
     provider,
@@ -185,6 +190,9 @@ export function createDagglerAuth({
     githubRunIdentity(auth: AuthInfo | undefined) {
       return provider.githubRunIdentity(auth);
     },
+    githubPublishGrant(auth: AuthInfo | undefined) {
+      return provider.githubPublishGrant(auth);
+    },
     githubSubscriptionGrant(auth: AuthInfo | undefined) {
       return provider.githubSubscriptionGrant(auth);
     },
@@ -247,5 +255,6 @@ export function createDagglerAuthFromEnv(
     sandboxRunAllowlist: parseSandboxRunAllowlist(
       env.DAGGLER_SANDBOX_RUN_ACTIONS,
     ),
+    publishPolicy: parseSandboxPublishPolicy(env.DAGGLER_SANDBOX_PUBLISH),
   });
 }

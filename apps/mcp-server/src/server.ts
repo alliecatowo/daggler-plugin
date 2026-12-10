@@ -24,6 +24,10 @@ import { GitHubActions, GitHubToolError } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
 import {
+  registerSandboxPublishTools,
+  type SandboxPublisher,
+} from "./publish/index.ts";
+import {
   registerSandboxRunTools,
   type createSandboxRunActions,
 } from "./run-actions/index.ts";
@@ -43,11 +47,13 @@ export function createMcpServer({
   auth,
   drafts,
   runActions,
+  publisher,
 }: {
   uiFile?: URL;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   runActions?: ReturnType<typeof createSandboxRunActions>;
+  publisher?: SandboxPublisher;
 } = {}) {
   const server = new McpServer(
     { name: "daggler", version: "0.1.0" },
@@ -227,6 +233,13 @@ export function createMcpServer({
       registerSandboxRunTools(server, {
         actions: runActions,
         authorize: auth.githubRunIdentity,
+        resourceMetadataUrl: auth.resourceMetadataUrl,
+        workflowResourceUri: WORKFLOW_RESOURCE_URI,
+      });
+    if (publisher)
+      registerSandboxPublishTools(server, {
+        publisher,
+        authorize: auth.githubPublishGrant,
         resourceMetadataUrl: auth.resourceMetadataUrl,
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
       });
