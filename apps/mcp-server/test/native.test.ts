@@ -60,6 +60,7 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
   let authInfo: AuthInfo | undefined;
   let capabilities: unknown;
   let repoGranted = true;
+  let runListStatus = 200;
   const mcp = new McpServer({ name: "native-test", version: "1.0.0" });
   registerGitHubNativeExtensions(mcp, {
     authorize: async (auth) =>
@@ -69,7 +70,7 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
     hostedPluginId: app.pluginId,
     hostedEntrypointTool: app.entrypointTool,
     fetch: async (url, options) => {
-      const { pathname, href } = new URL(String(url));
+      const { pathname, href, searchParams } = new URL(String(url));
       calls.push(pathname);
       assert.equal(
         new Headers(options?.headers).get("authorization"),
@@ -90,6 +91,25 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
           });
           break;
         case "/user/installations/42/repositories":
+          if (!searchParams.has("page")) {
+            const repositories = Array.from({ length: 100 }, (_, index) => ({
+              id: 1_000 + index,
+              owner: { login: "Acme" },
+              name: `unrelated-${index}`,
+              private: true,
+              default_branch: "main",
+            }));
+            const next = new URL(href);
+            next.searchParams.set("page", "2");
+            response = Response.json(
+              {
+                total_count: repositories.length + Number(repoGranted),
+                repositories,
+              },
+              { headers: { link: `<${next.href}>; rel="next"` } },
+            );
+            break;
+          }
           response = Response.json({
             total_count: Number(repoGranted),
             repositories: repoGranted
@@ -106,7 +126,13 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
           });
           break;
         case "/repos/Acme/pipeline/actions/runs":
-          response = Response.json({ total_count: 1, workflow_runs: [run] });
+          response =
+            runListStatus === 200
+              ? Response.json({ total_count: 1, workflow_runs: [run] })
+              : Response.json(
+                  { message: "Unavailable" },
+                  { status: runListStatus },
+                );
           break;
         case "/repos/Acme/pipeline/actions/runs/147":
         case "/repos/Acme/pipeline/actions/runs/147/attempts/2":
@@ -169,14 +195,24 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
     JSON.stringify(repoSearch.structuredContent),
     new RegExp(repoUri),
   );
-  for (const query of [
-    "acme/pipeline CI",
-    "acme/pipeline#147",
-    "acme/pipeline",
-  ]) {
+  for (const query of ["acme/pipeline CI", "acme/pipeline#147"]) {
     const result = await search(query);
     assert.match(JSON.stringify(result.structuredContent), new RegExp(runUri));
   }
+  const exact = await search("ACME/PIPELINE");
+  assert.deepEqual(
+    (exact.structuredContent?.items as Array<{ uri: string }>).map(
+      ({ uri }) => uri,
+    ),
+    [repoUri, runUri],
+  );
+  const prefix = await search("acme/pipe");
+  assert.deepEqual(
+    (prefix.structuredContent?.items as Array<{ uri: string }>).map(
+      ({ uri }) => uri,
+    ),
+    [repoUri],
+  );
   assert.deepEqual(
     (await search("acme/pipeline nonexistent")).structuredContent,
     { items: [] },
@@ -199,7 +235,21 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
   assert.equal(JSON.parse(String(text)).run.attempt, 2);
   assert.doesNotMatch(JSON.stringify(resource), /github-user-credential/);
 
+  runListStatus = 404;
+  assert.deepEqual((await search("acme/pipeline")).structuredContent, {
+    items: [],
+  });
+  runListStatus = 401;
+  const expired = await search("acme/pipeline");
+  assert.equal(expired.isError, true);
+  assert.ok(expired._meta?.["mcp/www_authenticate"]);
+
   repoGranted = false;
+  const before = calls.length;
+  assert.deepEqual((await search("acme/pipeline")).structuredContent, {
+    items: [],
+  });
+  assert.ok(!calls.slice(before).some((path) => path.startsWith("/repos/")));
   assert.deepEqual((await search("acme/pipeline CI")).structuredContent, {
     items: [],
   });
