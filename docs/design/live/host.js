@@ -8,6 +8,9 @@ import {
 const repository = { owner: "sample", name: "sandbox" };
 const run = {
   id: 89,
+  runNumber: 12,
+  workflowId: 34,
+  path: ".github/workflows/ci.yml",
   attempt: 2,
   name: "CI",
   branch: "main",
@@ -247,6 +250,17 @@ async function readTool(name, args, meta) {
             url: "https://github.com/sample/sandbox",
           },
         ],
+      });
+    case "list_repository_branches":
+      return result({
+        repository,
+        expectedRepositoryId: 21,
+        branches: [
+          { name: "main", headSha: repositoryWorkflowOrigin.headSha },
+          { name: "release/next", headSha: "5".repeat(40) },
+        ],
+        page: 1,
+        hasNextPage: false,
       });
     case "list_repository_workflows":
       return result({
