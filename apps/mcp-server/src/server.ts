@@ -87,7 +87,12 @@ export function createMcpServer({
     });
   }
   registerWorkflowBuilder(server, WORKFLOW_RESOURCE_URI, Boolean(drafts));
-  registerWorkflowEnvironment(server, local, Boolean(workspaceRoot));
+  registerWorkflowEnvironment(
+    server,
+    local,
+    Boolean(workspaceRoot),
+    Boolean(auth),
+  );
 
   registerAppResource(
     server,
@@ -110,6 +115,7 @@ export function createMcpServer({
       const environment = await workflowEnvironment(
         local,
         Boolean(workspaceRoot),
+        Boolean(auth),
       );
       const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
       return {

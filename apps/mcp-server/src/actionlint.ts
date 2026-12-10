@@ -122,10 +122,15 @@ export async function checkWithActionlint(source: string, revision: number) {
   }
 }
 
-export async function workflowEnvironment(local: boolean, localRun: boolean) {
+export async function workflowEnvironment(
+  local: boolean,
+  localRun: boolean,
+  githubAvailable: boolean,
+) {
   const engine = await actionlintEngine();
   return {
     transport: local ? "stdio" : "http",
+    githubAvailable,
     actionlint: engine
       ? { available: true, version: engine.version }
       : { available: false },
@@ -137,6 +142,7 @@ export function registerWorkflowEnvironment(
   server: McpServer,
   local: boolean,
   localRun: boolean,
+  githubAvailable: boolean,
 ) {
   const annotations = {
     readOnlyHint: true,
@@ -156,7 +162,11 @@ export function registerWorkflowEnvironment(
     },
     async () => ({
       content: [],
-      structuredContent: await workflowEnvironment(local, localRun),
+      structuredContent: await workflowEnvironment(
+        local,
+        localRun,
+        githubAvailable,
+      ),
     }),
   );
   server.registerTool(
