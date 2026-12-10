@@ -15,6 +15,45 @@ const example = {
   source: WORKFLOW_EXAMPLE,
 };
 
+const approvalToken = "A".repeat(43);
+const approvalId = "380bb270-e7b2-4e4b-9493-4dd91fd3b1c6";
+const rerunTarget = {
+  action: "rerun",
+  owner: "sample",
+  repo: "sandbox",
+  repositoryId: 21,
+  workflowId: 34,
+  ref: "main",
+  headSha: "1".repeat(40),
+  runId: 89,
+  attempt: 2,
+};
+const approval = {
+  content: [],
+  structuredContent: {
+    kind: "github-run-action-preview",
+    approvalId,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+    target: rerunTarget,
+  },
+  _meta: { approvalToken },
+};
+const receipt = {
+  content: [],
+  structuredContent: {
+    kind: "github-run-action-receipt",
+    evidence: "github-actions",
+    approvalId,
+    status: "accepted",
+    target: rerunTarget,
+    githubStatus: 201,
+    runId: 89,
+    url: "https://github.com/sample/sandbox/actions/runs/89",
+    observedAt: "2026-12-10T00:00:00.000Z",
+    message: "GitHub accepted the rerun.",
+  },
+};
+
 const hostHtml = `<!doctype html>
 <title>Local MCP Apps test host</title>
 <iframe src="/widget" title="Daggler widget" style="width:100%;height:720px;border:0"></iframe>
@@ -62,9 +101,9 @@ const hostHtml = `<!doctype html>
           arguments: {file: {name: fixture.path, resourceUri: fileUri}}
         });
       } else {
-        notify("ui/notifications/tool-result", {
-          content: [], structuredContent: fixture, _meta: {githubAvailable: github}
-        });
+        notify("ui/notifications/tool-result", query.has("approval")
+          ? ${JSON.stringify(approval)}
+          : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -80,6 +119,9 @@ const hostHtml = `<!doctype html>
         etag = "fixture-2";
         send({id, result: {outcome: "saved", etag}});
       }
+    }
+    if (method === "tools/call" && params.name === "confirm_run_action") {
+      send({id, result: ${JSON.stringify(receipt)}});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -179,6 +221,27 @@ try {
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
 
+  const buildJob = app.getByRole("group", { name: "Inspect Build job" });
+  await buildJob.click();
+  const removeJob = app.getByRole("button", {
+    name: "Remove job",
+    exact: true,
+  });
+  const review = app.getByRole("region", { name: "Review job removal" });
+  await removeJob.click();
+  await review
+    .getByText("The draft will also remove this prerequisite from test.")
+    .waitFor();
+  await review.getByRole("button", { name: "Cancel" }).click();
+  await buildJob.waitFor();
+  await removeJob.click();
+  await review.getByRole("button", { name: "Confirm removal" }).press("Enter");
+  const removalDiff = await app.getByLabel("Unified workflow diff").innerText();
+  assert.match(removalDiff, /-  build:/);
+  assert.match(removalDiff, /[+].*needs: \[\]/);
+  await workspace.getByRole("button", { name: "Graph", exact: true }).click();
+  assert.equal(await buildJob.count(), 0);
+
   await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
   const browseGitHub = app.getByRole("button", { name: "Browse GitHub" });
   await browseGitHub.click();
@@ -253,11 +316,51 @@ try {
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
   await app.getByLabel("Command", { exact: true }).fill("echo first save");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
+  await app
+    .getByRole("group", { name: "Step 2", exact: true })
+    .getByLabel("Command", { exact: true })
+    .fill("echo moved step");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
+  await app
+    .getByRole("group", { name: "Step 3", exact: true })
+    .getByLabel("Command", { exact: true })
+    .fill("echo last step");
   await app
     .getByRole("button", { name: "Add job", exact: true })
     .last()
     .click();
+
+  const moveUp = (number) =>
+    app.getByRole("button", { name: `Move step ${number} up: Step ${number}` });
+  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
+  const command = app.getByLabel("Command", { exact: true });
+  await command.fill("echo unsaved");
+  assert.equal(await moveUp(3).isEnabled(), false);
+  await app
+    .getByText("Save or cancel the step edit before reordering.")
+    .waitFor();
+  assert.equal(await command.inputValue(), "echo unsaved");
+  await app.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await moveUp(3).press("Enter");
+  await app
+    .locator(
+      'button[data-step-move="up"]:focus[aria-label="Move step 2 up: Step 2"]',
+    )
+    .waitFor();
+  await page.keyboard.press("Enter");
+  await app
+    .locator(
+      'button[data-step-move="down"]:focus[aria-label="Move step 1 down: Step 1"]',
+    )
+    .waitFor();
   await diff.click();
+  const movedDiff = await app.getByLabel("Unified workflow diff").innerText();
+  assert.match(
+    movedDiff,
+    /echo last step[^\n]*\n[+].*echo first save[^\n]*\n[+].*echo moved step/,
+  );
   await save.click();
   await app.getByText("This revision has no source changes.").waitFor();
 
@@ -272,7 +375,7 @@ try {
     .filter({ hasText: "This file changed outside Daggler" })
     .waitFor();
   const localDiff = await app.getByLabel("Unified workflow diff").innerText();
-  assert.match(localDiff, /-.*echo first save/);
+  assert.match(localDiff, /-.*echo last step/);
   assert.match(localDiff, /[+].*echo second save/);
   const writes = await page.evaluate(() =>
     window.requests
@@ -294,9 +397,49 @@ try {
     ),
     false,
   );
+  await page.goto(`${url}/?approval`);
+  const approvalReview = app.getByRole("region", {
+    name: "Approve sandbox action",
+  });
+  await approvalReview
+    .getByRole("heading", { name: "Rerun sandbox workflow" })
+    .waitFor();
+  await approvalReview.getByText("89 · attempt 2").waitFor();
+  await approvalReview
+    .getByText(rerunTarget.headSha, { exact: true })
+    .waitFor();
+  assert.equal(await card.count(), 0);
+  assert.equal(
+    await app.getByRole("button", { name: "Ask ChatGPT" }).count(),
+    0,
+  );
+  assert.ok(!(await approvalReview.textContent()).includes(approvalToken));
+
+  const toolCalls = () =>
+    page.evaluate(() =>
+      window.requests
+        .filter(({ method }) => method === "tools/call")
+        .map(({ params }) => ({
+          name: params.name,
+          arguments: params.arguments,
+        })),
+    );
+  assert.deepEqual(await toolCalls(), []);
+  await approvalReview
+    .getByRole("button", { name: "Confirm rerun" })
+    .press("Enter");
+  await app
+    .getByRole("region", { name: "GitHub Actions receipt" })
+    .getByRole("status")
+    .getByText("GitHub accepted the rerun.")
+    .waitFor();
+  assert.deepEqual(await toolCalls(), [
+    { name: "confirm_run_action", arguments: { approvalToken } },
+  ]);
+  assert.equal(await card.count(), 0);
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views, default repository navigation, composer drafts, and revision-guarded YAML saves.",
+    "Verified native result views, default repository navigation, composer drafts, workflow edits, revision-guarded YAML saves, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
