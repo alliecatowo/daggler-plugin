@@ -99,6 +99,69 @@ const catalog = [
     "Implemented · resource read and conditional save",
   ],
   [
+    "codex-source",
+    "Files",
+    "Codex source view",
+    "Read the linked file. Try the optional handoff on an eligible host.",
+    "Default source view illustrated · plugin interception unverified",
+  ],
+  [
+    "codex-eligible",
+    "Files",
+    "Eligible YAML handler",
+    "Choose Daggler when the host offers registered file handlers.",
+    "File entrypoint declared · Codex picker unverified",
+  ],
+  [
+    "work-lint",
+    "Files",
+    "Live YAML diagnostics",
+    "Edit the buffer and inspect diagnostics at the affected line.",
+    "Production Daggler inspector · illustrated Work editor",
+  ],
+  [
+    "work-repair",
+    "Files",
+    "Fix and undo",
+    "Remove an unknown prerequisite, inspect the change, then undo.",
+    "Typed dependency repair implemented · illustrated controls",
+  ],
+  [
+    "work-conflict",
+    "Files",
+    "Stale file revision",
+    "Compare the newer host revision with your unsaved draft.",
+    "Guarded writes implemented · conflict recovery study",
+  ],
+  [
+    "work-readonly",
+    "Files",
+    "Read-only file",
+    "Inspect the source or create a private editable copy.",
+    "Illustrated read-only capability and private draft",
+  ],
+  [
+    "unsupported",
+    "Files",
+    "Other file types",
+    "Compare a non-workflow YAML document with an unhandled file extension.",
+    "YAML-only entrypoint · unsupported workflow inspection implemented",
+  ],
+  [
+    "malformed",
+    "Files",
+    "Malformed YAML",
+    "Keep editing source while the workflow graph is unavailable.",
+    "Production parser · illustrated error recovery",
+  ],
+  [
+    "host-support",
+    "Files",
+    "Host support",
+    "Check which surfaces have host evidence and which need verification.",
+    "Evidence inventory · documentation and repository",
+  ],
+  [
     "greeting",
     "Controls",
     "Workspace greeting",
@@ -398,6 +461,7 @@ function fileEditor(isCodex) {
   return side + el("", content);
 }
 function slot(k) {
+  if (isFileStudy(k)) return fileStudy(k);
   switch (k) {
     case "hello":
       return chat(
@@ -948,6 +1012,7 @@ function updateNav() {
 function draw() {
   const c = cases[id];
   $("scope").textContent = c[1];
+  $("individual").href = "captures/" + id + ".png";
   $("case-title").textContent = c[2];
   $("intent").textContent = c[3];
   $("position").textContent = catalog.indexOf(c) + 1 + " / " + catalog.length;
@@ -962,6 +1027,7 @@ function tell(s) {
   tell.timer = setTimeout(() => ($("announcement").textContent = ""), 2000);
 }
 function action(a) {
+  if (a.startsWith("fs:")) return fileAction(a.slice(3));
   const [kind, ...rest] = a.split(":"),
     key = rest.join(":");
   if (kind === "go") return go(key);
@@ -1108,11 +1174,28 @@ function setup() {
   $("next").onclick = () => go(catalog[catalog.indexOf(cases[id]) + 1][0]);
   $("stage").addEventListener("click", (e) => {
     const b = e.target.closest("[data-do]");
-    if (b) action(b.dataset.do);
+    if (!b) return;
+    const before = id;
+    action(b.dataset.do);
+    if (document.activeElement !== document.body) return;
+    if (before !== id) {
+      $("case-title").focus({ preventScroll: true });
+      return;
+    }
+    const replacement =
+      [...$("stage").querySelectorAll("button:not(:disabled)")].find(
+        (button) => button.dataset.do === b.dataset.do,
+      ) ||
+      $("stage").querySelector("button:not(:disabled),input,select,textarea");
+    replacement?.focus({ preventScroll: true });
   });
   $("stage").addEventListener("input", (e) => {
     const k = e.target.dataset.field;
     if (!k) return;
+    if (k === "buffer") {
+      fileTyped(e.target.value);
+      return;
+    }
     state[k] = e.target.value;
     if (k === "query") {
       const i = e.target.selectionStart;
@@ -1128,6 +1211,28 @@ function setup() {
       draw();
     }
     if (k === "repo") state.saved = false;
+  });
+  $("stage").addEventListener(
+    "scroll",
+    (event) => {
+      if (event.target.id === "yaml-buffer")
+        $("line-count").scrollTop = event.target.scrollTop;
+    },
+    true,
+  );
+  $("stage").addEventListener("keydown", (event) => {
+    if (
+      event.target.id !== "yaml-buffer" ||
+      (!event.ctrlKey && !event.metaKey) ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const command = event.key.toLowerCase();
+    if (command === "z" || command === "s") {
+      event.preventDefault();
+      fileAction(command === "z" ? "undo" : "review");
+    }
   });
   window.addEventListener("hashchange", () => go(location.hash.slice(1)));
   id = cases[location.hash.slice(1)] ? location.hash.slice(1) : "failure";

@@ -5,17 +5,27 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Daggler · Surface atlas</title>
     <link rel="stylesheet" href="atlas.css" />
+    <script defer src="inspector.min.js"></script>
+    <script defer src="file-studies.js"></script>
     <script src="atlas.js" defer></script>
   </head>
   <body>
+    <a class="skip" href="#case-title">Skip to study</a>
     <main class="atlas">
       <header class="atlas-header">
         <a class="word" href="../workbench/index.html">Daggler <span>↗</span></a
         ><span class="separator">/</span><span>Surface atlas</span
-        ><a class="spec-link" href="../../platform-capabilities.md"
+        ><a
+          class="spec-link"
+          href="https://github.com/alliecatowo/daggler-plugin/blob/main/docs/platform-capabilities.md"
           >Capability inventory ↗</a
         >
       </header>
+      <div class="atlas-links" aria-label="Design resources">
+        <a class="field-entry" href="../fields/index.html">Field explorer ↗</a>
+        <a href="../workspace/index.html">Workflow studio ↗</a>
+        <a href="../index.html">Design index ↗</a>
+      </div>
       <div class="layout">
         <aside>
           <label for="case-list">Surface index</label
@@ -26,19 +36,24 @@
           <div class="case-head">
             <span id="scope"></span><span id="position"></span>
           </div>
-          <h1 id="case-title"></h1>
+          <h1 tabindex="-1" id="case-title"></h1>
           <p id="intent"></p>
           <section id="stage" aria-label="Interactive host study"></section>
           <div class="legend">
             <span id="availability"></span
             ><span>Illustrated host · local fixture</span>
           </div>
+          <a class="case-export" id="individual" download
+            >Download reference PNG ↓</a
+          >
           <details class="sheet-links">
             <summary>View image sheets</summary>
             <div>
               <a href="conversation-sheet.png">Conversation</a
               ><a href="workspace-sheet.png">Workspace</a
-              ><a href="file-sheet.png">Files</a
+              ><a href="file-sheet.png">File pickers</a
+              ><a href="file-editor-sheet.png">YAML editor</a
+              ><a href="file-recovery-sheet.png">File recovery</a
               ><a href="controls-sheet.png">Controls</a
               ><a href="monitoring-sheet.png">Monitoring</a
               ><a href="components-sheet.png">Components</a>
