@@ -1,0 +1,617 @@
+import { createTwoFilesPatch } from "diff";
+import {
+  isMap,
+  isNode,
+  isScalar,
+  isSeq,
+  parseDocument,
+  stringify,
+  type Node,
+  type YAMLMap,
+  type YAMLSeq,
+} from "yaml";
+import { z } from "zod";
+import {
+  inspectWorkflow,
+  MAX_WORKFLOW_SOURCE_LENGTH,
+  type WorkflowInspection,
+} from "./index.ts";
+
+const jobId = z
+  .string()
+  .max(100)
+  .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/);
+const nonEmpty = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .refine((value) => value.trim().length > 0);
+
+const runnerLabel = nonEmpty(256).refine((value) => !/[\r\n]/.test(value));
+const actionReference = nonEmpty(512).refine((value) => !/\s/.test(value));
+const stepName = nonEmpty(256).optional();
+const actionInput = z.union([z.string().max(4096), z.number(), z.boolean()]);
+const stepSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("run"),
+    name: stepName,
+    run: nonEmpty(16_384),
+  }),
+  z.strictObject({
+    type: z.literal("uses"),
+    name: stepName,
+    uses: actionReference,
+    with: z.record(z.string().min(1).max(100), actionInput).optional(),
+  }),
+]);
+
+export const workflowEditCommandSchema = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("job.add"),
+    jobId,
+    name: nonEmpty(256).optional(),
+    runsOn: runnerLabel,
+    needs: z.array(jobId).max(50).optional(),
+    steps: z.array(stepSchema).min(1).max(50),
+  }),
+  z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
+  z.strictObject({ type: z.literal("job.removeNeed"), jobId, need: jobId }),
+  z.strictObject({
+    type: z.literal("job.setRunner"),
+    jobId,
+    runsOn: runnerLabel,
+  }),
+  z.strictObject({ type: z.literal("step.add"), jobId, step: stepSchema }),
+  z.strictObject({
+    type: z.literal("step.setRun"),
+    jobId,
+    index: z.number().int().nonnegative().max(10_000),
+    run: nonEmpty(16_384),
+  }),
+  z.strictObject({
+    type: z.literal("step.setUses"),
+    jobId,
+    index: z.number().int().nonnegative().max(10_000),
+    uses: actionReference,
+  }),
+]);
+
+export const workflowEditCommandsSchema = z
+  .array(workflowEditCommandSchema)
+  .min(1)
+  .max(20);
+export type WorkflowEditCommand = z.infer<typeof workflowEditCommandSchema>;
+export type WorkflowEditStep = z.infer<typeof stepSchema>;
+
+type EditCode =
+  | "REVISION_CONFLICT"
+  | "INVALID_COMMAND"
+  | "INVALID_WORKFLOW"
+  | "TARGET_NOT_FOUND"
+  | "DUPLICATE_JOB"
+  | "UNSUPPORTED_TARGET"
+  | "INVALID_DEPENDENCY"
+  | "VALIDATION_FAILED";
+
+export type WorkflowEditResult =
+  | {
+      ok: true;
+      source: string;
+      revision: number;
+      diff: string;
+      inspection: WorkflowInspection;
+      changed: boolean;
+    }
+  | { ok: false; code: EditCode; message: string; commandIndex?: number };
+
+interface WorkflowSnapshot {
+  source: string;
+  revision: number;
+  path?: string;
+}
+
+interface WorkflowEditRequest {
+  expectedRevision: number;
+  commands: readonly WorkflowEditCommand[];
+}
+
+class EditRejected extends Error {
+  readonly code: EditCode;
+
+  constructor(code: EditCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+function unsupported(): never {
+  throw new EditRejected(
+    "UNSUPPORTED_TARGET",
+    "This edit targets YAML syntax that cannot be changed safely. Edit the YAML source directly.",
+  );
+}
+
+function stepValue(step: WorkflowEditStep) {
+  const name = step.name ? { name: step.name } : {};
+  return step.type === "run"
+    ? { ...name, run: step.run }
+    : { ...name, uses: step.uses, ...(step.with && { with: step.with }) };
+}
+
+function replace(
+  source: string,
+  start: number,
+  end: number,
+  replacement: string,
+) {
+  return source.slice(0, start) + replacement + source.slice(end);
+}
+
+function range(node: unknown): [number, number, number] {
+  if (!isNode(node) || !node.range) return unsupported();
+  return node.range;
+}
+
+function requireDirect(node: Node) {
+  if (("anchor" in node && node.anchor) || node.tag) unsupported();
+}
+
+function encode(value: unknown, flow = false) {
+  return stringify(value, {
+    collectionStyle: flow ? "flow" : "any",
+    lineWidth: 0,
+    blockQuote: false,
+    ...(typeof value === "string" && /[\r\n]/.test(value)
+      ? { defaultStringType: "QUOTE_DOUBLE" as const }
+      : {}),
+  }).replace(/\n$/, "");
+}
+
+function indentation(source: string, offset: number) {
+  const start = source.lastIndexOf("\n", offset - 1) + 1;
+  const prefix = source.slice(start, offset);
+  if (!/^ *$/.test(prefix)) return unsupported();
+  return prefix;
+}
+
+function appendBlock(
+  source: string,
+  node: YAMLMap | YAMLSeq,
+  content: string,
+  firstChildOffset: number,
+) {
+  const [, end] = range(node);
+  const newline = source.match(/\r?\n/)?.[0] ?? "\n";
+  const indent = indentation(source, firstChildOffset);
+  const block = content
+    .split("\n")
+    .map((line) => (line ? indent + line : line))
+    .join(newline);
+  const before = source[end - 1] === "\n" ? "" : newline;
+  const after = end === source.length && !source.endsWith("\n") ? "" : newline;
+  return replace(source, end, end, before + block + after);
+}
+
+function appendFlow(
+  source: string,
+  collection: YAMLMap | YAMLSeq,
+  item: string,
+  tail: unknown,
+) {
+  const [start, end] = range(collection);
+  const token = collection.srcToken;
+  if (token?.type !== "flow-collection") return unsupported();
+  const close = end - 1;
+  const last = collection.items.length === 0 ? null : range(tail);
+  const gapStart = last?.[1] ?? start + 1;
+  const gap = source.slice(gapStart, close);
+  if (!gap.includes("\n")) {
+    return replace(source, gapStart, gapStart, (last ? ", " : "") + item);
+  }
+
+  const newline = gap.match(/\r?\n/)?.[0] ?? "\n";
+  const closeIndent = indentation(source, close);
+  const first = isMap(collection)
+    ? collection.items[0]?.key
+    : collection.items[0];
+  const firstOffset = first ? range(first)[0] : undefined;
+  const firstLine =
+    firstOffset === undefined
+      ? ""
+      : source.slice(
+          source.lastIndexOf("\n", firstOffset - 1) + 1,
+          firstOffset,
+        );
+  const extraIndent =
+    /^ *$/.test(firstLine) && firstLine.length > closeIndent.length
+      ? firstLine.slice(closeIndent.length)
+      : "  ";
+  const trailingComma = token.items
+    .at(-1)
+    ?.start.some((part) => part.type === "comma" && part.offset >= gapStart);
+  const insertion =
+    extraIndent + item + (trailingComma ? "," : "") + newline + closeIndent;
+  const extended = replace(source, close, close, insertion);
+  return last && !trailingComma
+    ? replace(extended, gapStart, gapStart, ",")
+    : extended;
+}
+
+function appendPair(source: string, map: YAMLMap, key: string, value: unknown) {
+  requireDirect(map);
+  if (map.flow) {
+    const pair = map.items.at(-1);
+    return appendFlow(
+      source,
+      map,
+      `${encode(key, true)}: ${encode(value, true)}`,
+      pair?.value,
+    );
+  }
+  const first = map.items[0];
+  if (!first) return unsupported();
+  return appendBlock(
+    source,
+    map,
+    encode({ [key]: value }),
+    range(first.key)[0],
+  );
+}
+
+function appendItem(source: string, sequence: YAMLSeq, value: unknown) {
+  requireDirect(sequence);
+  if (sequence.flow) {
+    return appendFlow(
+      source,
+      sequence,
+      encode(value, true),
+      sequence.items.at(-1),
+    );
+  }
+  return appendBlock(source, sequence, encode([value]), range(sequence)[0]);
+}
+
+function dependencyPair(job: YAMLMap) {
+  return job.items.find(
+    (item) => isScalar(item.key) && item.key.value === "needs",
+  );
+}
+
+function replaceDependency(
+  source: string,
+  job: YAMLMap,
+  need: string,
+  add: boolean,
+) {
+  const pair = dependencyPair(job);
+  if (!pair) return add ? appendPair(source, job, "needs", [need]) : source;
+  const node = pair.value;
+
+  if (isScalar(node) && typeof node.value === "string") {
+    requireDirect(node);
+    const [start, end] = range(node);
+    if (source.slice(start, end).includes("\n")) return unsupported();
+    if (node.value === need)
+      return add ? source : replace(source, start, end, "[]");
+    if (!add) return source;
+    return replace(
+      source,
+      start,
+      end,
+      `[${source.slice(start, end)}, ${encode(need, true)}]`,
+    );
+  }
+
+  if (
+    !isSeq(node) ||
+    node.items.some(
+      (entry) => !isScalar(entry) || typeof entry.value !== "string",
+    )
+  )
+    return unsupported();
+  requireDirect(node);
+
+  const indexes = node.items.flatMap((item, index) =>
+    isScalar(item) && item.value === need ? [index] : [],
+  );
+  if (add) return indexes.length ? source : appendItem(source, node, need);
+  if (!indexes.length) return source;
+  if (indexes.length > 1) return unsupported();
+
+  const index = indexes[0];
+  const item = node.items[index];
+  if (!isScalar(item)) return unsupported();
+  requireDirect(item);
+  const [start, end] = range(item);
+  if (source.slice(start, end).includes("\n")) return unsupported();
+
+  const token = node.srcToken;
+  if (token?.type === "flow-collection") {
+    const comma = [token.items[index], token.items[index + 1]]
+      .flatMap((entry) => entry?.start ?? [])
+      .find((part) => part.type === "comma");
+    if (comma && comma.offset < start) {
+      return replace(
+        replace(source, start, end, ""),
+        comma.offset,
+        comma.offset + 1,
+        "",
+      );
+    }
+    if (comma) {
+      return replace(
+        replace(source, comma.offset, comma.offset + 1, ""),
+        start,
+        end,
+        "",
+      );
+    }
+    return replace(source, start, end, "");
+  }
+
+  if (token?.type !== "block-seq") return unsupported();
+  const dash = token.items[index]?.start.find(
+    (part) => part.type === "seq-item-ind",
+  );
+  if (!dash || !/^ +$/.test(source.slice(dash.offset + 1, start)))
+    return unsupported();
+  const lineStart = source.lastIndexOf("\n", dash.offset - 1) + 1;
+  const nextNewline = source.indexOf("\n", end);
+  const lineEnd = nextNewline === -1 ? source.length : nextNewline + 1;
+  const tail = source.slice(end, lineEnd);
+  const changed = tail.trimStart().startsWith("#")
+    ? replace(source, dash.offset, end + tail.indexOf("#"), "")
+    : replace(source, lineStart, lineEnd, "");
+  if (node.items.length > 1) return changed;
+  const separator = pair.srcToken?.sep?.find(
+    (part) => part.type === "map-value-ind",
+  );
+  if (!separator) return unsupported();
+  return replace(changed, separator.offset + 1, separator.offset + 1, " []");
+}
+
+function applyCommand(source: string, command: WorkflowEditCommand) {
+  const document = parseDocument(source, {
+    keepSourceTokens: true,
+    prettyErrors: false,
+    schema: "core",
+  });
+  const root = document.contents;
+  const jobs = document.get("jobs", true);
+  if (!isMap(root) || !isMap(jobs)) return unsupported();
+  requireDirect(root);
+  requireDirect(jobs);
+
+  const { jobId } = command;
+  const job = jobs.get(jobId, true);
+  if (command.type === "job.add") {
+    if (jobs.has(jobId))
+      throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
+    const needs = [...new Set(command.needs)];
+    for (const need of needs) validateDependency(jobs, jobId, need);
+    return appendPair(source, jobs, jobId, {
+      ...(command.name && { name: command.name }),
+      "runs-on": command.runsOn,
+      ...(needs.length && { needs }),
+      steps: command.steps.map(stepValue),
+    });
+  }
+
+  if (!jobs.has(jobId))
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      `Job "${jobId}" does not exist.`,
+    );
+  if (!isMap(job)) return unsupported();
+  requireDirect(job);
+
+  switch (command.type) {
+    case "job.addNeed":
+      validateDependency(jobs, jobId, command.need);
+      return replaceDependency(source, job, command.need, true);
+    case "job.removeNeed":
+      return replaceDependency(source, job, command.need, false);
+    case "job.setRunner": {
+      if (job.has("uses")) return unsupported();
+      const runner = job.get("runs-on", true);
+      if (!job.has("runs-on"))
+        return appendPair(source, job, "runs-on", command.runsOn);
+      if (!isScalar(runner)) return unsupported();
+      requireDirect(runner);
+      if (runner.value === command.runsOn) return source;
+      const [start, end] = range(runner);
+      if (source.slice(start, end).includes("\n")) return unsupported();
+      return replace(source, start, end, encode(command.runsOn, true));
+    }
+    case "step.add": {
+      if (job.has("uses")) return unsupported();
+      const steps = job.get("steps", true);
+      if (!job.has("steps"))
+        return appendPair(source, job, "steps", [stepValue(command.step)]);
+      if (!isSeq(steps)) return unsupported();
+      return appendItem(source, steps, stepValue(command.step));
+    }
+    case "step.setRun":
+      return updateStepValue(source, job, command.index, "run", command.run);
+    case "step.setUses":
+      return updateStepValue(source, job, command.index, "uses", command.uses);
+  }
+}
+
+function updateStepValue(
+  source: string,
+  job: YAMLMap,
+  index: number,
+  field: "run" | "uses",
+  value: string,
+) {
+  if (job.has("uses")) return unsupported();
+  const steps = job.get("steps", true);
+  if (!isSeq(steps)) return unsupported();
+  requireDirect(steps);
+  if (index >= steps.items.length) {
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      "The selected step does not exist.",
+    );
+  }
+  const step = steps.items[index];
+  if (!isMap(step) || step.has(field === "run" ? "uses" : "run"))
+    return unsupported();
+  requireDirect(step);
+  const previous = step.get(field, true);
+  if (!isScalar(previous) || typeof previous.value !== "string")
+    return unsupported();
+  requireDirect(previous);
+  if (value === previous.value) return source;
+  const [start, end] = range(previous);
+  const token = previous.srcToken;
+  let replacement = encode(value, true);
+  if (token?.type === "block-scalar") {
+    const comment = token.props.find((part) => part.type === "comment");
+    if (comment && "source" in comment) replacement += " " + comment.source;
+    if (source[end - 1] === "\n")
+      replacement += source[end - 2] === "\r" ? "\r\n" : "\n";
+  }
+  return replace(source, start, end, replacement);
+}
+
+function validateDependency(jobs: YAMLMap, jobId: string, need: string) {
+  if (need === jobId || !isMap(jobs.get(need, true))) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `"${need}" must be another job in this workflow.`,
+    );
+  }
+}
+
+function firstNewError(before: WorkflowInspection, after: WorkflowInspection) {
+  const remaining = before.diagnostics.filter(
+    ({ severity }) => severity === "error",
+  );
+  return after.diagnostics.find((diagnostic) => {
+    if (diagnostic.severity !== "error") return false;
+    if (diagnostic.code === "NEEDS_CYCLE") return true;
+    const index = remaining.findIndex(
+      (old) =>
+        old.code === diagnostic.code && old.message === diagnostic.message,
+    );
+    if (index === -1) return true;
+    remaining.splice(index, 1);
+    return false;
+  });
+}
+
+function patchPath(path?: string) {
+  // A unified diff header is only descriptive. Untrusted names cannot add extra header lines.
+  return path &&
+    /^[a-zA-Z0-9_./-]{1,250}$/.test(path) &&
+    path.split("/").every((part) => part && part !== "." && part !== "..")
+    ? path
+    : ".github/workflows/workflow.yml";
+}
+
+/**
+ * Produce an updated snapshot and a unified diff without doing any I/O.
+ * Callers must compare-and-swap the stored revision and record operation IDs
+ * in the same transaction before exposing a successful commit.
+ */
+export function applyWorkflowEdit(
+  snapshot: WorkflowSnapshot,
+  request: WorkflowEditRequest,
+): WorkflowEditResult {
+  if (
+    !Number.isSafeInteger(snapshot.revision) ||
+    snapshot.revision < 0 ||
+    snapshot.revision !== request.expectedRevision
+  ) {
+    return {
+      ok: false,
+      code: "REVISION_CONFLICT",
+      message:
+        "The workflow changed before this edit. Refresh it and try again.",
+    };
+  }
+
+  const parsed = workflowEditCommandsSchema.safeParse(request.commands);
+  if (!parsed.success)
+    return {
+      ok: false,
+      code: "INVALID_COMMAND",
+      message: "The edit request contains unsupported or invalid commands.",
+    };
+
+  let source = snapshot.source;
+  const before = inspectWorkflow(source);
+  if (before.kind !== "workflow")
+    return {
+      ok: false,
+      code: "INVALID_WORKFLOW",
+      message: "Fix the YAML workflow structure before editing its jobs.",
+    };
+
+  for (const [commandIndex, command] of parsed.data.entries()) {
+    try {
+      const next = applyCommand(source, command);
+      if (next.length > MAX_WORKFLOW_SOURCE_LENGTH) {
+        throw new EditRejected(
+          "VALIDATION_FAILED",
+          "The edit would exceed the workflow size limit.",
+        );
+      }
+      if (next !== source && inspectWorkflow(next).kind !== "workflow") {
+        throw new EditRejected(
+          "VALIDATION_FAILED",
+          "The edit would produce invalid workflow YAML.",
+        );
+      }
+      source = next;
+    } catch (error) {
+      if (!(error instanceof EditRejected)) throw error;
+      return {
+        ok: false,
+        code: error.code,
+        message: error.message,
+        commandIndex,
+      };
+    }
+  }
+
+  const changed = snapshot.source !== source;
+  if (changed && snapshot.revision === Number.MAX_SAFE_INTEGER) {
+    return {
+      ok: false,
+      code: "VALIDATION_FAILED",
+      message: "The workflow revision cannot be incremented.",
+    };
+  }
+  const inspection = changed ? inspectWorkflow(source) : before;
+  const diagnostic = changed ? firstNewError(before, inspection) : undefined;
+  if (diagnostic)
+    return {
+      ok: false,
+      code: "VALIDATION_FAILED",
+      message: diagnostic.message,
+    };
+
+  const path = patchPath(snapshot.path);
+  return {
+    ok: true,
+    source,
+    revision: snapshot.revision + Number(changed),
+    diff: changed
+      ? createTwoFilesPatch(
+          `a/${path}`,
+          `b/${path}`,
+          snapshot.source,
+          source,
+          undefined,
+          undefined,
+          { context: 3 },
+        )
+      : "",
+    inspection,
+    changed,
+  };
+}

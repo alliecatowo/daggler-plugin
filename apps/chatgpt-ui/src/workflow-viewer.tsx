@@ -7,6 +7,7 @@ import {
   ShieldCheck,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useRef, useState } from "react";
+import { GitHubViewer } from "./github-viewer";
 import { useWorkflowHost } from "./use-workflow-host";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
@@ -171,10 +172,20 @@ function WorkflowContent({ document, theme, onSelect }: DocumentViewProps) {
 }
 
 export function WorkflowViewer() {
-  const { state, theme, openLocalFile, openExample, shareExampleSelection } =
-    useWorkflowHost();
+  const {
+    state,
+    theme,
+    openLocalFile,
+    openExample,
+    shareExampleSelection,
+    openGitHubTool,
+    openGitHubLink,
+    goBack,
+    canGoBack,
+  } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
+  const github = state.kind === "github" ? state.view : null;
 
   useEffect(() => {
     if (!document || document.sourceKind !== "example")
@@ -189,7 +200,11 @@ export function WorkflowViewer() {
             <FileCode aria-hidden="true" />
           </div>
           <div>
-            <h1>{document?.inspection.name || "Workflow viewer"}</h1>
+            <h1>
+              {github
+                ? `${github.repository.owner}/${github.repository.name}`
+                : document?.inspection.name || "Workflow viewer"}
+            </h1>
             <p>
               {document?.sourceKind === "example" && (
                 <span>
@@ -201,6 +216,16 @@ export function WorkflowViewer() {
           </div>
         </div>
         <div className="header-actions">
+          {canGoBack && (
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              onClick={goBack}
+            >
+              Back
+            </Button>
+          )}
           {document?.sourceKind === "provided" || state.kind === "error" ? (
             <Button
               color="secondary"
@@ -211,14 +236,16 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
-          <Button
-            color="secondary"
-            variant="outline"
-            size="sm"
-            onClick={() => picker.current?.click()}
-          >
-            <FolderOpen aria-hidden="true" /> Open YAML
-          </Button>
+          {!github && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => picker.current?.click()}
+            >
+              <FolderOpen aria-hidden="true" /> Open YAML
+            </Button>
+          )}
           <input
             ref={picker}
             type="file"
@@ -242,6 +269,13 @@ export function WorkflowViewer() {
         <div className="viewer-message" role="alert">
           {state.message}
         </div>
+      )}
+      {github && (
+        <GitHubViewer
+          view={github}
+          openTool={openGitHubTool}
+          openLink={openGitHubLink}
+        />
       )}
       {document && (
         <WorkflowContent

@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage } from "node:http";
+import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { createDagglerAuthFromEnv, type DagglerAuth } from "./auth/index.ts";
 import { createMcpServer } from "./server.ts";
 
 const inspectPort = 6274;
@@ -10,19 +13,23 @@ interface HttpOptions {
   allowedHosts?: readonly string[];
   allowedOrigins?: readonly string[];
   uiFile?: URL;
+  auth?: DagglerAuth;
 }
 
 export function createHttpServer({
   allowedHosts = [],
   allowedOrigins = [],
   uiFile,
+  auth,
 }: HttpOptions = {}) {
   const allowedLocalOrigins = new Set([
     `http://localhost:${inspectPort}`,
     `http://127.0.0.1:${inspectPort}`,
     ...allowedOrigins,
   ]);
-  const acceptedHosts = new Set(allowedHosts);
+  const acceptedHosts = new Set(
+    auth ? [...allowedHosts, auth.host] : allowedHosts,
+  );
   const server = createServer(async (request, response) => {
     const host = request.headers.host?.toLowerCase();
     const origin = request.headers.origin;
@@ -31,11 +38,14 @@ export function createHttpServer({
     const localHost =
       host === `localhost:${port}` || host === `127.0.0.1:${port}`;
 
-    if (
-      !host ||
-      (!localHost && !acceptedHosts.has(host)) ||
-      (origin !== undefined && !allowedLocalOrigins.has(origin))
-    ) {
+    if (!host || (!localHost && !acceptedHosts.has(host))) {
+      response.writeHead(403).end("Forbidden");
+      return;
+    }
+
+    if (auth?.handle(request, response)) return;
+
+    if (origin !== undefined && !allowedLocalOrigins.has(origin)) {
       response.writeHead(403).end("Forbidden");
       return;
     }
@@ -70,7 +80,7 @@ export function createHttpServer({
       return;
     }
 
-    const mcp = createMcpServer({ uiFile });
+    const mcp = createMcpServer({ uiFile, auth });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -80,8 +90,20 @@ export function createHttpServer({
     });
 
     try {
+      const authenticatedRequest: IncomingMessage & { auth?: AuthInfo } =
+        request;
+      const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(
+        request.headers.authorization ?? "",
+      )?.[1];
+      if (auth && token) {
+        try {
+          authenticatedRequest.auth = await auth.verifyAccessToken(token);
+        } catch (error) {
+          if (!(error instanceof InvalidTokenError)) throw error;
+        }
+      }
       await mcp.connect(transport);
-      await transport.handleRequest(request, response);
+      await transport.handleRequest(authenticatedRequest, response);
     } catch (error) {
       console.error("MCP request failed", error);
       if (!response.headersSent) {
@@ -108,8 +130,12 @@ if (import.meta.main) {
   const endpoint = publicUrl ? new URL(publicUrl) : undefined;
   if (
     endpoint &&
-    (endpoint.protocol !== "https:" ||
-      endpoint.origin !== endpoint.href.slice(0, -1))
+    (endpoint.origin !== endpoint.href.slice(0, -1) ||
+      (endpoint.protocol !== "https:" &&
+        !(
+          endpoint.protocol === "http:" &&
+          ["localhost", "127.0.0.1"].includes(endpoint.hostname)
+        )))
   ) {
     throw new Error("DAGGLER_PUBLIC_URL must be an HTTPS origin.");
   }
@@ -120,17 +146,28 @@ if (import.meta.main) {
     throw new Error("DAGGLER_MCP_PORT must be an integer from 1 to 65535.");
   }
   const server = createHttpServer({
+    auth: createDagglerAuthFromEnv({
+      ...process.env,
+      DAGGLER_PUBLIC_URL: endpoint?.origin,
+    }),
     allowedHosts: [
       ...(endpoint ? [endpoint.host] : []),
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_HOSTS) ?? []).map((host) =>
         host.toLowerCase(),
       ),
     ],
-    allowedOrigins: configList(process.env.DAGGLER_MCP_ALLOWED_ORIGINS),
+    allowedOrigins: [
+      ...(endpoint ? [endpoint.origin] : []),
+      ...(configList(process.env.DAGGLER_MCP_ALLOWED_ORIGINS) ?? []),
+    ],
   });
-  server.listen(port, endpoint ? "0.0.0.0" : "127.0.0.1", () => {
-    console.log(
-      `Daggler MCP listening at ${endpoint?.origin ?? `http://127.0.0.1:${port}`}/mcp`,
-    );
-  });
+  server.listen(
+    port,
+    endpoint?.protocol === "https:" ? "0.0.0.0" : "127.0.0.1",
+    () => {
+      console.log(
+        `Daggler MCP listening at ${endpoint?.origin ?? `http://127.0.0.1:${port}`}/mcp`,
+      );
+    },
+  );
 }

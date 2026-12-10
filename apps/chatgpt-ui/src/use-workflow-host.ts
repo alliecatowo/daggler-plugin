@@ -1,4 +1,6 @@
+import { githubViewSchema, type GitHubView } from "@daggler/ci-contracts";
 import { App } from "@modelcontextprotocol/ext-apps";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   OpenAIExtensions,
   OpenAIFileEntrypointInputSchema,
@@ -19,7 +21,33 @@ const preferredTheme = window.matchMedia("(prefers-color-scheme: dark)");
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
+  | { kind: "github"; view: GitHubView }
   | { kind: "error"; message: string };
+
+function toolView(result: CallToolResult): ViewerState {
+  if (result.isError) {
+    const message = result.content.find((entry) => entry.type === "text");
+    return {
+      kind: "error",
+      message: message?.text ?? "GitHub could not complete the request.",
+    };
+  }
+  const github = githubViewSchema.safeParse(result.structuredContent);
+  if (github.success) return { kind: "github", view: github.data };
+
+  const metadata = result._meta?.workflowDocument;
+  const document = parseToolDocument(
+    metadata && typeof metadata === "object"
+      ? (metadata as Record<string, unknown>)
+      : result.structuredContent,
+  );
+  return document
+    ? { kind: "ready", document }
+    : {
+        kind: "error",
+        message: "The host did not return a readable workflow.",
+      };
+}
 
 export function useWorkflowHost() {
   const requestId = useRef(0);
@@ -27,6 +55,7 @@ export function useWorkflowHost() {
     null,
   );
   const previouslySharedSelection = useRef(false);
+  const history = useRef<ViewerState[]>([]);
   const [theme, setTheme] = useState<"light" | "dark">(
     preferredTheme.matches ? "dark" : "light",
   );
@@ -113,20 +142,16 @@ export function useWorkflowHost() {
 
     app.addEventListener("toolresult", (result) => {
       if (disposed || fileEntrypoint) return;
+      ++requestId.current;
       try {
-        const document = parseToolDocument(result.structuredContent);
-        if (document) {
-          ++requestId.current;
-          setState({ kind: "ready", document });
-          return;
-        }
+        history.current = [];
+        setState(toolView(result));
       } catch {
-        // Leave malformed host results out of the viewer.
+        setState({
+          kind: "error",
+          message: "The host did not return a readable workflow.",
+        });
       }
-      setState({
-        kind: "error",
-        message: "The host did not return a readable workflow.",
-      });
     });
 
     const connected = app.connect().then(() => {
@@ -181,6 +206,37 @@ export function useWorkflowHost() {
     setState({ kind: "ready", document: exampleDocument() });
   }
 
+  async function openGitHubTool(name: string, args: Record<string, unknown>) {
+    const host = activeHost.current;
+    if (!host) return;
+    const id = ++requestId.current;
+    history.current.push(state);
+    setState({ kind: "loading" });
+    try {
+      const result = await host.app.callServerTool({ name, arguments: args });
+      if (id === requestId.current) setState(toolView(result));
+    } catch {
+      if (id === requestId.current) {
+        setState({
+          kind: "error",
+          message: "The GitHub request could not be completed.",
+        });
+      }
+    }
+  }
+
+  function goBack() {
+    const prior = history.current.pop();
+    if (prior) {
+      ++requestId.current;
+      setState(prior);
+    }
+  }
+
+  function openGitHubLink(url: string) {
+    void activeHost.current?.app.openLink({ url }).catch(() => {});
+  }
+
   function shareExampleSelection(
     document: WorkflowDocument | null,
     jobId: string | null,
@@ -208,5 +264,15 @@ export function useWorkflowHost() {
     void request.catch(() => {});
   }
 
-  return { state, theme, openLocalFile, openExample, shareExampleSelection };
+  return {
+    state,
+    theme,
+    openLocalFile,
+    openExample,
+    shareExampleSelection,
+    openGitHubTool,
+    openGitHubLink,
+    goBack,
+    canGoBack: history.current.length > 0,
+  };
 }

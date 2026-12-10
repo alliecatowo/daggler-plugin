@@ -18,6 +18,8 @@ import {
   OpenAIUiToolMetadataSchema,
 } from "@openai/mcp-extensions";
 import { z } from "zod";
+import type { DagglerAuth } from "./auth/index.ts";
+import { registerGitHubTools } from "./github/tools.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
 const defaultUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
@@ -58,7 +60,10 @@ const inspectionSchema = z.object({
   ),
 }) satisfies z.ZodType<WorkflowInspection>;
 
-export function createMcpServer({ uiFile = defaultUi }: { uiFile?: URL } = {}) {
+export function createMcpServer({
+  uiFile = defaultUi,
+  auth,
+}: { uiFile?: URL; auth?: DagglerAuth } = {}) {
   const server = new McpServer(
     { name: "daggler", version: "0.1.0" },
     {
@@ -196,6 +201,15 @@ export function createMcpServer({ uiFile = defaultUi }: { uiFile?: URL } = {}) {
       };
     },
   );
+
+  if (auth) {
+    registerGitHubTools(server, {
+      authorize: async (authInfo) =>
+        (await auth.githubIdentity(authInfo))?.accessToken,
+      resourceMetadataUrl: auth.resourceMetadataUrl,
+      workflowResourceUri: WORKFLOW_RESOURCE_URI,
+    });
+  }
 
   return server;
 }

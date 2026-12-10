@@ -12,13 +12,20 @@
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {
+    "@daggler/ci-contracts": "workspace:*",
     "@daggler/workflow": "workspace:*",
     "@modelcontextprotocol/ext-apps": "1.7.5",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@octokit/rest": "22.0.1",
+    "@octokit/webhooks-methods": "6.0.0",
     "@openai/mcp-extensions": "0.2.1",
+    "express": "5.2.1",
+    "oauth4webapi": "3.8.9",
+    "standardwebhooks": "1.4.2",
     "zod": "4.4.3"
   },
   "devDependencies": {
+    "@types/express": "5.0.6",
     "@types/node": "24.19.5",
     "typescript": "6.0.3"
   }

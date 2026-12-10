@@ -369,3 +369,12 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     ]);
   }
 }
+
+export {
+  applyWorkflowEdit,
+  workflowEditCommandSchema,
+  workflowEditCommandsSchema,
+  type WorkflowEditCommand,
+  type WorkflowEditResult,
+  type WorkflowEditStep,
+} from "./edits.ts";

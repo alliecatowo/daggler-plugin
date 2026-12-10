@@ -1,0 +1,389 @@
+import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
+import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
+
+type RepositoryTarget = { owner: string; repo: string };
+type RunTarget = RepositoryTarget & { runId: number; attempt?: number };
+type Run =
+  RestEndpointMethodTypes["actions"]["getWorkflowRun"]["response"]["data"];
+type Job =
+  RestEndpointMethodTypes["actions"]["listJobsForWorkflowRunAttempt"]["response"]["data"]["jobs"][number];
+type Repository =
+  RestEndpointMethodTypes["apps"]["listInstallationReposForAuthenticatedUser"]["response"]["data"]["repositories"][number];
+
+const apiVersion = "2026-03-10";
+const maxInstallations = 100;
+const maxRepoPages = 30;
+const maxJobPages = 3;
+const requestTimeout = 8_000;
+const failedConclusions = new Set([
+  "failure",
+  "startup_failure",
+  "timed_out",
+  "action_required",
+]);
+
+export class GitHubToolError extends Error {}
+
+function summarizeRepo(repository: Repository) {
+  return {
+    id: repository.id,
+    owner: repository.owner.login,
+    name: repository.name,
+    private: repository.private,
+    defaultBranch: repository.default_branch,
+    url: `https://github.com/${repository.owner.login}/${repository.name}`,
+  };
+}
+
+function summarizeRun(target: RepositoryTarget, run: Run) {
+  return {
+    id: run.id,
+    name: run.name?.trim() || "Workflow run",
+    status: run.status ?? "unknown",
+    conclusion: run.conclusion,
+    attempt: run.run_attempt ?? 1,
+    branch: run.head_branch,
+    headSha: run.head_sha,
+    startedAt: run.run_started_at ?? null,
+    updatedAt: run.updated_at,
+    url: `https://github.com/${target.owner}/${target.repo}/actions/runs/${run.id}/attempts/${run.run_attempt ?? 1}`,
+  };
+}
+
+function summarizeJob(target: RunTarget, job: Job) {
+  return {
+    id: job.id,
+    name: job.name,
+    status: job.status,
+    conclusion: job.conclusion,
+    startedAt: job.started_at,
+    completedAt: job.completed_at,
+    url: `https://github.com/${target.owner}/${target.repo}/actions/runs/${target.runId}/job/${job.id}`,
+    steps: (job.steps ?? []).map((step) => ({
+      number: step.number,
+      name: step.name,
+      status: step.status,
+      conclusion: step.conclusion,
+    })),
+  };
+}
+
+function requestStatus(error: unknown): number | undefined {
+  return error instanceof Error &&
+    "status" in error &&
+    typeof error.status === "number"
+    ? error.status
+    : undefined;
+}
+
+export function githubAuthenticationExpired(error: unknown) {
+  return requestStatus(error) === 401;
+}
+
+export function githubErrorMessage(error: unknown) {
+  if (error instanceof GitHubToolError) return error.message;
+  switch (requestStatus(error)) {
+    case 403:
+      return "GitHub denied the request or rate-limited it. Check the GitHub App’s repository permissions and try again.";
+    case 404:
+      return "GitHub could not find the requested run, job, or workflow with your current access.";
+    case 410:
+      return "GitHub no longer has the requested logs.";
+    case 429:
+      return "GitHub rate-limited this request. Try again after the limit resets.";
+    default:
+      return "Daggler could not complete this request to GitHub. Try again shortly.";
+  }
+}
+
+export class GitHubActions {
+  readonly #api: Octokit;
+  readonly #fetch: typeof fetch;
+
+  constructor(
+    token: string,
+    { fetch: fetchFn = fetch }: { fetch?: typeof fetch } = {},
+  ) {
+    this.#fetch = fetchFn;
+    this.#api = new Octokit({
+      auth: token,
+      userAgent: "daggler-plugin",
+      request: {
+        fetch: ((input, init) => {
+          const url = new URL(input instanceof Request ? input.url : input);
+          if (
+            url.origin !== "https://api.github.com" ||
+            url.username ||
+            url.password
+          ) {
+            throw new GitHubToolError(
+              "GitHub returned an unexpected API destination.",
+            );
+          }
+          return fetchFn(input, {
+            ...init,
+            redirect: "manual",
+            signal: init?.signal ?? AbortSignal.timeout(requestTimeout),
+          });
+        }) satisfies typeof fetch,
+      },
+    });
+    this.#api.hook.before("request", (options) => {
+      options.headers["x-github-api-version"] = apiVersion;
+      options.headers.accept = "application/vnd.github+json";
+    });
+  }
+
+  async *#repositories(owner?: string) {
+    const installations =
+      await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
+        per_page: maxInstallations,
+      });
+    const matching = installations.data.installations.filter(
+      (installation) =>
+        !installation.suspended_at &&
+        (installation.permissions.actions === "read" ||
+          installation.permissions.actions === "write") &&
+        (owner === undefined ||
+          (installation.account != null &&
+            "login" in installation.account &&
+            installation.account.login.toLowerCase() === owner.toLowerCase())),
+    );
+
+    let pages = 0;
+    for (const installation of matching) {
+      for await (const { data } of this.#api.paginate.iterator(
+        this.#api.rest.apps.listInstallationReposForAuthenticatedUser,
+        { installation_id: installation.id, per_page: 100 },
+      )) {
+        yield* data;
+        if (++pages >= maxRepoPages) return;
+      }
+    }
+  }
+
+  async getProfile() {
+    const { data: user } = await this.#api.rest.users.getAuthenticated();
+    return {
+      id: String(user.id),
+      name: user.name ?? user.login,
+      nickname: user.login,
+    };
+  }
+
+  async listRepositories(limit: number) {
+    const repositories = [];
+    for await (const repository of this.#repositories()) {
+      repositories.push(summarizeRepo(repository));
+      if (repositories.length === limit) break;
+    }
+    return repositories;
+  }
+
+  async #authorizeRepo(target: RepositoryTarget) {
+    for await (const repository of this.#repositories(target.owner)) {
+      if (
+        repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
+        repository.name.toLowerCase() === target.repo.toLowerCase()
+      ) {
+        return { owner: repository.owner.login, repo: repository.name };
+      }
+    }
+    throw new GitHubToolError(
+      "This repository is not available to your GitHub App account. Install Daggler for this repository and verify your repository access.",
+    );
+  }
+
+  async listRuns({
+    owner,
+    repo,
+    branch,
+    status,
+    page,
+  }: RepositoryTarget & {
+    branch?: string;
+    status?: "failure" | "in_progress" | "completed";
+    page: number;
+  }) {
+    const target = await this.#authorizeRepo({ owner, repo });
+    const { data } = await this.#api.rest.actions.listWorkflowRunsForRepo({
+      ...target,
+      branch,
+      status,
+      page,
+      per_page: 20,
+    });
+    return {
+      repository: { owner: target.owner, name: target.repo },
+      runs: data.workflow_runs.map((run) => summarizeRun(target, run)),
+      total: data.total_count,
+      page,
+    };
+  }
+
+  async #getRun(request: RunTarget) {
+    const target = await this.#authorizeRepo(request);
+    const runId = { ...target, run_id: request.runId };
+    const { data: run } =
+      request.attempt === undefined
+        ? await this.#api.rest.actions.getWorkflowRun(runId)
+        : await this.#api.rest.actions.getWorkflowRunAttempt({
+            ...runId,
+            attempt_number: request.attempt,
+          });
+    return {
+      target,
+      repository: { owner: target.owner, name: target.repo },
+      run,
+      summary: summarizeRun(target, run),
+    };
+  }
+
+  async *#jobPages(target: RepositoryTarget, run: Run) {
+    let pageCount = 0;
+    for await (const { data: page } of this.#api.paginate.iterator(
+      this.#api.rest.actions.listJobsForWorkflowRunAttempt,
+      {
+        ...target,
+        run_id: run.id,
+        attempt_number: run.run_attempt ?? 1,
+        per_page: 100,
+      },
+    )) {
+      yield page;
+      if (++pageCount >= maxJobPages) break;
+    }
+  }
+
+  async getRunDetails(request: RunTarget) {
+    const { target, repository, run, summary } = await this.#getRun(request);
+    const jobs = [];
+    let jobsTruncated = false;
+    for await (const page of this.#jobPages(target, run)) {
+      for (const job of page) {
+        if (jobs.length >= 60) {
+          jobsTruncated = true;
+          break;
+        }
+        jobs.push(summarizeJob({ ...target, runId: run.id }, job));
+      }
+      if (jobsTruncated) break;
+    }
+    return { repository, run: summary, jobs, jobsTruncated };
+  }
+
+  async getFailedJobLog(
+    request: RunTarget & { jobId: number; stepNumber?: number },
+  ) {
+    const { target, repository, run, summary } = await this.#getRun(request);
+    for await (const page of this.#jobPages(target, run)) {
+      const job = page.find(({ id }) => id === request.jobId);
+      if (!job) continue;
+
+      const jobSummary = summarizeJob({ ...target, runId: run.id }, job);
+      if (
+        job.status !== "completed" ||
+        !failedConclusions.has(job.conclusion ?? "")
+      ) {
+        throw new GitHubToolError(
+          "This job has no completed failure to investigate.",
+        );
+      }
+      const step =
+        request.stepNumber === undefined
+          ? undefined
+          : jobSummary.steps.find(
+              ({ number }) => number === request.stepNumber,
+            );
+      if (request.stepNumber !== undefined && !step) {
+        throw new GitHubToolError(
+          "GitHub did not list that step for this job.",
+        );
+      }
+
+      const response = step
+        ? await this.#api.request(
+            "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs",
+            {
+              ...target,
+              job_id: job.id,
+              step_number: step.number,
+            },
+          )
+        : await this.#api.rest.actions.downloadJobLogsForWorkflowRun({
+            ...target,
+            job_id: job.id,
+          });
+      const url =
+        response.status === 302 && response.headers.location
+          ? checkedLogUrl(response.headers.location)
+          : undefined;
+      if (!url)
+        throw new GitHubToolError(
+          "GitHub did not provide a supported log download.",
+        );
+
+      // The signed storage URL already authorizes the file. Never forward the GitHub credential.
+      const download = await this.#fetch(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(requestTimeout),
+      });
+      if (!download.ok) {
+        await download.body?.cancel();
+        throw new GitHubToolError(
+          "GitHub could not return the job log. It may have expired or been deleted.",
+        );
+      }
+      const { text, sourceTruncated } = await readLog(download);
+      return {
+        repository,
+        run: summary,
+        job: jobSummary,
+        log: {
+          ...logExcerpt(text, sourceTruncated),
+          scope: step ? ("step" as const) : ("job" as const),
+          stepNumber: step?.number ?? null,
+        },
+      };
+    }
+    throw new GitHubToolError(
+      "GitHub did not list that job for this run attempt.",
+    );
+  }
+
+  async getWorkflowSource(request: RunTarget) {
+    const { target, repository, run, summary } = await this.#getRun(request);
+    const path = run.path?.split("@", 1)[0];
+    if (
+      !path ||
+      !/^\.github\/workflows\/[\w.-]+\.ya?ml$/i.test(path) ||
+      !/^[\da-f]{40}$/i.test(run.head_sha)
+    ) {
+      throw new GitHubToolError(
+        "This run does not identify a workflow file and commit in its repository.",
+      );
+    }
+    const { data } = await this.#api.rest.repos.getContent({
+      ...target,
+      path,
+      ref: run.head_sha,
+    });
+    if (
+      Array.isArray(data) ||
+      data.type !== "file" ||
+      data.encoding !== "base64" ||
+      data.size > MAX_WORKFLOW_SOURCE_LENGTH
+    ) {
+      throw new GitHubToolError(
+        "GitHub did not return a supported workflow YAML file at this run’s commit.",
+      );
+    }
+    const bytes = Buffer.from(data.content, "base64");
+    if (bytes.byteLength > MAX_WORKFLOW_SOURCE_LENGTH) {
+      throw new GitHubToolError("This workflow is too large to display.");
+    }
+    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { repository, run: summary, path, source };
+  }
+}
