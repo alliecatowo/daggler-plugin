@@ -1,10 +1,11 @@
 [tools]
+actionlint = "1.7.12"
 node = "24.22.2"
 pnpm = "12.18.0"
 
 [tasks.bootstrap]
 description = "Install toolchain and locked dependencies, then build the plugin"
-run = ["mise install node pnpm", "pnpm install --frozen-lockfile", "mise run build"]
+run = ["mise install node pnpm actionlint", "pnpm install --frozen-lockfile", "mise run build"]
 
 [tasks.install]
 description = "Install workspace dependencies from the lockfile"
@@ -77,7 +78,7 @@ run = "node scripts/smoke-widget.mjs"
 
 [tasks.ci]
 description = "Run the full GitHub Actions check with a single shared build"
-depends = ["check", "browser:smoke"]
+depends = ["check", "browser:smoke", "design:smoke"]
 
 [tasks."verify:staging"]
 description = "Check live staging MCP health, OAuth discovery, and CI events without credentials"
@@ -91,4 +92,18 @@ run = "node scripts/preview-design.mjs"
 [tasks."design:smoke"]
 description = "Exercise investigation, checks, execution review and security lint in the local product demo"
 depends = ["build"]
-run = "node scripts/smoke-design.mjs"
+run = [
+  "node scripts/smoke-design.mjs",
+  "node scripts/verify-graph-authoring.mjs",
+  "node scripts/verify-workflow-fields.mjs",
+  "node scripts/verify-component-library.mjs",
+  "node scripts/verify-linked-draft.mjs",
+  "node scripts/verify-file-actionlint.mjs",
+  "node scripts/verify-run-monitor.mjs",
+]
+
+[tasks."local:smoke"]
+description = "Verify reviewed Docker execution through the packaged stdio plugin"
+depends = ["plugin:pack"]
+tools = { act = "0.2.99" }
+run = "node scripts/verify-local-run.mjs"

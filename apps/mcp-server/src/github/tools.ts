@@ -21,6 +21,7 @@ import {
   runDetailsSchema,
   runInput,
   runListInputSchema,
+  runListFiltersSchema,
   runListSchema,
   workflowListSchema,
   workflowListInputSchema,

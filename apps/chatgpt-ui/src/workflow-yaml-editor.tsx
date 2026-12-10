@@ -106,6 +106,7 @@ export function WorkflowYamlEditor({
   path,
   revision,
   diagnostics,
+  engineStatus,
   visible,
   anchor,
   onEdit,
@@ -114,6 +115,7 @@ export function WorkflowYamlEditor({
   path: string | null;
   revision: number;
   diagnostics: WorkflowDiagnostic[];
+  engineStatus?: string;
   visible: boolean;
   anchor: { line: number } | null;
   onEdit: (source: string) => void;
@@ -317,7 +319,14 @@ export function WorkflowYamlEditor({
         <span>
           {diagnostics.length
             ? `${diagnostics.length} lint ${diagnostics.length === 1 ? "issue" : "issues"}`
-            : "Lint clean"}
+            : engineStatus
+              ? "Daggler checks clean"
+              : "Lint clean"}
+          {engineStatus && (
+            <small className="lint-engine-status" role="status">
+              {engineStatus}
+            </small>
+          )}
         </span>
       </header>
       {issue && (

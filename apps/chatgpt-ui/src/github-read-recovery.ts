@@ -16,7 +16,10 @@ export const githubReadRequestSchema = z.discriminatedUnion("name", [
     name: z.literal("list_workflow_runs"),
     arguments: runListInputSchema,
   }),
-  z.object({name:z.literal("list_repository_workflows"),arguments:workflowListInputSchema}),
+  z.object({
+    name: z.literal("list_repository_workflows"),
+    arguments: workflowListInputSchema,
+  }),
   z.object({ name: z.literal("get_workflow_run"), arguments: runInput }),
   z.object({
     name: z.literal("get_failed_job_log"),

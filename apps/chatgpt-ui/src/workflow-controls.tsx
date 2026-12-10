@@ -77,7 +77,9 @@ export function AddJob({
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   const pendingFocus = useRef<string | null>(null);
-  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite && id !== insertBefore);
+  const optionalNeeds = jobs.filter(
+    ({ id }) => id !== prerequisite && id !== insertBefore,
+  );
   const [saving, setSaving] = useState(false);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
@@ -117,7 +119,10 @@ export function AddJob({
     name: name.trim() || undefined,
     runsOn: runner,
     needs: prerequisite ? [prerequisite, ...needs] : needs,
-    ...(prerequisite && insertBefore && {insertOn: {source: prerequisite, target: insertBefore}}),
+    ...(prerequisite &&
+      insertBefore && {
+        insertOn: { source: prerequisite, target: insertBefore },
+      }),
     steps: steps.map(({ kind, run, uses, inputs }) =>
       kind === "run"
         ? { type: "run", run }
@@ -161,6 +166,12 @@ export function AddJob({
   return (
     <form
       ref={form}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !saving) {
+          event.preventDefault();
+          close();
+        }
+      }}
       className="edit-form"
       onSubmit={(event) => void submit(event)}
     >
@@ -410,12 +421,12 @@ export function AddJob({
           </Button>
         </div>
         {insertBefore && (
-        <p>
-          <code>{insertBefore}.needs</code> will replace{" "}
-          <code>{prerequisite}</code> with{" "}
-          <code>{command.jobId || "the new job"}</code>.
-        </p>
-      )}
+          <p>
+            <code>{insertBefore}.needs</code> will replace{" "}
+            <code>{prerequisite}</code> with{" "}
+            <code>{command.jobId || "the new job"}</code>.
+          </p>
+        )}
         <details className="author-preview">
           <summary>Preview job YAML</summary>
           {command.jobId ? (

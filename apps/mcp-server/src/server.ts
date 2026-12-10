@@ -18,6 +18,12 @@ import {
   OpenAIUiToolMetadataSchema,
 } from "@openai/mcp-extensions";
 import { z } from "zod";
+import { registerCreateWorkflowFile } from "./workflow-file.ts";
+import { registerLocalRunTools } from "./local/tools.ts";
+import {
+  registerWorkflowEnvironment,
+  workflowEnvironment,
+} from "./actionlint.ts";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { GitHubActions, GitHubToolError } from "./github/client.ts";
@@ -45,12 +51,14 @@ const readOnly = {
 
 export function createMcpServer({
   uiFile = defaultUi,
+  local = false,
   auth,
   drafts,
   runActions,
   publisher,
 }: {
   uiFile?: URL;
+  local?: boolean;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   runActions?: ReturnType<typeof createSandboxRunActions>;
@@ -64,6 +72,16 @@ export function createMcpServer({
         "Validation is static and provides no evidence of a GitHub run.",
     },
   );
+
+  const workspaceRoot = local ? process.env.DAGGLER_LOCAL_WORKSPACE : undefined;
+  if (workspaceRoot) {
+    registerCreateWorkflowFile(server, workspaceRoot);
+    registerLocalRunTools(server, {
+      workspaceRoot,
+      image: process.env.DAGGLER_ACT_IMAGE,
+    });
+  }
+  registerWorkflowEnvironment(server, local, Boolean(workspaceRoot));
 
   registerAppResource(
     server,
@@ -83,15 +101,20 @@ export function createMcpServer({
         },
       );
 
+      const environment = await workflowEnvironment(
+        local,
+        Boolean(workspaceRoot),
+      );
+      const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
       return {
         contents: [
           {
             uri: WORKFLOW_RESOURCE_URI,
             mimeType: RESOURCE_MIME_TYPE,
-            text,
+            text: text.replace("<head>", "<head>" + tag),
             _meta: {
               "openai/ui": OpenAIUiResourceMetadataSchema.parse({
-                availableDisplayModes: ["inline", "fullscreen"],
+                availableDisplayModes: ["inline", "fullscreen", "pip"],
                 preferredDisplayMode: "inline",
               }),
             },

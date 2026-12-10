@@ -192,3 +192,23 @@
 .simulation-fields select {
   appearance: auto;
 }
+
+.lint-engine {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 0;
+  color: var(--color-text);
+}
+.lint-engine p {
+  color: var(--color-text-secondary);
+  margin: 2px 0 0;
+}
+
+.lint-engine-status {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+}

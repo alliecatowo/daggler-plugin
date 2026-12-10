@@ -14,7 +14,11 @@ import {
   inspectWorkflow,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
-import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import {
+  App,
+  applyHostStyleVariables,
+  type McpUiHostContext,
+} from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   OpenAIExtensions,
@@ -27,6 +31,11 @@ import {
   savePendingGitHubRead,
   type GitHubReadRequest,
 } from "./github-read-recovery";
+import {
+  environmentSchema,
+  type WorkflowEnvironment,
+  type WorkflowTool,
+} from "./workflow-lint";
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
@@ -64,9 +73,10 @@ type ViewerState =
 
 function deepLinkTool(path: string): GitHubReadRequest | undefined {
   const target = parseGitHubAppPath(path);
-  if (target) return "runId" in target
-    ? { name: "get_workflow_run", arguments: target }
-    : { name: "list_workflow_runs", arguments: target };
+  if (target)
+    return "runId" in target
+      ? { name: "get_workflow_run", arguments: target }
+      : { name: "list_workflow_runs", arguments: target };
 }
 
 function interruptedReadView(retry: GitHubReadRequest): ViewerState {
@@ -146,6 +156,17 @@ function toolView(
 }
 
 export function useWorkflowHost() {
+  const [environment] = useState<WorkflowEnvironment | undefined>(() => {
+    const content = window.document.querySelector<HTMLMetaElement>(
+      'meta[name="daggler-environment"]',
+    )?.content;
+    if (!content) return;
+    try {
+      return environmentSchema.safeParse(JSON.parse(content)).data;
+    } catch {
+      return undefined;
+    }
+  });
   const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
   const requestId = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
@@ -157,6 +178,8 @@ export function useWorkflowHost() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [displayMode, setDisplayMode] =
     useState<McpUiHostContext["displayMode"]>();
+  const [canExport, setCanExport] = useState(!embedded);
+  const [canPin, setCanPin] = useState(false);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [canAsk, setCanAsk] = useState(false);
   const [inlineDetails, setInlineDetails] = useState(false);
@@ -171,7 +194,7 @@ export function useWorkflowHost() {
 
     const app = new App(
       { name: "Daggler", version: "0.0.0" },
-      { availableDisplayModes: ["inline", "fullscreen"] },
+      { availableDisplayModes: ["inline", "fullscreen", "pip"] },
     );
     const extensions = new OpenAIExtensions(app);
     let disposed = false;
@@ -187,6 +210,8 @@ export function useWorkflowHost() {
     }
 
     const applyHostContext = (context?: McpUiHostContext) => {
+      if (context?.styles?.variables)
+        applyHostStyleVariables(context.styles.variables);
       if (context?.theme) {
         setTheme(context.theme);
       }
@@ -195,6 +220,7 @@ export function useWorkflowHost() {
         if (context.displayMode !== "inline") setInlineDetails(false);
       }
       if (context?.availableDisplayModes) {
+        setCanPin(context.availableDisplayModes.includes("pip"));
         setCanFullscreen(context.availableDisplayModes.includes("fullscreen"));
       }
     };
@@ -340,6 +366,7 @@ export function useWorkflowHost() {
     const connected = app.connect().then(() => {
       if (disposed) return;
       activeHost.current = { app, extensions };
+      setCanExport(Boolean(app.getHostCapabilities()?.downloadFile));
       applyHostContext(app.getHostContext());
       setCanAsk(
         Boolean(extensions.message || app.getHostCapabilities()?.message?.text),
@@ -380,6 +407,18 @@ export function useWorkflowHost() {
     const result = await host.app.requestDisplayMode({ mode: "fullscreen" });
     if (result.mode !== "fullscreen") throw new Error("Fullscreen unavailable");
     setDisplayMode(result.mode);
+  }
+
+  async function pinRun() {
+    const host = activeHost.current;
+    if (!canPin || !host) return false;
+    try {
+      const result = await host.app.requestDisplayMode({ mode: "pip" });
+      setDisplayMode(result.mode);
+      return result.mode === "pip";
+    } catch {
+      return false;
+    }
   }
 
   async function askChatGPT(text: string) {
@@ -741,6 +780,98 @@ export function useWorkflowHost() {
     }
   }
 
+  async function exportYaml(doc: WorkflowDocument) {
+    const name = doc.path?.split("/").at(-1) || "workflow.yml";
+    const host = activeHost.current;
+    try {
+      if (host) {
+        const result = await host.app.downloadFile({
+          contents: [
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///" + encodeURIComponent(name),
+                mimeType: "application/yaml",
+                text: doc.source,
+              },
+            },
+          ],
+        });
+        return result.isError
+          ? "The host declined the download."
+          : "Exported " + name + ".";
+      }
+      const url = URL.createObjectURL(
+        new Blob([doc.source], { type: "application/yaml" }),
+      );
+      const anchor = window.document.createElement("a");
+      anchor.href = url;
+      anchor.download = name;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return "Exported " + name + ".";
+    } catch {
+      return "Could not download the YAML. Use Copy YAML.";
+    }
+  }
+
+  async function saveNewFile(doc: WorkflowDocument) {
+    const host = activeHost.current;
+    if (!doc.newFile || !doc.path || !host || editInFlight.current)
+      return "Open the new workflow in the paired workspace.";
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const result = await host.app.callServerTool({
+        name: "create_local_workflow_file",
+        arguments: { path: doc.path, source: doc.source },
+      });
+      if (result.isError)
+        return (
+          result.content.find((c) => c.type === "text")?.text ??
+          "The file could not be created."
+        );
+      if (result.structuredContent?.path !== doc.path)
+        return "The workspace did not confirm this file.";
+      if (id === requestId.current)
+        setState((current) => {
+          if (
+            current.kind !== "ready" ||
+            current.document.documentId !== doc.documentId
+          )
+            return current;
+          return {
+            kind: "ready",
+            document: {
+              ...current.document,
+              newFile: false,
+              base: doc.source,
+              baseRevision: doc.revision,
+              diff: createWorkflowDiff(
+                doc.source,
+                current.document.source,
+                doc.path ?? undefined,
+              ),
+            },
+          };
+        });
+      if (host.extensions.files) {
+        try {
+          await host.extensions.files.open(doc.path);
+        } catch {
+          return (
+            "Created " + doc.path + ". Open it from the workspace to edit."
+          );
+        }
+      }
+      return "Created " + doc.path + ".";
+    } catch {
+      return "The workspace did not confirm creation. Check the file before retrying.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
   async function saveHostFile(document: WorkflowDocument) {
     const resources = activeHost.current?.extensions.resources;
     const file = document.hostFile;
@@ -821,8 +952,18 @@ export function useWorkflowHost() {
     void request.catch(() => {});
   }, []);
 
+  const callWorkflowTool: WorkflowTool = useCallback(async (name, args) => {
+    const host = activeHost.current;
+    if (!host) throw new Error("Open this workflow in the connected host.");
+    return host.app.callServerTool({ name, arguments: args });
+  }, []);
   return {
     state,
+    environment,
+    callWorkflowTool,
+    canPin,
+    pinRun,
+    isPinned: displayMode === "pip",
     theme,
     changeTheme: embedded ? undefined : changeTheme,
     showInlineCard: displayMode === "inline" && !inlineDetails,
@@ -839,6 +980,8 @@ export function useWorkflowHost() {
     reviewWorkflow,
     refreshDraft,
     saveHostFile,
+    saveNewFile,
+    exportYaml: canExport ? exportYaml : undefined,
     openGitHubTool,
     openGitHubLink,
     goBack,

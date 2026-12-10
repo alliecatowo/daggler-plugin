@@ -17,6 +17,7 @@ import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
+import { LocalRun } from "./local-run";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
 import { WorkflowBlocks } from "./workflow-blocks";
@@ -24,21 +25,41 @@ import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
-import { JOB_DRAG_TYPE, WorkflowGraph, type JobPlacement } from "./workflow-graph";
+import {
+  JOB_DRAG_TYPE,
+  WorkflowGraph,
+  type JobPlacement,
+} from "./workflow-graph";
 import { WorkflowSource } from "./workflow-source";
+import {
+  useWorkflowLint,
+  type WorkflowEnvironment,
+  type WorkflowTool,
+} from "./workflow-lint";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
 type View =
-  "graph" | "fields" | "blocks" | "source" | "diff" | "validate" | "simulate";
+  | "graph"
+  | "fields"
+  | "blocks"
+  | "source"
+  | "diff"
+  | "validate"
+  | "simulate"
+  | "local";
 type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
+  environment?: WorkflowEnvironment;
+  callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
+  onCreateFile: () => Promise<string>;
+  onExport?: () => Promise<string>;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
@@ -49,9 +70,13 @@ function WorkflowContent({
   document,
   theme,
   shareSelection,
+  environment,
+  callWorkflowTool,
   onEdit,
   onEditYaml,
   onSave,
+  onCreateFile,
+  onExport,
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
@@ -62,7 +87,16 @@ function WorkflowContent({
     position?: JobPlacement["position"];
     revision: number;
   } | null>(null);
-  const [placement,setPlacement] = useState<JobPlacement | null>(null);
+  const addOrigin = useRef<HTMLElement | null>(null);
+  function beginAdd(options: NonNullable<typeof addingJob>) {
+    const origin = window.document.activeElement;
+    addOrigin.current =
+      origin instanceof HTMLElement && origin !== window.document.body
+        ? origin
+        : null;
+    setAddingJob(options);
+  }
+  const [placement, setPlacement] = useState<JobPlacement | null>(null);
   const [movingStep, setMovingStep] = useState(false);
   const stepsList = useRef<HTMLOListElement>(null);
   const moveFocus = useRef<{
@@ -87,16 +121,41 @@ function WorkflowContent({
   const jobHeading = useRef<HTMLHeadingElement>(null);
   const focusJob = useRef<string | null>(null);
   const addJobButton = useRef<HTMLButtonElement>(null);
+  const [localOpened, setLocalOpened] = useState(false);
   const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-  const { kind, jobs, diagnostics } = document.inspection;
+  const { kind, jobs } = document.inspection;
+  const lint = useWorkflowLint(
+    document,
+    environment,
+    callWorkflowTool,
+    view === "source" && kind !== "unsupported",
+  );
+  const diagnostics = lint.report?.result
+    ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
+    : document.inspection.diagnostics;
+  const diagnosed = lint.report?.result
+    ? { ...document, inspection: { ...document.inspection, diagnostics } }
+    : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const yamlEditable =
     document.sourceKind !== "draft" && !document.githubSnapshot;
   const editable =
     kind === "workflow" &&
     !document.githubSnapshot &&
-    !diagnostics.some(({ severity }) => severity === "error");
+    !document.inspection.diagnostics.some(
+      ({ severity }) => severity === "error",
+    );
+  const localFile =
+    environment?.transport === "stdio" &&
+    environment.localRun &&
+    document.sourceKind === "provided" &&
+    !document.githubSnapshot &&
+    document.path
+      ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
+        ? ".github/workflows/" + document.path
+        : document.path
+      : null;
   const prerequisites = document.inspection.edges
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
@@ -164,7 +223,8 @@ function WorkflowContent({
     setFeedback(failure);
     if (!failure && command.type === "job.add") {
       focusJob.current = command.jobId;
-      if (addingJob?.position) setPlacement({jobId:command.jobId,position:addingJob.position});
+      if (addingJob?.position)
+        setPlacement({ jobId: command.jobId, position: addingJob.position });
       select(command.jobId);
     }
     return !failure;
@@ -305,6 +365,31 @@ function WorkflowContent({
               Save file
             </Button>
           )}
+          {(view === "source" || view === "diff") && (
+            <>
+              {document.newFile &&
+                environment?.transport === "stdio" &&
+                environment.localRun && (
+                  <Button
+                    color="primary"
+                    size="sm"
+                    onClick={() => void onCreateFile().then(setFeedback)}
+                  >
+                    Create file
+                  </Button>
+                )}
+              {onExport && (
+                <Button
+                  color="secondary"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void onExport().then(setFeedback)}
+                >
+                  Download YAML
+                </Button>
+              )}
+            </>
+          )}
           {((view === "diff" && document.diff && !document.hostFile) ||
             (view === "source" && document.newFile)) && (
             <Button
@@ -335,8 +420,11 @@ function WorkflowContent({
               size="sm"
               ref={addJobButton}
               draggable
-              onDragStart={event=>{event.dataTransfer.setData(JOB_DRAG_TYPE,"job");event.dataTransfer.effectAllowed="copy";}}
-              onClick={() => setAddingJob({ revision: document.revision })}
+              onDragStart={(event) => {
+                event.dataTransfer.setData(JOB_DRAG_TYPE, "job");
+                event.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => beginAdd({ revision: document.revision })}
             >
               Add job
             </Button>
@@ -362,6 +450,20 @@ function WorkflowContent({
           >
             Simulate
           </Button>
+          {localFile && (
+            <Button
+              size="sm"
+              color="secondary"
+              variant={view === "local" ? "soft" : "outline"}
+              aria-pressed={view === "local"}
+              onClick={() => {
+                setLocalOpened(true);
+                setView("local");
+              }}
+            >
+              Run locally
+            </Button>
+          )}
         </div>
       </div>
 
@@ -370,7 +472,61 @@ function WorkflowContent({
           {feedback}
         </p>
       )}
-      {view === "validate" && <ValidationSummary document={document} />}
+      {view === "validate" && (
+        <>
+          <ValidationSummary document={diagnosed} />
+          {environment && (
+            <section className="lint-engine" aria-label="actionlint">
+              <div>
+                <strong>
+                  actionlint
+                  {environment.actionlint.version
+                    ? " " + environment.actionlint.version
+                    : ""}
+                </strong>
+                <p role="status">
+                  {lint.pending
+                    ? "Checking this revision…"
+                    : (lint.report?.message ??
+                      (lint.report?.result
+                        ? "Checked revision " +
+                          document.revision +
+                          " · " +
+                          lint.report.result.diagnostics.length +
+                          " findings"
+                        : environment.actionlint.available
+                          ? environment.transport === "http"
+                            ? "Check this YAML on the connected server."
+                            : "Check this YAML locally."
+                          : environment.transport === "stdio"
+                            ? "Install with mise install actionlint@1.7.12."
+                            : "Unavailable on this server."))}
+                </p>
+              </div>
+              {environment.actionlint.available && (
+                <Button
+                  size="sm"
+                  color="secondary"
+                  variant="outline"
+                  disabled={lint.pending}
+                  onClick={lint.run}
+                >
+                  Run actionlint
+                </Button>
+              )}
+            </section>
+          )}
+        </>
+      )}
+      {localOpened && localFile && (
+        <div hidden={view !== "local"}>
+          <LocalRun
+            path={localFile}
+            source={document.source}
+            callTool={callWorkflowTool}
+          />
+        </div>
+      )}
       {simulated && (
         <div hidden={view !== "simulate"}>
           <WorkflowSimulation
@@ -406,6 +562,14 @@ function WorkflowContent({
           path={document.path}
           source={document.source}
           diagnostics={diagnostics}
+          engineStatus={
+            lint.pending
+              ? "Checking with actionlint…"
+              : (lint.report?.message ??
+                (lint.report?.result
+                  ? "actionlint " + lint.report.result.version
+                  : undefined))
+          }
           revision={document.revision}
           visible={view === "source"}
           anchor={anchor}
@@ -531,13 +695,22 @@ function WorkflowContent({
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
-              onCreateAt={editable ? (position,prerequisite)=>setAddingJob({position,prerequisite,revision:document.revision}) : undefined}
+              onCreateAt={
+                editable
+                  ? (position, prerequisite) =>
+                      beginAdd({
+                        position,
+                        prerequisite,
+                        revision: document.revision,
+                      })
+                  : undefined
+              }
               placement={placement}
-              onPlacementApplied={()=>setPlacement(null)}
+              onPlacementApplied={() => setPlacement(null)}
               onAddDependent={
                 editable
                   ? (prerequisite) =>
-                      setAddingJob({
+                      beginAdd({
                         prerequisite,
                         revision: document.revision,
                       })
@@ -546,7 +719,7 @@ function WorkflowContent({
               onInsertBetween={
                 editable
                   ? (prerequisite, insertBefore) =>
-                      setAddingJob({
+                      beginAdd({
                         prerequisite,
                         insertBefore,
                         revision: document.revision,
@@ -584,9 +757,13 @@ function WorkflowContent({
                     commit={commit}
                     close={() => {
                       setAddingJob(null);
-                      window.requestAnimationFrame(() =>
-                        addJobButton.current?.focus(),
-                      );
+                      window.requestAnimationFrame(() => {
+                        const trigger = addOrigin.current;
+                        (trigger?.isConnected
+                          ? trigger
+                          : addJobButton.current
+                        )?.focus();
+                      });
                     }}
                   />
                 ) : selectedJob ? (
@@ -857,10 +1034,11 @@ function WorkflowContent({
         )}
       </div>
 
-      {(view !== "source" || !yamlEditable) &&
+      {view !== "fields" &&
+        (view !== "source" || !yamlEditable) &&
         (diagnostics.length > 0 || view === "validate") && (
           <WorkflowDiagnostics
-            document={document}
+            document={diagnosed}
             onSourceLine={(line) => {
               setAnchor({ line });
               setView("source");
@@ -883,8 +1061,13 @@ export function WorkflowViewer() {
     state,
     theme,
     changeTheme,
+    environment,
+    callWorkflowTool,
     showInlineCard,
     nativeWorkspace,
+    canPin,
+    pinRun,
+    isPinned,
     openWorkspace,
     askChatGPT,
     openLocalFile,
@@ -897,6 +1080,8 @@ export function WorkflowViewer() {
     reviewWorkflow,
     refreshDraft,
     saveHostFile,
+    saveNewFile,
+    exportYaml,
     openGitHubTool,
     openGitHubLink,
     goBack,
@@ -1162,6 +1347,18 @@ export function WorkflowViewer() {
       )}
       {github && (
         <GitHubViewer
+          readTool={callWorkflowTool}
+          canPin={canPin}
+          onPin={pinRun}
+          isPinned={isPinned}
+          onUnpin={async () => {
+            try {
+              await openWorkspace();
+              return true;
+            } catch {
+              return false;
+            }
+          }}
           canChangeScope={nativeWorkspace}
           view={github}
           openTool={openGitHubTool}
@@ -1197,12 +1394,16 @@ export function WorkflowViewer() {
       {document && (
         <WorkflowContent
           key={document.documentId}
+          environment={environment}
+          callWorkflowTool={callWorkflowTool}
           document={document}
           theme={theme}
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
+          onCreateFile={() => saveNewFile(document)}
+          onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={() => refreshDraft(document)}
         />

@@ -60,7 +60,7 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   assert.equal(view.mimeType, RESOURCE_MIME_TYPE);
   assert.match(view.text, /<html/i);
   assert.deepEqual(view._meta?.["openai/ui"], {
-    availableDisplayModes: ["inline", "fullscreen"],
+    availableDisplayModes: ["inline", "fullscreen", "pip"],
     preferredDisplayMode: "inline",
   });
 
