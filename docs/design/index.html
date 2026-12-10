@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Daggler · Interaction studies</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f4f4ee;
+      color: #172820;
+      font:
+        16px/1.5 -apple-system,
+        BlinkMacSystemFont,
+        system-ui,
+        sans-serif;
+    }
+    main {
+      max-width: 1120px;
+      margin: auto;
+      padding: 5vw;
+    }
+    header {
+      padding: 24px 0 42px;
+      border-bottom: 1px solid #aeb9ad;
+    }
+    small,
+    figcaption,
+    label {
+      font: 550 13px/1.5 system-ui;
+      color: #425748;
+    }
+    h1,
+    h2,
+    h3,
+    p {
+      margin: 0;
+    }
+    h1 {
+      font:
+        500 clamp(48px, 8vw, 94px)/1.02 Georgia,
+        serif;
+      letter-spacing: -0.065em;
+      margin: 14px 0;
+    }
+    h2 {
+      font:
+        500 clamp(28px, 4vw, 48px)/1.08 Georgia,
+        serif;
+      letter-spacing: -0.045em;
+      margin: 8px 0 22px;
+    }
+    h3 {
+      font-size: 19px;
+      letter-spacing: -0.025em;
+    }
+    p {
+      max-width: 64ch;
+    }
+    section {
+      padding: 38px 0;
+      border-bottom: 1px solid #c4cdc2;
+    }
+    figure {
+      margin: 0;
+      min-width: 0;
+    }
+    img {
+      display: block;
+      max-width: 100%;
+      height: auto;
+      border-radius: 10px;
+    }
+    figcaption {
+      padding: 8px 0 14px;
+    }
+    .pair,
+    .components {
+      display: grid;
+      gap: 18px;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .panel {
+      background: #e4eae2;
+      padding: 18px;
+      border-radius: 18px;
+    }
+    .conversation {
+      background: #171b19;
+      color: white;
+      border-radius: 24px;
+      padding: clamp(18px, 4vw, 42px);
+      max-width: 760px;
+      margin: auto;
+    }
+    .conversation p {
+      margin: 12px 0;
+    }
+    .bubble {
+      background: #36433c;
+      padding: 10px 15px;
+      border-radius: 19px;
+      width: fit-content;
+      margin-left: auto !important;
+    }
+    .conversation small {
+      color: #b6cabd;
+    }
+    .conversation img {
+      margin: 14px 0;
+      width: min(100%, 576px);
+    }
+    .composer,
+    .row {
+      border: 1px solid #b9c6bb;
+      border-radius: 14px;
+      padding: 12px 16px;
+      margin: 10px 0;
+      background: white;
+      color: #1d2c24;
+    }
+    .composer {
+      color: #bfcfc4;
+      background: #303933;
+      border-color: #49554c;
+    }
+    .chosen {
+      background: #d7eada;
+      border-color: #92b69e;
+    }
+    .components {
+      background: #e2e9df;
+      border-radius: 20px;
+      padding: 20px;
+      align-items: start;
+    }
+    .components img {
+      max-height: 190px;
+      object-fit: contain;
+      object-position: left;
+    }
+    .components figure:first-child img {
+      max-height: 300px;
+    }
+    .panel p {
+      margin-top: 10px;
+    }
+    a {
+      color: #285a41;
+    }
+    details {
+      padding: 12px 0;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 600;
+    }
+    nav a {
+      display: inline-block;
+      margin-right: 15px;
+    }
+    section:target {
+      scroll-margin-top: 12px;
+    }
+    @media (max-width: 640px) {
+      .pair,
+      .components {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <small>Daggler &nbsp; / &nbsp; Product design review</small>
+      <h1>Inside the workflow.</h1>
+      <p>
+        Find the failed step in conversation. Open the graph when the question
+        becomes structural. Review the exact change before it leaves the draft.
+      </p>
+      <nav>
+        <a href="#chat">Conversation</a><a href="#workspace">Workspace</a
+        ><a href="#native">Entrypoints</a><a href="#kit">Components</a>
+      </nav>
+    </header>
+    <section id="chat">
+      <small>Inline investigation</small>
+      <h2>Why did the check fail?</h2>
+      <div class="conversation">
+        <small>Conversation study · simulated host</small>
+        <p class="bubble">Show me what failed in run #218.</p>
+        <strong>Daggler</strong
+        ><img
+          src="failure.png"
+          alt="Inline Typecheck result with the redacted error expanded"
+        />
+        <p>The compiler traced the mismatch to line 18 of config.ts.</p>
+        <div class="composer">Ask about this step…</div>
+      </div>
+      <figcaption>
+        The user opened the log disclosure. The selected attempt and step stay
+        with the evidence.
+      </figcaption>
+    </section>
+    <section id="workspace">
+      <small>Expanded extension</small>
+      <h2>Follow the dependency.</h2>
+      <figure>
+        <img
+          src="expanded.png"
+          alt="Workflow graph and selected Build job inspector"
+        />
+        <figcaption>
+          The user opened the workspace and selected Build. Its outgoing edges
+          show which jobs depend on it.
+        </figcaption>
+      </figure>
+      <div class="pair">
+        <figure>
+          <img
+            src="blocks.png"
+            alt="Structured workflow outline beside source"
+          />
+          <figcaption>Inspect a field beside its source.</figcaption>
+        </figure>
+        <figure>
+          <img src="diff.png" alt="Revision diff" />
+          <figcaption>
+            Check the proposed runner change before keeping the revision.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+    <section id="native">
+      <small>Host-owned controls · illustrative layouts</small>
+      <h2>Ways into Daggler.</h2>
+      <div class="pair">
+        <article class="panel">
+          <h3>Global sidebar</h3>
+          <div class="row">Apps</div>
+          <div class="row chosen">↳ Daggler</div>
+          <p>
+            Open the workspace independently and browse authorized repositories.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>Thread extension</h3>
+          <div class="row">Thread apps</div>
+          <div class="row chosen">Open Daggler ↗</div>
+          <p>
+            Inspect the workflow in the current conversation. Ask ChatGPT drafts
+            a contextual follow-up.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>Composer mention</h3>
+          <div class="row">@Daggler Acme/pipeline #218</div>
+          <div class="row chosen">Pull request checks #218 · attempt 2</div>
+          <p>Select the run reference while composing a question.</p>
+        </article>
+        <article class="panel">
+          <h3>Repository settings</h3>
+          <label>Default repository</label>
+          <div class="row chosen">Acme/pipeline</div>
+          <p>
+            Choose where browsing begins. Clearing the field restores the
+            repository list.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>File handler</h3>
+          <div class="row">ci.yml</div>
+          <div class="row chosen">Open with Daggler ↗</div>
+          <p>
+            Read the host file, edit a local revision and compare changes before
+            saving.
+          </p>
+        </article>
+        <article class="panel">
+          <h3>Exact-run link</h3>
+          <div class="row">Acme/pipeline</div>
+          <div class="row chosen">Run #218 · attempt 2 ↗</div>
+          <p>
+            Reopen the recorded selection from a reference instead of finding
+            the latest run.
+          </p>
+        </article>
+      </div>
+    </section>
+    <section id="kit">
+      <small>Rendered UI · Chromium fixtures</small>
+      <h2>Component sheet.</h2>
+      <div class="components">
+        <figure>
+          <img src="mobile.png" alt="Narrow light-mode workflow card" />
+          <figcaption>Private draft / compact</figcaption>
+        </figure>
+        <figure>
+          <img src="failure.png" alt="Failed log detail" />
+          <figcaption>Failure / disclosure open</figcaption>
+        </figure>
+        <figure>
+          <img src="job.png" alt="Selected Build job" />
+          <figcaption>Graph / selected node</figcaption>
+          <img src="switch.png" alt="Graph view selected" />
+          <figcaption>View selector / active</figcaption>
+        </figure>
+        <figure>
+          <img src="inspector.png" alt="Build job details" />
+          <figcaption>Inspector / selected job</figcaption>
+        </figure>
+      </div>
+    </section>
+    <section>
+      <h2>Interaction states.</h2>
+      <div id="states"></div>
+    </section>
+    <section>
+      <h2>Design decisions.</h2>
+      <p>
+        The former inline header gave the icon, file path, badge and title
+        nearly equal weight. The new card starts with evidence provenance, gives
+        the title its own line, and makes job names visible before expansion.
+        Neutral surfaces carry detail. Sage identifies workflow objects, while
+        failure text and a labeled status carry the outcome.
+      </p>
+      <br />
+      <p>
+        Canvas edges express dependency. Inline chips list membership without
+        implying execution order. Elevation groups movable jobs and controls
+        above the canvas. Redacted output stays behind one disclosure so the
+        user can inspect it in place.
+      </p>
+      <p>
+        <a href="https://developers.openai.com/plugins/concepts/ui-guidelines"
+          >OpenAI plugin UI guidelines</a
+        >
+        ·
+        <a
+          href="https://primer.style/product/ui-patterns/progressive-disclosure/"
+          >GitHub Primer disclosure</a
+        >
+        ·
+        <a href="https://m3.material.io/styles/elevation/overview"
+          >Material elevation</a
+        >
+      </p>
+    </section>
+  </main>
+  <script>
+    for (const [file, title] of Object.entries({
+      inline: "Example workflow in chat",
+      mobile: "Narrow private draft",
+      "follow-up": "Contextual question added to composer",
+      logs: "Expanded failed-step evidence",
+      repositories: "Repository picker",
+      file: "Host file opened in YAML editor",
+      approval: "Review exact rerun target",
+      receipt: "Simulated confirmation receipt",
+      publication: "Review sandbox publication",
+    })) {
+      const d = document.createElement("details");
+      d.innerHTML =
+        "<summary>" +
+        title +
+        '</summary><img loading="lazy" src="' +
+        file +
+        '.png" alt="' +
+        title +
+        '">';
+      document.querySelector("#states").append(d);
+    }
+  </script>
+</html>

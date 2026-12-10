@@ -2,6 +2,7 @@ import { hasFailureConclusion, type GitHubView } from "@daggler/ci-contracts";
 import { Badge } from "@openai/apps-sdk-ui/components/Badge";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
+  Branch,
   ChevronDown,
   Expand,
   FileCode,
@@ -202,27 +203,36 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
       {summary && (
         <>
           <div className="inline-card-heading">
-            <span className="inline-card-icon">
+            <span className="inline-source">
               <Icon aria-hidden="true" />
+              {summary.evidence ?? "GitHub"}
             </span>
-            <div className="inline-card-identity">
-              <h1>{summary.title}</h1>
-              <p>{summary.metadata}</p>
-            </div>
             {summary.status && (
               <Badge className="inline-card-status" color={summary.status.tone}>
                 {summary.status.label}
               </Badge>
             )}
           </div>
-          {(summary.evidence || summary.detail) && (
-            <p className="inline-card-evidence">
-              {summary.evidence && <span>{summary.evidence}</span>}
-              {summary.evidence && summary.detail && (
-                <span aria-hidden="true"> · </span>
-              )}
-              {summary.detail}
-            </p>
+          <div className="inline-card-identity">
+            <h1>{summary.title}</h1>
+            <p>{summary.metadata}</p>
+          </div>
+          {result.kind === "ready" &&
+            result.document.inspection.jobs.length > 0 && (
+              <ul className="job-preview" aria-label="Workflow jobs">
+                {result.document.inspection.jobs.slice(0, 4).map((job) => (
+                  <li key={job.id} title={job.name}>
+                    <Branch aria-hidden="true" />
+                    {job.name}
+                  </li>
+                ))}
+                {result.document.inspection.jobs.length > 4 && (
+                  <li>+{result.document.inspection.jobs.length - 4} more</li>
+                )}
+              </ul>
+            )}
+          {summary.detail && (
+            <p className="inline-card-evidence">{summary.detail}</p>
           )}
         </>
       )}
@@ -230,8 +240,8 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
       {result.kind !== "loading" && (
         <div className="inline-card-actions">
           <Button
-            color="secondary"
-            variant="soft"
+            color="primary"
+            variant="solid"
             size="sm"
             loading={opening}
             disabled={opening}
