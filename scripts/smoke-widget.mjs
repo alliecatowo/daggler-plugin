@@ -377,6 +377,12 @@ try {
   const outlinePane = app.getByRole("region", { name: "YAML outline" });
   const narrowOutline = await outlinePane.boundingBox();
   const narrowSource = await sourcePane.boundingBox();
+  assert.equal(
+    await outlinePane
+      .locator(".yaml-outline-scroll")
+      .evaluate((node) => getComputedStyle(node).maxHeight),
+    "310px",
+  );
   assert.ok(narrowSource.y > narrowOutline.y);
   assert.equal(narrowSource.x, narrowOutline.x);
   await page.setViewportSize({ width: 1_200, height: 640 });
@@ -885,9 +891,24 @@ try {
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
+  await page.setViewportSize({ width: 1_200, height: 640 });
+  assert.equal(
+    await templateForm
+      .locator(".job-template-controls")
+      .evaluate((node) => getComputedStyle(node).display),
+    "grid",
+  );
+  await page.setViewportSize({ width: 390, height: 640 });
   await templateForm
     .getByRole("button", { name: "Insert template steps" })
-    .click();
+    .press("Enter");
+  assert.equal(
+    await templateForm
+      .getByRole("group", { name: "Step 1", exact: true })
+      .getByLabel("Action reference")
+      .evaluate((node) => node === node.ownerDocument.activeElement),
+    true,
+  );
   const setup = templateForm.getByRole("group", {
     name: "Step 2",
     exact: true,
@@ -897,15 +918,40 @@ try {
     "actions/setup-node@v7",
   );
   await setup.getByLabel("Input value", { exact: true }).first().fill("22");
-  await setup.getByRole("button", { name: "Add action input" }).click();
+  const addActionInput = setup.getByRole("button", {
+    name: "Add action input",
+  });
+  await addActionInput.press("Enter");
   const extraName = setup.getByLabel("Input name", { exact: true }).last();
   const extraValue = setup.getByLabel("Input value", { exact: true }).last();
-  await extraName.fill("NODE-VERSION");
+  assert.equal(
+    await extraName.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
+  await setup
+    .getByRole("button", { name: "Remove action input 3" })
+    .press("Enter");
+  assert.equal(
+    await extraName.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
+  await addActionInput.press("Enter");
+  await extraName.fill("__proto__");
   await extraValue.fill("23");
   const addTemplatedJob = templateForm.getByRole("button", {
     name: "Add job",
     exact: true,
   });
+  await addTemplatedJob.click();
+  await templateForm
+    .getByRole("alert")
+    .getByText("Use a different action input name in step 2.")
+    .waitFor();
+  await extraName.fill("NODE-VERSION");
   await addTemplatedJob.click();
   await templateForm
     .getByRole("alert")
