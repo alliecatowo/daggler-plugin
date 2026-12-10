@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Daggler · Surface atlas</title>
+    <link rel="stylesheet" href="atlas.css" />
+    <script src="atlas.js" defer></script>
+  </head>
+  <body>
+    <main class="atlas">
+      <header class="atlas-header">
+        <a class="word" href="../workbench/index.html">Daggler <span>↗</span></a
+        ><span class="separator">/</span><span>Surface atlas</span
+        ><a class="spec-link" href="../../platform-capabilities.md"
+          >Capability inventory ↗</a
+        >
+      </header>
+      <div class="layout">
+        <aside>
+          <label for="case-list">Surface index</label
+          ><select id="case-list"></select>
+          <nav id="nav" aria-label="Surface index"></nav>
+        </aside>
+        <article>
+          <div class="case-head">
+            <span id="scope"></span><span id="position"></span>
+          </div>
+          <h1 id="case-title"></h1>
+          <p id="intent"></p>
+          <section id="stage" aria-label="Interactive host study"></section>
+          <div class="legend">
+            <span id="availability"></span
+            ><span>Illustrated host · local fixture</span>
+          </div>
+          <details class="sheet-links">
+            <summary>View image sheets</summary>
+            <div>
+              <a href="conversation-sheet.png">Conversation</a
+              ><a href="workspace-sheet.png">Workspace</a
+              ><a href="file-sheet.png">Files</a
+              ><a href="controls-sheet.png">Controls</a
+              ><a href="monitoring-sheet.png">Monitoring</a
+              ><a href="components-sheet.png">Components</a>
+            </div>
+          </details>
+          <div class="case-footer">
+            <button id="prev">← Previous</button
+            ><button id="next">Next →</button>
+          </div>
+        </article>
+      </div>
+    </main>
+    <div id="announcement" role="status"></div>
+  </body>
+</html>

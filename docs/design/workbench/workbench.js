@@ -39,7 +39,7 @@ const steps = [
   { name: "Install dependencies", run: "npm ci", seconds: 8 },
 ];
 const original = {
-  name: "Pull request checks",
+  name: "ci.yml",
   trigger: "pull_request",
   jobs: [
     {
@@ -231,9 +231,7 @@ function graph() {
     w.jobs.reduce((n, j) => n + j.steps.length, 0) +
     " steps";
   $("legend").textContent =
-    mode === "draft"
-      ? "Select a job to edit its steps"
-      : "2 passed  ·  1 failed  ·  1 skipped";
+    mode === "draft" ? "Select a job" : "2 passed  ·  1 failed  ·  1 skipped";
 }
 function inspect() {
   const j = current(),
@@ -243,7 +241,7 @@ function inspect() {
     return;
   }
   if (mode === "draft") {
-    el.innerHTML = `<div class="inspector-head"><div><h2>${h(j.name)}</h2><p>${h(j.id)} &nbsp;·&nbsp; ubuntu-latest</p></div>${btn("add-block", "Add step", "plus")}</div>${j.steps.map((s, i) => `<div class="step-edit"><small>${String(i + 1).padStart(2, "0")}</small><strong>${h(s.name)}</strong><code>${h(s.run || s.uses)}</code><button class="textbtn" data-edit="${i}" aria-label="Edit ${h(s.name)}">Edit</button></div>`).join("") || '<p class="empty">Add a step to give this job something to do.</p>'}`;
+    el.innerHTML = `<div class="inspector-head"><div><h2>${h(j.name)}</h2><p>${h(j.id)} &nbsp;·&nbsp; ubuntu-latest</p></div>${btn("add-block", "Add step", "plus")}</div>${j.steps.map((s, i) => `<div class="step-edit"><small>${String(i + 1).padStart(2, "0")}</small><strong>${h(s.name)}</strong><code>${h(s.run || s.uses)}</code><button class="textbtn" data-edit="${i}" aria-label="Edit ${h(s.name)}">Edit</button></div>`).join("") || '<p class="empty">This job has no steps.</p>'}`;
     return;
   }
   const s = j.steps[stepIndex] || j.steps[0],
@@ -257,18 +255,18 @@ function inspect() {
           "Process completed with exit code 2.",
         ]
       : [s.run ? "$ " + s.run : s.uses, "Process completed successfully."];
-  el.innerHTML = `<div class="inspector-head"><div><h2>${h(j.name)}</h2><p>Run #218 · Attempt 2 · ubuntu-latest</p></div><span class="status" style="color:${j.status === "failed" ? "var(--red)" : "var(--secondary)"}">${signal(j.status)}${h(j.status[0].toUpperCase() + j.status.slice(1))}</span></div>${j.status === "skipped" ? '<p class="empty">Package was skipped after Typecheck failed. This job produced no logs.</p>' : `<div class="evidence"><div class="step-list">${j.steps.map((s, i) => `<button class="step" data-step="${i}" aria-pressed="${i === stepIndex}">${signal(j.status === "failed" && i === 3 ? "failed" : "passed")}${h(s.name)}<time>${s.seconds}s</time></button>`).join("")}</div><div class="terminal"><div class="log-head"><strong>${h(s.name)}</strong><span>Redacted log</span></div><div class="log-lines">${lines.map((t, i) => `<div class="log-line ${failed && (i === 2 || i === 3) ? "error" : ""}"><em>${failed ? 40 + i : 1 + i}</em><span>${h(t)}</span></div>`).join("")}</div><div class="log-bottom">${failed ? "exit 2" : "exit 0"} · step ${stepIndex + 1} of ${j.steps.length}</div></div></div>`}`;
+  el.innerHTML = `<div class="inspector-head"><div><h2>${h(j.name)}</h2><p>ubuntu-latest</p></div><span class="status" style="color:${j.status === "failed" ? "var(--red)" : "var(--secondary)"}">${signal(j.status)}${h(j.status[0].toUpperCase() + j.status.slice(1))}</span></div>${j.status === "skipped" ? '<p class="empty">Skipped because Typecheck failed.</p>' : `<div class="evidence"><div class="step-list">${j.steps.map((s, i) => `<button class="step" data-step="${i}" aria-pressed="${i === stepIndex}">${signal(j.status === "failed" && i === 3 ? "failed" : "passed")}${h(s.name)}<time>${s.seconds}s</time></button>`).join("")}</div><div class="terminal"><div class="log-head"><strong>${h(s.name)}</strong><span>Redacted log</span></div><div class="log-lines">${lines.map((t, i) => `<div class="log-line ${failed && (i === 2 || i === 3) ? "error" : ""}"><em>${failed ? 40 + i : 1 + i}</em><span>${h(t)}</span></div>`).join("")}</div><div class="log-bottom">${failed ? "exit 2" : "exit 0"} · step ${stepIndex + 1} of ${j.steps.length}</div></div></div>`}`;
 }
 function render() {
   const w = data(),
     isDraft = mode === "draft";
-  $("name").textContent = w.name;
+  $("name").textContent = isDraft ? w.name : "Typecheck failed";
   $("identity").innerHTML =
     icon(isDraft ? "edit" : "branch") +
     (isDraft ? "Workflow draft" : "GitHub Actions");
   $("metadata").innerHTML = isDraft
     ? `Draft revision ${revision} · <code>${h(w.trigger)}</code>`
-    : "Run #218 · Attempt 2 <span>·</span> <code>main</code><code>e49a7b2</code>";
+    : "ci.yml <span>·</span> #218 · attempt 2 <code>main</code><code>e49a7b2</code>";
   $("actions").innerHTML = isDraft
     ? [
         btn("menu", "Workflow", "layers"),
@@ -411,7 +409,7 @@ function review() {
   modal(
     "Review sandbox rerun",
     "Recorded target · prototype",
-    `<div class="single-line">Repository<span>sandbox/actions-lab</span></div><div class="single-line">Workflow<span>Pull request checks</span></div><div class="single-line">Run / attempt<span>#218 / 2</span></div><div class="single-line">Commit<span class="mono">e49a7b24cf33c9189ba1053bf4e1dc6c10ab7783</span></div><p>The prototype previews confirmation and a receipt locally. GitHub receives no request.</p>`,
+    `<div class="single-line">Repository<span>sandbox/actions-lab</span></div><div class="single-line">Workflow<span>ci.yml</span></div><div class="single-line">Run / attempt<span>#218 / 2</span></div><div class="single-line">Commit<span class="mono">e49a7b24cf33c9189ba1053bf4e1dc6c10ab7783</span></div><p>Local receipt preview.</p>`,
     btn("receipt", "Preview receipt", "play", true),
   );
 }
