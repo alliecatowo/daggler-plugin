@@ -23,6 +23,7 @@ import {
 } from "./workflow-builder.ts";
 import { registerCreateWorkflowFile } from "./workflow-file.ts";
 import { registerLocalCatalog } from "./local/catalog.ts";
+import { registerLocalModelEdits } from "./local/model-edits.ts";
 import { registerLocalRunTools } from "./local/tools.ts";
 import {
   registerWorkflowEnvironment,
@@ -80,7 +81,8 @@ export function createMcpServer({
   const workspaceRoot = local ? process.env.DAGGLER_LOCAL_WORKSPACE : undefined;
   if (workspaceRoot) {
     registerCreateWorkflowFile(server, workspaceRoot);
-    registerLocalCatalog(server, workspaceRoot);
+    const localFiles = registerLocalCatalog(server, workspaceRoot);
+    registerLocalModelEdits(server, localFiles);
     registerLocalRunTools(server, {
       workspaceRoot,
       image: process.env.DAGGLER_ACT_IMAGE,
