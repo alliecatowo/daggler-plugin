@@ -13,6 +13,7 @@ import {
   githubId,
   jobLogSchema,
   liveRunSchema,
+  maxRunListPage,
   repositoryInput,
   repositoryListSchema,
   repositorySchema,
@@ -143,7 +144,7 @@ export function registerGitHubTools(
         "Show GitHub Actions runs for an accessible repository, optionally filtered by branch or status.",
       inputSchema: repositoryInput
         .extend(runListFiltersSchema.shape)
-        .extend({ page: githubId.max(50).default(1) }),
+        .extend({ page: githubId.max(maxRunListPage).default(1) }),
       outputSchema: runListSchema,
       annotations: readOnly,
       _meta: cardMetadata,
