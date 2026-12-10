@@ -72,6 +72,26 @@ try {
   const gitHubLink = details.getByRole("button", { name: "Open on GitHub" });
   assert.equal((await gitHubLink.innerText()).trim(), "");
   await details
+    .getByRole("button", { name: "Read log for Checkout", exact: true })
+    .click();
+  await app
+    .getByRole("region", { name: "Redacted log reader" })
+    .getByText("Process completed with exit code 0.")
+    .waitFor();
+  await page.evaluate(() => {
+    window.repairPrompt = null;
+  });
+  await app.getByRole("button", { name: "Fix with GPT", exact: true }).click();
+  await page.waitForFunction(() => window.repairPrompt !== null);
+  const repairFromSuccessfulStep = await page.evaluate(
+    () => window.repairPrompt.content[0].text,
+  );
+  assert.match(
+    repairFromSuccessfulStep,
+    /run 89, attempt 2, commit [a-f0-9]{40}, job \d+, step 3\./,
+  );
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await details
     .getByRole("button", { name: /Read log for Check types/ })
     .click();
   const log = app.getByRole("region", { name: "Redacted log reader" });
