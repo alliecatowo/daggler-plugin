@@ -3,6 +3,8 @@ import {
   hasFailureConclusion,
   maxRunListPage,
   runActionReviewedSha,
+  type PublicationComparison,
+  type PublicationComparisonInput,
   type SandboxPublishPolicy,
   type RunFilters,
 } from "@daggler/ci-contracts";
@@ -753,16 +755,24 @@ export class GitHubActions {
 
   async getCommitChecks(request: RunTarget) {
     const { target, repository, run } = await this.#getRun(request);
+    return this.#commitChecks(target, repository, run.head_sha);
+  }
+
+  async #commitChecks(
+    target: RepositoryTarget,
+    repository: { owner: string; name: string },
+    headSha: string,
+  ) {
     const { data } = await this.#api.rest.checks.listForRef({
       ...target,
-      ref: run.head_sha,
+      ref: headSha,
       filter: "latest",
       per_page: 50,
     });
     return {
       kind: "github-checks" as const,
       repository,
-      headSha: run.head_sha,
+      headSha,
       total: data.total_count,
       checks: data.check_runs.map((check) => ({
         id: check.id,
@@ -777,6 +787,10 @@ export class GitHubActions {
 
   async getRunDetails(request: RunTarget) {
     const { target, repository, run, summary } = await this.#getRun(request);
+    return { repository, run: summary, ...(await this.#runJobs(target, run)) };
+  }
+
+  async #runJobs(target: RepositoryTarget, run: Run) {
     const jobs = [];
     let jobsTruncated = false;
     for await (const page of this.#jobPages(target, run)) {
@@ -789,7 +803,113 @@ export class GitHubActions {
       }
       if (jobsTruncated) break;
     }
-    return { repository, run: summary, jobs, jobsTruncated };
+    return { jobs, jobsTruncated };
+  }
+
+  async comparePublicationRuns(
+    request: PublicationComparisonInput,
+  ): Promise<PublicationComparison> {
+    const { repository, repositoryId, target } = await this.#browseRepository({
+      ...request,
+      expectedRepositoryId: request.repositoryId,
+    });
+    const { path, baseSha, commitSha, baseline, changed } = request;
+    const { data: workflow } = await this.#api.rest.actions.getWorkflow({
+      ...target,
+      workflow_id: path.slice(path.lastIndexOf("/") + 1),
+    });
+    if (workflow.path !== path)
+      throw new GitHubToolError("GitHub returned a different workflow path.");
+
+    const common = {
+      ...target,
+      repositoryId,
+      path,
+      baseSha,
+      commitSha,
+      evidence: "github-actions" as const,
+      workflowId: workflow.id,
+    };
+    const matches = (run: Run, headSha: string) =>
+      run.head_sha === headSha &&
+      run.workflow_id === workflow.id &&
+      run.path?.split("@", 1)[0] === path &&
+      run.repository?.id === repositoryId &&
+      run.head_repository?.id === repositoryId &&
+      typeof run.run_attempt === "number" &&
+      Number.isSafeInteger(run.run_attempt) &&
+      run.run_attempt > 0;
+
+    if (!baseline || !changed) {
+      const list = async (headSha: string) => {
+        const { data } = await this.#api.rest.actions.listWorkflowRuns({
+          ...target,
+          workflow_id: workflow.id,
+          head_sha: headSha,
+          per_page: 20,
+        });
+        return data.workflow_runs
+          .filter((run) => matches(run, headSha))
+          .map((run) => summarizeRun(target, run));
+      };
+      const [baselineRuns, changedRuns] = await Promise.all([
+        list(baseSha),
+        list(commitSha),
+      ]);
+      return {
+        ...common,
+        kind: "github-publication-run-candidates",
+        baseline: baselineRuns,
+        changed: changedRuns,
+      };
+    }
+
+    const fetchAttempt = async (
+      selection: NonNullable<PublicationComparisonInput["baseline"]>,
+      headSha: string,
+    ) => {
+      const { data: run } = await this.#api.rest.actions.getWorkflowRunAttempt({
+        ...target,
+        run_id: selection.runId,
+        attempt_number: selection.attempt,
+      });
+      if (
+        !matches(run, headSha) ||
+        run.id !== selection.runId ||
+        run.run_attempt !== selection.attempt
+      )
+        throw new GitHubRunFilterMismatch(
+          "GitHub did not verify the selected attempt for this workflow, repository and commit.",
+        );
+      return run;
+    };
+    const [baselineRun, changedRun] = await Promise.all([
+      fetchAttempt(baseline, baseSha),
+      fetchAttempt(changed, commitSha),
+    ]);
+    const evidence = async (run: Run) => {
+      const [jobs, checks] = await Promise.all([
+        this.#runJobs(target, run),
+        this.#commitChecks(target, repository, run.head_sha).catch(
+          (error: unknown) => {
+            if ([403, 404, 410, 429].includes(githubRequestStatus(error) ?? 0))
+              return null;
+            throw error;
+          },
+        ),
+      ]);
+      return { run: summarizeRun(target, run), ...jobs, checks };
+    };
+    const [baselineEvidence, changedEvidence] = await Promise.all([
+      evidence(baselineRun),
+      evidence(changedRun),
+    ]);
+    return {
+      ...common,
+      kind: "github-publication-run-comparison",
+      baseline: baselineEvidence,
+      changed: changedEvidence,
+    };
   }
 
   async getFailedJobLog(

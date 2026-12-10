@@ -15,6 +15,7 @@ import {
   jobLogInputSchema,
   jobLogSchema,
   liveRunSchema,
+  publicationComparisonInput,
   repositoryListInputSchema,
   repositoryListSchema,
   repositorySchema,
@@ -251,6 +252,34 @@ export function registerGitHubTools(
             evidence: "github-actions",
             ...data,
           },
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "compare_published_workflow_runs",
+    {
+      title: "Compare published workflow outcomes",
+      description:
+        "Find runs at the exact baseline and published commits, or compare two selected GitHub attempts with their jobs and commit checks.",
+      inputSchema: publicationComparisonInput,
+      annotations: readOnly,
+      _meta: {
+        ...cardMetadata,
+        ui: { ...cardMetadata.ui, visibility: ["app"] },
+      },
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const result = await github.comparePublicationRuns(input);
+        return message(
+          result.kind === "github-publication-run-comparison"
+            ? "GitHub verified both selected workflow attempts."
+            : result.changed.length
+              ? "GitHub returned matching published-commit runs."
+              : "Awaiting a matching GitHub run at the published commit.",
+          result,
         );
       }),
   );
