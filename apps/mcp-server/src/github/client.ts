@@ -141,8 +141,10 @@ export class GitHubActions {
 
   async *#repositories(
     owner?: string,
-    pageLimit = maxRepoPages,
-    requireWrite = false,
+    {
+      requireWrite = false,
+      pageLimit = maxRepoPages,
+    }: { requireWrite?: boolean; pageLimit?: number } = {},
   ) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
@@ -185,10 +187,9 @@ export class GitHubActions {
     search?: { query: string; owner?: string },
   ) {
     const repositories = [];
-    for await (const repository of this.#repositories(
-      search?.owner,
-      search?.query ? maxRepositorySearchPages : maxRepoPages,
-    )) {
+    for await (const repository of this.#repositories(search?.owner, {
+      pageLimit: search?.query ? maxRepositorySearchPages : maxRepoPages,
+    })) {
       if (
         search?.query &&
         !`${repository.owner.login}/${repository.name}`
@@ -203,11 +204,9 @@ export class GitHubActions {
   }
 
   async #findRepository(target: RepositoryTarget, requireWrite = false) {
-    for await (const repository of this.#repositories(
-      target.owner,
-      maxRepoPages,
+    for await (const repository of this.#repositories(target.owner, {
       requireWrite,
-    )) {
+    })) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
         repository.name.toLowerCase() === target.repo.toLowerCase()

@@ -719,7 +719,7 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
-  if (showInlineCard && state.kind !== "run-action" && !retry) {
+  if (showInlineCard && state.kind !== "run-action") {
     return (
       <InlineCard
         result={state}

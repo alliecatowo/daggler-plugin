@@ -13,7 +13,7 @@ import {
   type SandboxRunPolicy,
 } from "../run-actions/policy.ts";
 import { createGitHubOAuth } from "./github-oauth.ts";
-import { DAGGLER_CI_READ_SCOPE, DagglerOAuthProvider } from "./provider.ts";
+import { DagglerOAuthProvider } from "./provider.ts";
 import { AuthStore, type RepositoryPreference } from "./storage.ts";
 
 export {
