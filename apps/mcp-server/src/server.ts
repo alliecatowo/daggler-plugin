@@ -257,6 +257,17 @@ export function createMcpServer({
       },
       defaultRepository,
     } satisfies Parameters<typeof registerGitHubTools>[1];
+      workflowDispatch: async (authInfo, origin, source) => {
+        if (
+          !runActions ||
+          !authInfo?.clientId ||
+          !authInfo.scopes.includes("ci:run")
+        )
+          return;
+        const identity = await auth.githubRunIdentity(authInfo);
+        if (identity)
+          return runActions.controlsForWorkflow(identity, origin, source);
+      },
     registerGitHubTools(server, github);
     registerGitHubNativeExtensions(server, {
       ...github,
@@ -300,6 +311,8 @@ export function createMcpServer({
         publisher,
         authorize: auth.githubPublishGrant,
         resourceMetadataUrl: auth.resourceMetadataUrl,
+        dispatchControls:
+          runActions?.publishedDispatchControls.bind(runActions),
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
       });
   }

@@ -282,13 +282,17 @@ export class GitHubActions {
     };
   }
 
-  async #authorizeSandboxRepository(target: RepositoryTarget) {
+  async #authorizeSandboxRepository(
+    target: RepositoryTarget,
+    requirePrivate = false,
+  ) {
     const repository = await this.#findRepository(target, "run");
     const params = { owner: repository.owner.login, repo: repository.name };
     const { data } = await this.#api.rest.repos.get(params);
     if (
       data.id !== repository.id ||
       data.permissions?.push !== true ||
+      (requirePrivate && !data.private) ||
       data.archived ||
       data.disabled
     ) {
@@ -510,16 +514,58 @@ export class GitHubActions {
   }
 
   async getSandboxDispatchState(
-    request: RepositoryTarget & { workflowId: number; ref: string },
+    request: RepositoryTarget & {
+      workflowId: number;
+      ref: string;
+      publishedPath?: string;
+      sourcePath?: string;
+    },
   ) {
-    const { params, repositoryId } =
-      await this.#authorizeSandboxRepository(request);
+    const { params, repositoryId } = await this.#authorizeSandboxRepository(
+      request,
+      Boolean(request.publishedPath),
+    );
     const { data: workflow } = await this.#api.rest.actions.getWorkflow({
       ...params,
       workflow_id: request.workflowId,
     });
     if (workflow.state !== "active") {
       throw new GitHubToolError("The sandbox workflow is not active.");
+    }
+    if (request.sourcePath && workflow.path !== request.sourcePath)
+      throw new GitHubToolError("GitHub returned a different workflow path.");
+    if (request.publishedPath) {
+      if (workflow.path !== request.publishedPath)
+        throw new GitHubToolError(
+          "GitHub returned a different published workflow path.",
+        );
+      const sameNameTag = await this.#api.rest.git
+        .getRef({
+          ...params,
+          ref: `tags/${request.ref}`,
+        })
+        .catch((error: unknown) => {
+          if (githubRequestStatus(error) !== 404) throw error;
+        });
+      if (sameNameTag)
+        throw new GitHubToolError(
+          "The published branch name also identifies a tag.",
+        );
+      const expected = `refs/heads/${request.ref}`;
+      const { data: branch } = await this.#api.rest.git.getRef({
+        ...params,
+        ref: `heads/${request.ref}`,
+      });
+      if (branch.ref !== expected || branch.object.type !== "commit")
+        throw new GitHubToolError(
+          "GitHub did not return the exact published branch.",
+        );
+      return {
+        repositoryId,
+        workflowId: workflow.id,
+        ref: request.ref,
+        headSha: branch.object.sha,
+      };
     }
     const { data: commit } = await this.#api.rest.repos.getCommit({
       ...params,
@@ -531,6 +577,34 @@ export class GitHubActions {
       ref: request.ref,
       headSha: commit.sha,
     };
+  }
+
+  async verifyPublishedDispatchRun(
+    request: RepositoryTarget & {
+      repositoryId: number;
+      workflowId: number;
+      ref: string;
+      headSha: string;
+    },
+    runId: number,
+  ) {
+    const { data: run } = await this.#api.rest.actions.getWorkflowRunAttempt({
+      owner: request.owner,
+      repo: request.repo,
+      run_id: runId,
+      attempt_number: 1,
+    });
+    if (
+      run.id === runId &&
+      run.run_attempt === 1 &&
+      run.event === "workflow_dispatch" &&
+      run.repository?.id === request.repositoryId &&
+      run.head_repository?.id === request.repositoryId &&
+      run.workflow_id === request.workflowId &&
+      run.head_branch === request.ref &&
+      run.head_sha === request.headSha
+    )
+      return run.run_attempt;
   }
 
   async postSandboxRerun(target: RepositoryTarget & { runId: number }) {

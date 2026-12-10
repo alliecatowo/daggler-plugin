@@ -104,6 +104,17 @@ export class ApprovalStore<Target> {
       .run(JSON.stringify(receipt), approvalId);
   }
 
+  readReceipt(approvalId: string, userId: number): unknown {
+    const entry = this.db
+      .prepare(
+        `SELECT receipt FROM ${this.table} WHERE approval_id = ? AND user_id = ?`,
+      )
+      .get(approvalId, userId);
+    return typeof entry?.receipt === "string"
+      ? JSON.parse(entry.receipt)
+      : undefined;
+  }
+
   #prune(now: number) {
     this.db
       .prepare(

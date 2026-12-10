@@ -1580,3 +1580,4 @@ export function WorkflowViewer() {
     </main>
   );
 }
+          openTool={openGitHubTool}

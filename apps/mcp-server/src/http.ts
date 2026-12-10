@@ -239,6 +239,7 @@ if (import.meta.main) {
     auth && databasePath
       ? createSandboxRunActions({
           databasePath,
+          publicationReceipt: publisher?.publishedReceipt.bind(publisher),
           allowlist: parseSandboxRunAllowlist(
             process.env.DAGGLER_SANDBOX_RUN_ACTIONS,
           ),

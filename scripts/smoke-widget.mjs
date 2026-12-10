@@ -167,6 +167,11 @@ const publishReceipt = {
     status: "published",
     commitSha: "2".repeat(40),
     url: `https://github.com/sample/sandbox/tree/${publishTarget.branch}`,
+    dispatch: {
+      workflowId: 61,
+      ref: publishTarget.branch,
+      choices: { suite: ["smoke"] },
+    },
   },
 };
 
@@ -211,6 +216,36 @@ const comparisonCandidates = {
   ...comparisonTarget,
   baseline: [comparisonBaseline],
   changed: [comparisonPublished],
+};
+const publishedRunTarget = {
+  owner: comparisonTarget.owner,
+  repo: comparisonTarget.repo,
+  repositoryId: comparisonTarget.repositoryId,
+  workflowId: comparisonTarget.workflowId,
+  action: "dispatch",
+  ref: publishTarget.branch,
+  headSha: comparisonTarget.commitSha,
+  publicationApprovalId: approvalId,
+  inputs: { suite: "smoke" },
+};
+const publishedRunApproval = {
+  ...approval,
+  structuredContent: {
+    ...approval.structuredContent,
+    target: publishedRunTarget,
+  },
+};
+const publishedRunReceipt = {
+  ...receipt,
+  structuredContent: {
+    ...receipt.structuredContent,
+    target: publishedRunTarget,
+    runId: comparisonPublished.id,
+    attempt: comparisonPublished.attempt,
+    url: comparisonPublished.url,
+    message:
+      "GitHub verified the dispatched run and attempt at the published commit.",
+  },
 };
 const comparisonResult = {
   ...comparisonTarget,
@@ -311,6 +346,7 @@ const hostHtml = `<!doctype html>
   let rejectDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   let publishedRunAvailable = false;
+  let preparedPublishedDispatch = false;
   window.revealPublishedRun = () => { publishedRunAvailable = true; };
   const github = query.has("github");
   const recoverGitHub = query.has("recoverGitHub");
@@ -438,8 +474,12 @@ const hostHtml = `<!doctype html>
         }
       }
     }
+    if (method === "tools/call" && params.name === "prepare_run_action" && params.arguments.publicationApprovalId) {
+      preparedPublishedDispatch = true;
+      send({id, result: ${JSON.stringify(publishedRunApproval)}});
+    }
     if (method === "tools/call" && params.name === "confirm_run_action") {
-      send({id, result: ${JSON.stringify(receipt)}});
+      send({id, result: preparedPublishedDispatch ? ${JSON.stringify(publishedRunReceipt)} : ${JSON.stringify(receipt)}});
     }
     if (method === "tools/call" && params.name === "confirm_workflow_publish") {
       send({id, result: ${JSON.stringify(publishReceipt)}});
@@ -1688,6 +1728,49 @@ try {
   });
   await page.goto(url + "/?mode=fullscreen");
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  await publication
+    .getByRole("button", { name: "Run published workflow…" })
+    .click();
+  await publication.getByRole("button", { name: "Review dispatch" }).click();
+  const dispatchReview = app.getByRole("region", {
+    name: "Approve sandbox action",
+  });
+  await dispatchReview
+    .getByRole("heading", { name: "Dispatch published sandbox workflow" })
+    .waitFor();
+  await dispatchReview
+    .getByText(comparisonTarget.commitSha, { exact: true })
+    .waitFor();
+  assert(
+    !(await toolCalls()).some(({ name }) => name === "confirm_run_action"),
+  );
+  assert.deepEqual((await toolCalls()).at(-1), {
+    name: "prepare_run_action",
+    arguments: {
+      owner: comparisonTarget.owner,
+      repo: comparisonTarget.repo,
+      action: "dispatch",
+      workflowId: comparisonTarget.workflowId,
+      ref: publishTarget.branch,
+      publicationApprovalId: approvalId,
+      inputs: { suite: "smoke" },
+    },
+  });
+  await dispatchReview
+    .getByRole("button", { name: "Confirm dispatch" })
+    .click();
+  const verified = app.getByRole("region", { name: "GitHub Actions receipt" });
+  await verified.getByText("202 · attempt 1", { exact: true }).waitFor();
+  await verified
+    .getByText(
+      "GitHub verified the dispatched run and attempt at the published commit.",
+    )
+    .waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await publication
+    .getByRole("region", { name: "Published workflow outcomes" })
+    .waitFor();
+
   const newWorkflow = app.getByRole("dialog", { name: "New workflow" });
   await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
   await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();

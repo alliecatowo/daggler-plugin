@@ -18,7 +18,9 @@ export function RunApproval({
   const heading =
     target.action === "rerun"
       ? "Rerun sandbox workflow"
-      : "Dispatch sandbox workflow";
+      : target.publicationApprovalId
+        ? "Dispatch published sandbox workflow"
+        : "Dispatch sandbox workflow";
 
   return (
     <section
@@ -36,6 +38,14 @@ export function RunApproval({
             {target.owner}/{target.repo}
           </dd>
         </div>
+        {!preview && view.runId && view.attempt && (
+          <div>
+            <dt>Verified run</dt>
+            <dd>
+              {view.runId} · attempt {view.attempt}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Workflow ID</dt>
           <dd>{target.workflowId}</dd>

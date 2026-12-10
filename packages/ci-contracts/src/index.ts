@@ -371,6 +371,8 @@ export const prepareRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("dispatch"),
     workflowId: githubId,
     ref: runActionRefName,
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs.default({}),
   }),
 ]);
@@ -390,6 +392,8 @@ export const boundRunActionSchema = z.discriminatedUnion("action", [
   }),
   approvedTarget.extend({
     action: z.literal("dispatch"),
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs,
   }),
 ]);
@@ -413,6 +417,7 @@ export const receiptSchema = z.object({
   target: boundRunActionSchema,
   githubStatus: z.number().int().min(100).max(599).nullable(),
   runId: githubId.nullable(),
+  attempt: githubId.optional(),
   url: z.url(),
   observedAt: z.iso.datetime(),
   message: z.string(),
@@ -451,6 +456,8 @@ export const publishReceiptSchema = z.object({
   status: z.enum(["published", "unknown"]),
   commitSha: runActionReviewedSha,
   url: z.url(),
+  dispatchEligible: z.literal(true).optional(),
+  dispatch: sandboxControlsSchema.shape.dispatch,
 });
 export type PublishPreview = z.infer<typeof publishPreviewSchema>;
 export type PublishReceipt = z.infer<typeof publishReceiptSchema>;
