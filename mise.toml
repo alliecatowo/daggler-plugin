@@ -98,6 +98,7 @@ run = [
   "node scripts/verify-workflow-fields.mjs",
   "node scripts/verify-component-library.mjs",
   "node scripts/verify-linked-draft.mjs",
+  "node scripts/verify-repository-workspace.mjs",
   "node scripts/verify-file-actionlint.mjs",
   "node scripts/verify-run-monitor.mjs",
 ]
