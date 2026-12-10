@@ -1,6 +1,8 @@
 import {
   githubViewSchema,
   previewSchema,
+  publishPreviewSchema,
+  publishReceiptSchema,
   receiptSchema,
   repositoryInput,
   runInput,
@@ -19,6 +21,7 @@ import {
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
   exampleDocument,
@@ -63,6 +66,7 @@ type ViewerState =
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
   | { kind: "run-action"; view: RunActionView }
+  | { kind: "publish"; view: PublishView }
   | { kind: "error"; message: string; retry?: GitHubRequest };
 
 function deepLinkTool(path: string): GitHubRequest | undefined {
@@ -114,6 +118,26 @@ function toolView(
   if (receipt.success) return { kind: "run-action", view: receipt.data };
   const preview = previewSchema.safeParse(result.structuredContent);
   const approvalToken = result._meta?.approvalToken;
+  const publishReceipt = publishReceiptSchema.safeParse(
+    result.structuredContent,
+  );
+  if (publishReceipt.success)
+    return { kind: "publish", view: publishReceipt.data };
+  const publishPreview = publishPreviewSchema.safeParse(
+    result.structuredContent,
+  );
+  const diff = result._meta?.diff;
+  if (
+    publishPreview.success &&
+    typeof approvalToken === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(approvalToken) &&
+    typeof diff === "string"
+  ) {
+    return {
+      kind: "publish",
+      view: { ...publishPreview.data, approvalToken, diff },
+    };
+  }
   if (
     preview.success &&
     typeof approvalToken === "string" &&

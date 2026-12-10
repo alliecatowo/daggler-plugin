@@ -12,6 +12,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
+import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
@@ -716,6 +717,7 @@ export function WorkflowViewer() {
     : undefined;
   const github = state.kind === "github" ? state.view : null;
   const runAction = state.kind === "run-action" ? state.view : null;
+  const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt = nativeWorkspace
     ? contextualPrompt(document, github)
     : undefined;
@@ -733,7 +735,11 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
-  if (showInlineCard && state.kind !== "run-action") {
+  if (
+    showInlineCard &&
+    state.kind !== "run-action" &&
+    state.kind !== "publish"
+  ) {
     return (
       <InlineCard
         result={state}
@@ -856,7 +862,7 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {openLocalFile && !github && !runAction && (
+          {openLocalFile && !github && !runAction && !publish && (
             <Button
               color="secondary"
               variant="outline"
@@ -941,6 +947,19 @@ export function WorkflowViewer() {
           confirm={(approvalToken) =>
             void openGitHubTool(
               "confirm_run_action",
+              { approvalToken },
+              { retainPrevious: false },
+            )
+          }
+          openLink={openGitHubLink}
+        />
+      )}
+      {publish && (
+        <PublishApproval
+          view={publish}
+          confirm={(approvalToken) =>
+            void openGitHubTool(
+              "confirm_workflow_publish",
               { approvalToken },
               { retainPrevious: false },
             )
