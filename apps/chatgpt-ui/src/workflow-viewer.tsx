@@ -10,8 +10,8 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
-import { RunApproval } from "./run-approval";
 import { InlineCard } from "./inline-card";
+import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
