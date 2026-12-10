@@ -236,9 +236,9 @@ export function useWorkflowHost() {
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
-        if (!disposed && id === requestId.current)
-          if (result._meta?.privateDraftsAvailable === true)
-            setPrivateDraftsAvailable(true);
+        if (disposed || id !== requestId.current) return;
+        if (result._meta?.privateDraftsAvailable === true)
+          setPrivateDraftsAvailable(true);
         setState(toolView(result, tool));
       } catch {
         if (!disposed && id === requestId.current) {
@@ -294,6 +294,7 @@ export function useWorkflowHost() {
           source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         }
         const document = inspectDocument("provided", name, source);
+        document.initialView = "source";
         const etag = file.openaiMetadata?.etag;
         if (file.openaiMetadata?.writable && etag) {
           document.hostFile = { uri: resourceUri, etag };
@@ -409,7 +410,10 @@ export function useWorkflowHost() {
       if (id === requestId.current) {
         setState({
           kind: "ready",
-          document: inspectDocument("provided", file.name, source),
+          document: {
+            ...inspectDocument("provided", file.name, source),
+            initialView: "source",
+          },
         });
       }
     } catch {

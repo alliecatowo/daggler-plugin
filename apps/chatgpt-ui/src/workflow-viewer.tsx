@@ -53,7 +53,7 @@ function WorkflowContent({
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
-  const [view, setView] = useState<View>(document.openDiff ? "diff" : "graph");
+  const [view, setView] = useState<View>(document.initialView ?? "graph");
   const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
     null,
   );
@@ -364,6 +364,8 @@ function WorkflowContent({
         <WorkflowYamlEditor
           path={document.path}
           source={document.source}
+          diagnostics={diagnostics}
+          revision={document.revision}
           visible={view === "source"}
           anchor={anchor}
           onEdit={onEditYaml}
@@ -785,22 +787,23 @@ function WorkflowContent({
         )}
       </div>
 
-      {(diagnostics.length > 0 || view === "validate") && (
-        <WorkflowDiagnostics
-          document={document}
-          onSourceLine={(line) => {
-            setAnchor({ line });
-            setView("source");
-          }}
-          apply={async (command, expectedRevision) => {
-            if (document.revision !== expectedRevision) {
-              setFeedback("The workflow changed. Open the fix again.");
-              return;
-            }
-            if (await commit(command)) setView("diff");
-          }}
-        />
-      )}
+      {(view !== "source" || !yamlEditable) &&
+        (diagnostics.length > 0 || view === "validate") && (
+          <WorkflowDiagnostics
+            document={document}
+            onSourceLine={(line) => {
+              setAnchor({ line });
+              setView("source");
+            }}
+            apply={async (command, expectedRevision) => {
+              if (document.revision !== expectedRevision) {
+                setFeedback("The workflow changed. Open the fix again.");
+                return;
+              }
+              if (await commit(command)) setView("diff");
+            }}
+          />
+        )}
     </>
   );
 }
@@ -858,6 +861,7 @@ export function WorkflowViewer() {
 
   if (
     showInlineCard &&
+    document?.initialView !== "source" &&
     state.kind !== "run-action" &&
     state.kind !== "publish"
   ) {

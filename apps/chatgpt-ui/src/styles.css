@@ -1257,3 +1257,38 @@ body {
   border-top: 1px solid var(--color-border-subtle);
   padding-top: 14px;
 }
+
+.yaml-lint-issue {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.yaml-lint-copy {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.yaml-lint-copy strong {
+  color: var(--color-text-warning);
+  text-transform: capitalize;
+}
+.yaml-lint-issue[data-severity="error"] strong {
+  color: var(--color-text-danger);
+}
+.yaml-lint-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.yaml-editor .cm-tooltip-lint {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-default);
+  max-width: min(28rem, 85vw);
+}

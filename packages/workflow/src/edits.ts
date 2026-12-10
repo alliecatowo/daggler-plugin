@@ -1077,5 +1077,10 @@ export function previewWorkflowRepair(
     preview.inspection.diagnostics.some(matches)
   )
     return;
-  return { command, revision: snapshot.revision, diff: preview.diff };
+  return {
+    command,
+    revision: snapshot.revision,
+    source: preview.source,
+    diff: preview.diff,
+  };
 }

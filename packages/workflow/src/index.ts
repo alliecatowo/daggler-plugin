@@ -252,7 +252,11 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     if (document.errors.length) return emptyInspection("invalid", diagnostics);
 
     const report: Report = (code, message, path, options) => {
-      const node = document.getIn(path, true);
+      // Anchor an absent required field to its nearest existing mapping.
+      let node = document.getIn(path, true);
+      for (let i = path.length - 1; i >= 0 && !isNode(node); i--) {
+        node = document.getIn(path.slice(0, i), true);
+      }
       const position =
         isNode(node) && node.range
           ? lineCounter.linePos(node.range[0])

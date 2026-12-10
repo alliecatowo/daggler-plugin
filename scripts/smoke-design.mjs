@@ -59,6 +59,8 @@ try {
   await page.goto(url + "?scene=checks");
   await shot("checks", app.locator(".inline-card:has(h1)"));
   await page.goto(url + "?scene=file");
+  await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
   await app.locator(".react-flow__node").first().waitFor();
   await shot("canvas", app.locator(".viewer"));
   await app.getByRole("button", { name: /^Lint$/ }).click();

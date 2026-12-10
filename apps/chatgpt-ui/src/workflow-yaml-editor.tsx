@@ -2,6 +2,7 @@ import {
   defaultKeymap,
   history,
   historyKeymap,
+  isolateHistory,
   indentWithTab,
 } from "@codemirror/commands";
 import { yaml } from "@codemirror/lang-yaml";
@@ -12,7 +13,18 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from "@codemirror/language";
-import { Annotation, EditorState, Transaction } from "@codemirror/state";
+import {
+  lintGutter,
+  setDiagnostics,
+  nextDiagnostic,
+  previousDiagnostic,
+} from "@codemirror/lint";
+import {
+  Annotation,
+  EditorState,
+  Transaction,
+  type Text,
+} from "@codemirror/state";
 import {
   drawSelection,
   EditorView,
@@ -23,10 +35,42 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { indentationMarkers } from "@replit/codemirror-indentation-markers";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import {
+  previewWorkflowRepair,
+  type WorkflowDiagnostic,
+} from "@daggler/workflow";
+import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { largeFileMessage, maxWorkflowBytes } from "./workflow-document";
 
 const fromWorkflow = Annotation.define<boolean>();
+const fixedSource = Annotation.define<string>();
+
+function findingRange(doc: Text, issue: WorkflowDiagnostic) {
+  const line = doc.line(Math.min(issue.line ?? 1, doc.lines));
+  const from = Math.min(line.to, line.from + (issue.column ?? 1) - 1);
+  const token = line.text.slice(from - line.from).match(/^[^\s,\[\]{}:]+/)?.[0];
+  return { from, to: Math.min(line.to, from + (token?.length || 1)) };
+}
+
+/** Apply only the replaced span so selections, history and viewport stay attached. */
+function changedSpan(before: string, after: string) {
+  let from = 0;
+  while (
+    from < before.length &&
+    from < after.length &&
+    before[from] === after[from]
+  )
+    from++;
+  let to = before.length;
+  let end = after.length;
+  while (to > from && end > from && before[to - 1] === after[end - 1]) {
+    to--;
+    end--;
+  }
+  return { from, to, insert: after.slice(from, end) };
+}
+
 const highlighter = HighlightStyle.define([
   { tag: tags.propertyName, class: "yaml-key" },
   { tag: [tags.string, tags.special(tags.string)], class: "yaml-string" },
@@ -60,12 +104,16 @@ function rawEdit(transaction: Transaction, source: string) {
 export function WorkflowYamlEditor({
   source,
   path,
+  revision,
+  diagnostics,
   visible,
   anchor,
   onEdit,
 }: {
   source: string;
   path: string | null;
+  revision: number;
+  diagnostics: WorkflowDiagnostic[];
   visible: boolean;
   anchor: { line: number } | null;
   onEdit: (source: string) => void;
@@ -76,6 +124,63 @@ export function WorkflowYamlEditor({
   const edit = useRef(onEdit);
   const [feedback, setFeedback] = useState<string>();
   const keyboardHelpId = useId();
+  const [issueIndex, setIssueIndex] = useState(0);
+  const currentIndex = Math.min(issueIndex, diagnostics.length - 1);
+  const issue = diagnostics[currentIndex];
+  const repair = useMemo(
+    () =>
+      visible && issue?.repair
+        ? previewWorkflowRepair(
+            { source, path: path ?? undefined, revision },
+            issue,
+          )
+        : undefined,
+    [visible, issue, source, path, revision],
+  );
+  const latest = useRef({ source, revision, diagnostics });
+  useLayoutEffect(() => {
+    latest.current = { source, revision, diagnostics };
+  }, [source, revision, diagnostics]);
+
+  function jumpTo(index: number) {
+    const view = editor.current;
+    if (!view || !diagnostics[index]) return;
+    setIssueIndex(index);
+    const { from, to } = findingRange(view.state.doc, diagnostics[index]);
+    view.dispatch({
+      selection: { anchor: from, head: to },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
+  function fixIssue() {
+    const view = editor.current;
+    if (!view || !repair) return;
+    if (
+      text.current !== source ||
+      latest.current.source !== source ||
+      latest.current.revision !== repair.revision
+    ) {
+      setFeedback("The YAML changed. Select the current finding to fix it.");
+      return;
+    }
+    const next = view.state.toText(repair.source).toString();
+    view.dispatch({
+      changes: changedSpan(view.state.doc.toString(), next),
+      annotations: [
+        fixedSource.of(repair.source),
+        isolateHistory.of("full"),
+        Transaction.userEvent.of("input.lint"),
+      ],
+      scrollIntoView: true,
+    });
+    view.focus();
+    setFeedback(
+      `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
+    );
+  }
+
   useLayoutEffect(() => {
     edit.current = onEdit;
   }, [onEdit]);
@@ -92,11 +197,17 @@ export function WorkflowYamlEditor({
         indentOnInput(),
         bracketMatching(),
         lineNumbers(),
+        lintGutter(),
         highlightActiveLine(),
         highlightActiveLineGutter(),
         drawSelection(),
         history(),
-        keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+        keymap.of([
+          { key: "F8", run: nextDiagnostic, shift: previousDiagnostic },
+          ...defaultKeymap,
+          ...historyKeymap,
+          indentWithTab,
+        ]),
         indentationMarkers({
           highlightActiveBlock: false,
           colors: {
@@ -108,6 +219,7 @@ export function WorkflowYamlEditor({
         EditorView.contentAttributes.of({
           "aria-label": "Workflow YAML",
           "aria-describedby": keyboardHelpId,
+          "aria-keyshortcuts": "F8 Shift+F8",
           spellcheck: "false",
         }),
         EditorState.changeFilter.of((transaction) => {
@@ -120,6 +232,18 @@ export function WorkflowYamlEditor({
           return false;
         }),
         EditorView.updateListener.of((update) => {
+          if (
+            update.selectionSet &&
+            !update.docChanged &&
+            latest.current.source === text.current
+          ) {
+            const { anchor } = update.state.selection.main;
+            const index = latest.current.diagnostics.findIndex((item) => {
+              const { from, to } = findingRange(update.state.doc, item);
+              return from <= anchor && anchor <= to;
+            });
+            if (index >= 0) setIssueIndex(index);
+          }
           if (!update.docChanged) return;
           let changed = false;
           for (const transaction of update.transactions) {
@@ -127,7 +251,9 @@ export function WorkflowYamlEditor({
               transaction.docChanged &&
               !transaction.annotation(fromWorkflow)
             ) {
-              text.current = rawEdit(transaction, text.current);
+              text.current =
+                transaction.annotation(fixedSource) ??
+                rawEdit(transaction, text.current);
               changed = true;
             }
           }
@@ -168,12 +294,80 @@ export function WorkflowYamlEditor({
     }
   }, [anchor, visible]);
 
+  useLayoutEffect(() => {
+    const view = editor.current;
+    if (!view || !visible || text.current !== source) return;
+    view.dispatch(
+      setDiagnostics(
+        view.state,
+        diagnostics.map((finding) => ({
+          ...findingRange(view.state.doc, finding),
+          severity: finding.severity,
+          message: finding.message,
+          source: finding.code,
+        })),
+      ),
+    );
+  }, [visible, source, diagnostics]);
+
   return (
     <section className="yaml-editor" aria-label="YAML editor" hidden={!visible}>
       <header className="yaml-editor-header">
         <code>{path ?? "Workflow YAML"}</code>
-        <span>YAML</span>
+        <span>
+          {diagnostics.length
+            ? `${diagnostics.length} lint ${diagnostics.length === 1 ? "issue" : "issues"}`
+            : "Lint clean"}
+        </span>
       </header>
+      {issue && (
+        <div
+          className="yaml-lint-issue"
+          aria-label="Current lint finding"
+          role="group"
+          data-severity={issue.severity}
+        >
+          <div className="yaml-lint-copy">
+            <strong>{issue.severity}</strong> <span>{issue.message}</span>
+          </div>
+          <div className="yaml-lint-actions">
+            <button
+              type="button"
+              className="diagnostic-source-link"
+              onClick={() => jumpTo(currentIndex)}
+            >
+              Line {issue.line ?? 1}
+            </button>
+            {repair && (
+              <Button
+                type="button"
+                color="secondary"
+                variant="outline"
+                size="xs"
+                key={`${revision}:${currentIndex}`}
+                aria-label={`Fix ${issue.code}: remove ${repair.command.need} from ${repair.command.jobId}`}
+                onClick={fixIssue}
+              >
+                Fix
+              </Button>
+            )}
+            {diagnostics.length > 1 && (
+              <Button
+                type="button"
+                color="secondary"
+                variant="ghost"
+                size="xs"
+                onClick={() => jumpTo((currentIndex + 1) % diagnostics.length)}
+              >
+                Next issue{" "}
+                <span aria-hidden="true">
+                  {currentIndex + 1}/{diagnostics.length}
+                </span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <div ref={container} />
       <p className="yaml-editor-keyboard-help" id={keyboardHelpId}>
         Press Escape, then Tab to leave the editor.

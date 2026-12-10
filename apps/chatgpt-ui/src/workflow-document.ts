@@ -22,7 +22,7 @@ export type WorkflowDocument = {
   diff: string;
   newFile?: boolean;
   hostFile?: { uri: string; etag: string };
-  openDiff?: boolean;
+  initialView?: "source" | "diff";
   githubAvailable?: boolean;
   githubSnapshot?: { origin: RunWorkflowOrigin; privateDrafts: boolean };
   origin?: RunWorkflowOrigin;
@@ -111,7 +111,7 @@ export function parseDraftDocument(
     revision: data.revision,
     accepted: data.accepted === true,
     diff: meta.diff,
-    openDiff: data.view === "diff",
+    initialView: data.view === "diff" ? ("diff" as const) : undefined,
     origin: runWorkflowOriginSchema.safeParse(data.origin).data,
   };
 }
