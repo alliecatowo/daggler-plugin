@@ -70,7 +70,10 @@ export function localWorkflow(source: string) {
         !safeCheckoutOptions
       )
         throw new LocalRunError(
-          "Local jobs support inline commands and actions/checkout with default settings or persist-credentials: false.",
+          typeof action === "string" &&
+            action.toLowerCase().startsWith("actions/setup-node@")
+            ? "The default local Docker image already includes Node.js. Use inline node or npm commands for a local run, or run this workflow on GitHub to keep actions/setup-node."
+            : "Local jobs support inline commands and actions/checkout with default settings or persist-credentials: false. Run workflows with other actions on GitHub.",
         );
     }
   }

@@ -17,6 +17,7 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { localWorkflowPath } from "./files.ts";
 import { formatActLog, parseActLog, type LocalRunLog } from "./logs.ts";
 import { maxCommandOutput, runCommand } from "./process.ts";
 import { LocalRunError, localWorkflow } from "./workflow.ts";
@@ -26,9 +27,6 @@ const socket = "unix:///var/run/docker.sock";
 const approvalMs = 5 * 60_000;
 const runtimeMs = 120_000;
 const maxArchiveBytes = 128 * 1024 * 1024;
-const workflowPath = z
-  .string()
-  .regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/);
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const sign = () => randomBytes(32).toString("base64url");
 const digest = (bytes: Buffer) =>
@@ -36,6 +34,7 @@ const digest = (bytes: Buffer) =>
 
 type RunTarget = ReturnType<typeof localWorkflow> & {
   path: string;
+  mode: "draft" | "file";
   workspace: string;
   revision: string;
   sha256: string;
@@ -44,7 +43,12 @@ type RunTarget = ReturnType<typeof localWorkflow> & {
   timeoutMs: number;
 };
 
-type Approval = { token: string; expiresAt: number; target: RunTarget };
+type Approval = {
+  token: string;
+  expiresAt: number;
+  target: RunTarget;
+  draftBytes?: Buffer;
+};
 type Status =
   | "starting"
   | "running"
@@ -245,14 +249,15 @@ export function registerLocalRunTools(
     return imageId;
   }
 
-  async function execute(run: Run) {
+  async function execute(run: Run, draftBytes?: Buffer) {
     const { target, controller } = run;
     const signal = controller.signal;
     let temporary: string | undefined;
     try {
       temporary = await mkdtemp(join(await realpath(tmpdir()), "daggler-act-"));
       const env = environment(temporary);
-      const source = await workflowBytes(target.workspace, target.path);
+      const source =
+        draftBytes ?? (await workflowBytes(target.workspace, target.path));
       if (
         digest(source) !== target.sha256 ||
         (await revision(target.workspace, env)) !== target.revision
@@ -412,12 +417,13 @@ export function registerLocalRunTools(
       ...pairing,
       title: "Review local workflow execution",
       inputSchema: {
-        path: workflowPath,
+        path: localWorkflowPath,
         source: z.string().max(MAX_WORKFLOW_SOURCE_LENGTH),
+        draft: z.boolean().optional(),
       },
       annotations: { readOnlyHint: true },
     },
-    guarded(async ({ path, source }) => {
+    guarded(async ({ path, source, draft = false }) => {
       if (preparing || running(currentRun))
         throw new LocalRunError(
           "A local workflow is already being reviewed or run.",
@@ -431,8 +437,11 @@ export function registerLocalRunTools(
             "DAGGLER_LOCAL_WORKSPACE must be an absolute path.",
           );
         const workspace = await realpath(workspaceRoot);
-        const bytes = await workflowBytes(workspace, path);
-        if (!bytes.equals(Buffer.from(source)))
+        const displayed = Buffer.from(source);
+        if (displayed.byteLength > MAX_WORKFLOW_SOURCE_LENGTH)
+          throw new LocalRunError("Use a workflow file under 256 KiB.");
+        const bytes = draft ? displayed : await workflowBytes(workspace, path);
+        if (!bytes.equals(displayed))
           throw new LocalRunError(
             "The displayed workflow differs from the paired checkout. Open the matching local file to review execution.",
           );
@@ -442,6 +451,7 @@ export function registerLocalRunTools(
         const target: RunTarget = {
           ...workflow,
           path,
+          mode: draft ? "draft" : "file",
           workspace,
           revision: await revision(workspace, env),
           sha256: digest(bytes),
@@ -453,6 +463,7 @@ export function registerLocalRunTools(
           target,
           token: sign(),
           expiresAt: Date.now() + approvalMs,
+          ...(draft && { draftBytes: bytes }),
         };
         return {
           content: [
@@ -507,9 +518,10 @@ export function registerLocalRunTools(
         truncated: false,
         controller: new AbortController(),
       };
+      const { draftBytes } = approval;
       approval = undefined;
       currentRun = run;
-      void execute(run);
+      void execute(run, draftBytes);
       return runResult(run);
     }),
   );

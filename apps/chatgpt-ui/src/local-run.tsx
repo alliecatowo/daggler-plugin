@@ -1,5 +1,5 @@
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useState } from "react";
+import { useEffect, useImperativeHandle, useState, type Ref } from "react";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import "./local-run.css";
@@ -16,6 +16,7 @@ type RunStatus =
 type Review = {
   kind: "review";
   source: string;
+  draft: boolean;
   token: string;
   expiresAt: number;
   target: {
@@ -50,9 +51,13 @@ type Execution = {
   truncated: boolean;
 };
 
+export type LocalRunActions = { review: () => void };
+
 type Props = {
+  ref: Ref<LocalRunActions>;
   path: string;
   source: string;
+  draft: boolean;
   callTool: (name: string, args: Record<string, unknown>) => Promise<unknown>;
 };
 
@@ -101,11 +106,13 @@ function execution(value: unknown): Execution {
   };
 }
 
-export function LocalRun({ path, source, callTool }: Props) {
+export function LocalRun({ ref, path, source, draft, callTool }: Props) {
   const [state, setView] = useState<Review | Execution>();
   const view =
     state?.kind === "review" &&
-    (state.target.path !== path || state.source !== source)
+    (state.target.path !== path ||
+      state.source !== source ||
+      state.draft !== draft)
       ? undefined
       : state;
   const [error, setError] = useState("");
@@ -152,7 +159,11 @@ export function LocalRun({ path, source, callTool }: Props) {
     setView(undefined);
     try {
       const response = result(
-        await callTool("prepare_local_run", { path, source }),
+        await callTool("prepare_local_run", {
+          path,
+          source,
+          ...(draft && { draft: true }),
+        }),
       );
       const review = response._meta as
         | Partial<{
@@ -171,6 +182,7 @@ export function LocalRun({ path, source, callTool }: Props) {
       setView({
         kind: "review",
         source,
+        draft,
         token: review.approvalToken,
         expiresAt: review.expiresAt,
         target: review.target,
@@ -183,6 +195,16 @@ export function LocalRun({ path, source, callTool }: Props) {
       setBusy(false);
     }
   }
+
+  useImperativeHandle(ref, () => ({
+    review() {
+      if (
+        !busy &&
+        (!view || (view.kind === "review" && view.expiresAt <= Date.now()))
+      )
+        void prepare();
+    },
+  }));
 
   async function confirm(token: string) {
     setBusy(true);
@@ -238,7 +260,11 @@ export function LocalRun({ path, source, callTool }: Props) {
           disabled={busy}
           onClick={() => void prepare()}
         >
-          {busy ? "Preparing review…" : "Review local run"}
+          {busy
+            ? "Preparing review…"
+            : error
+              ? "Retry review"
+              : "Review local run"}
         </Button>
       )}
       {view?.kind === "review" && (
@@ -248,7 +274,10 @@ export function LocalRun({ path, source, callTool }: Props) {
           </p>
           <dl>
             <dt>Workflow</dt>
-            <dd>{view.target.path}</dd>
+            <dd>
+              {view.target.path}
+              {view.draft && " · Unsaved draft"}
+            </dd>
             <dt>Paired checkout</dt>
             <dd>{view.target.workspace}</dd>
             <dt>Supporting files</dt>

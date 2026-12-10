@@ -44,7 +44,7 @@ import { useSnapshotRun } from "./use-snapshot-run";
 import { LocalWorkspaceSelectors } from "./local-workspace-selectors";
 import { RunDestinations } from "./run-destinations";
 import { SandboxDispatchControl } from "./sandbox-controls";
-import { LocalRun } from "./local-run";
+import { LocalRun, type LocalRunActions } from "./local-run";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
 import { WorkflowBlocks } from "./workflow-blocks";
@@ -182,7 +182,7 @@ function WorkflowContent({
   const jobHeading = useRef<HTMLHeadingElement>(null);
   const focusJob = useRef<string | null>(null);
   const addJobButton = useRef<HTMLButtonElement>(null);
-  const [localOpened, setLocalOpened] = useState(false);
+  const localRunner = useRef<LocalRunActions>(null);
   const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs } = document.inspection;
@@ -249,17 +249,19 @@ function WorkflowContent({
     async (jobId, from, to) =>
       updateSteps({ type: "step.move", jobId, from, to }, from, to),
   );
+  const localPath =
+    document.path && /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
+      ? ".github/workflows/" + document.path
+      : document.path;
   const localFile =
     environment?.transport === "stdio" &&
     environment.localRun &&
-    !document.localOrigin?.ref &&
     document.sourceKind === "provided" &&
     !snapshot &&
-    !document.newFile &&
-    document.path
-      ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
-        ? ".github/workflows/" + document.path
-        : document.path
+    localPath &&
+    localPath.length <= 255 &&
+    /^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/.test(localPath)
+      ? localPath
       : null;
   const dispatch =
     document.sourceKind === "provided"
@@ -622,15 +624,11 @@ function WorkflowContent({
           </Button>
           <RunDestinations
             local={Boolean(localFile)}
-            localUnavailable={
-              document.newFile && environment?.localRun
-                ? "Create file before running locally"
-                : undefined
-            }
+            localDraft={Boolean(document.newFile)}
             cloud={Boolean(dispatch && cloudOrigin)}
             select={(destination) => {
               if (destination === "simulate") setSimulated(true);
-              if (destination === "local") setLocalOpened(true);
+              if (destination === "local") localRunner.current?.review();
               setView(destination);
             }}
           />
@@ -710,11 +708,13 @@ function WorkflowContent({
           />
         </section>
       )}
-      {localOpened && localFile && (
+      {localFile && (
         <div hidden={view !== "local"}>
           <LocalRun
+            ref={localRunner}
             path={localFile}
             source={document.source}
+            draft={Boolean(document.newFile)}
             callTool={callWorkflowTool}
           />
         </div>
