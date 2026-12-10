@@ -34,27 +34,70 @@ try {
   await app.getByRole("button", { name: "Jump to error" }).click();
   assert.equal(await find.inputValue(), "");
   await app.getByRole("button", { name: "Back", exact: true }).click();
-  const run = app.getByRole("region", { name: "Run details" });
-  const steps = run.locator(".step-log-list").first();
-  const firstStep = steps.locator("button").first();
+  const runDetails = app.getByRole("region", { name: "Run details" });
+  assert.match(
+    await runDetails
+      .locator('time[datetime="2026-12-10T10:00:00Z"]')
+      .innerText(),
+    /^Started /,
+  );
+  assert.match(
+    await runDetails
+      .locator('time[datetime="2026-12-10T10:02:17Z"]')
+      .innerText(),
+    /^Updated /,
+  );
+  const build = runDetails.locator(".ci-job").filter({
+    has: app.getByText("Build", { exact: true }),
+  });
+  const steps = build.locator(".step-log-list");
+  const firstStep = steps.getByRole("button", { name: "Read log for Build" });
+  assert.equal(await steps.evaluate((details) => details.open), false);
   await steps.locator("summary").press("Enter");
   await firstStep.press("Enter");
   await app.getByRole("region", { name: "Redacted log reader" }).waitFor();
   await app.getByRole("button", { name: "Back", exact: true }).press("Enter");
   await firstStep.and(steps.locator("button:focus")).waitFor();
   assert.equal(await steps.evaluate((details) => details.open), true);
-  await run.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
+  await runDetails.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
+  await runDetails.getByText("Run 89 · Attempt 1", { exact: true }).waitFor();
   assert.equal(
-    await app.getByRole("button", { name: "Review rerun" }).count(),
+    await runDetails
+      .getByRole("button", { name: "Review workflow rerun" })
+      .count(),
     0,
   );
   await app.getByRole("button", { name: "Back", exact: true }).click();
-  await app.getByRole("button", { name: "Review rerun" }).click();
-  await shot(
-    "rerun",
-    app.getByRole("region", { name: "Approve sandbox action" }),
+  const rerun = app.getByRole("region", {
+    name: "Review GitHub Actions rerun",
+  });
+  const failedJob = runDetails
+    .locator(".ci-job")
+    .filter({ hasText: "Typecheck" });
+  const jobReview = runDetails.getByRole("button", {
+    name: "Review GitHub Actions rerun for Typecheck",
+  });
+  await failedJob
+    .getByRole("button", { name: "Review GitHub Actions rerun for Typecheck" })
+    .waitFor();
+  assert.equal(
+    await runDetails
+      .getByRole("button", { name: /^Review GitHub Actions rerun for / })
+      .count(),
+    1,
   );
+  await jobReview.click();
+  await rerun
+    .getByRole("heading", { name: "Rerun failed GitHub Actions job" })
+    .waitFor();
+  await rerun.getByText("Typecheck · 301", { exact: true }).waitFor();
+  await rerun.getByText("89 · attempt 2", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await runDetails
+    .getByRole("button", { name: "Review workflow rerun" })
+    .click();
+  await shot("rerun", rerun);
   await app.getByRole("button", { name: "Confirm rerun" }).click();
   await app.getByText(/Fixture receipt/).waitFor();
   await page.goto(url + "?scene=failure&attempts=3");
@@ -179,7 +222,7 @@ try {
   await page.goto(url + "?scene=checks&theme=dark");
   await shot("mobile", app.locator(".inline-card:has(h1)"));
   console.log(
-    "Verified scoped chat entry, workflow discovery, exact attempt return, explicit scope changes, exact step log, search, error jump, history, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
+    "Verified scoped chat entry, workflow discovery, exact attempt return, explicit scope changes, exact step log, search, error jump, history, provider timestamps, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
   );
 } finally {
   await browser.close();

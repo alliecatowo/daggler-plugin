@@ -1,11 +1,13 @@
 import {
   repositoryBranchesSchema,
   repositoryTagsSchema,
+  repositoryPullRequestsSchema,
   runListSchema,
   workflowListSchema,
   type GitHubView,
   type RepositoryBranches,
   type RepositoryTags,
+  type RepositoryPullRequests,
 } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useState } from "react";
@@ -27,11 +29,12 @@ export type RepositoryWorkspaceContext = {
   pullRequestNumber?: number;
 };
 
-type Selector = "file" | "branch" | "run";
+type Selector = "file" | "branch" | "pullRequest" | "run";
 type Catalog =
   | { kind: "branch"; data: RepositoryBranches }
   | { kind: "tag"; data: RepositoryTags }
   | { kind: "file"; data: Extract<GitHubView, { kind: "github-workflows" }> }
+  | { kind: "pullRequest"; data: RepositoryPullRequests }
   | { kind: "run"; data: Extract<GitHubView, { kind: "github-runs" }> };
 
 type Props = {
@@ -40,11 +43,17 @@ type Props = {
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
 };
 
-const labels = { file: "Workflow", branch: "Branch", run: "Run" };
+const labels = {
+  file: "Workflow",
+  branch: "Branch",
+  pullRequest: "Pull request",
+  run: "Run",
+};
 const names = {
   file: "list_repository_workflows",
   branch: "list_repository_branches",
   tag: "list_repository_tags",
+  pullRequest: "list_repository_pull_requests",
   run: "list_workflow_runs",
 };
 
@@ -114,6 +123,11 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           return {
             kind,
             data: workflowListSchema.parse(result.structuredContent),
+          } as const;
+        case "pullRequest":
+          return {
+            kind,
+            data: repositoryPullRequestsSchema.parse(result.structuredContent),
           } as const;
         case "run":
           return {
@@ -189,6 +203,19 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
       headSha,
     });
   }
+  function openPullRequest(number: number | undefined) {
+    setMenu(undefined);
+    void openTool("list_workflow_runs", {
+      owner,
+      repo,
+      expectedRepositoryId:
+        catalog?.data.expectedRepositoryId ?? expectedRepositoryId,
+      workflowId,
+      branch,
+      pullRequestNumber: number,
+      page: 1,
+    });
+  }
 
   const menuLabel = menu && menu !== "branch" && labels[menu];
   const fileLabel = context.path?.split("/").pop() ?? "Workflows";
@@ -227,6 +254,9 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
     )
       ? `refs/heads/${branchCatalog.defaultBranch}`
       : "");
+  const pullRequestLabel = pullRequestNumber
+    ? `PR #${pullRequestNumber}`
+    : "Pull requests";
   const runLabel = context.runId
     ? `Run #${context.runNumber ?? context.runId}${context.attempt ? ` · Attempt ${context.attempt}` : ""}`
     : "Runs";
@@ -295,6 +325,16 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           size="sm"
           color="secondary"
           variant="outline"
+          aria-expanded={menu === "pullRequest"}
+          aria-label={pullRequestLabel}
+          onClick={() => openMenu("pullRequest")}
+        >
+          {pullRequestLabel}
+        </Button>
+        <Button
+          size="sm"
+          color="secondary"
+          variant="outline"
           aria-expanded={menu === "run"}
           aria-label={`Run: ${runLabel}`}
           disabled={Boolean(tag)}
@@ -310,9 +350,48 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           role="region"
           aria-label={`Choose ${menuLabel.toLowerCase()}`}
         >
+          {menu === "pullRequest" && (
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const number = Number(
+                  new FormData(event.currentTarget).get("number"),
+                );
+                if (Number.isSafeInteger(number) && number > 0)
+                  openPullRequest(number);
+              }}
+            >
+              <label>
+                PR number
+                <input
+                  name="number"
+                  type="number"
+                  min={1}
+                  max={Number.MAX_SAFE_INTEGER}
+                  step={1}
+                  required
+                />
+              </label>
+              <Button size="sm" color="primary" type="submit">
+                View runs
+              </Button>
+              {pullRequestNumber && (
+                <Button
+                  size="sm"
+                  color="secondary"
+                  type="button"
+                  onClick={() => openPullRequest(undefined)}
+                >
+                  Clear PR filter
+                </Button>
+              )}
+            </form>
+          )}
           {error ? (
             <p role="status">
-              GitHub could not load this selection. Close it and try again.
+              {menu === "pullRequest"
+                ? "GitHub could not list pull requests. Enter a PR number to filter runs."
+                : "GitHub could not load this selection. Close it and try again."}
             </p>
           ) : !catalog ? (
             <p role="status">Loading from GitHub…</p>
@@ -335,6 +414,25 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
                   </ul>
                 ) : (
                   <p>No workflows on this page.</p>
+                ))}
+              {catalog.kind === "pullRequest" &&
+                (catalog.data.pullRequests.length ? (
+                  <ul>
+                    {catalog.data.pullRequests.map(({ number, title }) => (
+                      <li key={number}>
+                        <button
+                          type="button"
+                          onClick={() => openPullRequest(number)}
+                        >
+                          <strong>
+                            #{number} · {title}
+                          </strong>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No open pull requests on this page.</p>
                 ))}
               {catalog.kind === "run" &&
                 (catalog.data.runs.length ? (

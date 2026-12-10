@@ -8,7 +8,6 @@ import {
 } from "@daggler/ci-contracts";
 import {
   MAX_WORKFLOW_SOURCE_LENGTH,
-  WORKFLOW_EXAMPLE,
   workflowEditCommandsSchema,
   workflowInspectionSchema,
 } from "@daggler/workflow";
@@ -74,7 +73,6 @@ type OperationOutput = Pick<
   "view" | "changed" | "replayed" | "resultingRevision"
 >;
 const suggestedPath = ".github/workflows/workflow.yml";
-const examplePath = ".github/workflows/ci.yml";
 
 const annotateRead = {
   readOnlyHint: true,
@@ -174,40 +172,24 @@ export function registerDraftTools(
     {
       title: "Create a private workflow draft",
       description:
-        "Store a private Daggler draft from GitHub Actions YAML that the user explicitly approves uploading, or start from the built-in example if requested. Does not modify a source file or repository. Do not supply unapproved local file contents.",
+        "Store a private Daggler draft from GitHub Actions YAML that the user explicitly approves uploading. Does not modify a source file or repository. Do not supply unapproved local file contents.",
       inputSchema: z.object({
-        source: workflowSource
-          .optional()
-          .describe(
-            "Workflow YAML explicitly provided and approved for uploading by the user.",
-          ),
+        source: workflowSource.describe(
+          "Workflow YAML explicitly provided and approved for uploading by the user.",
+        ),
         path: workflowPath
           .optional()
           .describe(
             "Workflow path used as a display label. The server does not read this path.",
           ),
-        example: z
-          .literal(true)
-          .optional()
-          .describe("Use only when the user asked to start from the example."),
       }),
       outputSchema: output,
       annotations: annotateCreate,
       _meta,
     },
-    ({ source, path, example }, { authInfo }) =>
+    ({ source, path }, { authInfo }) =>
       withOwner(authInfo, (owner) => {
-        if ((source === undefined) === (example === undefined)) {
-          return failure(
-            "INVALID_SOURCE",
-            "Choose either approved workflow YAML or the example.",
-          );
-        }
-        const draft = store.create(
-          owner,
-          path ?? (example ? examplePath : suggestedPath),
-          source ?? WORKFLOW_EXAMPLE,
-        );
+        const draft = store.create(owner, path ?? suggestedPath, source);
         if (!draft)
           return failure(
             "INVALID_WORKFLOW",
@@ -231,7 +213,7 @@ export function registerDraftTools(
           "When the user requests it, copy the workflow from the exact GitHub run attempt and commit into a private, editable Daggler draft.",
         inputSchema: runWorkflowOriginSchema,
         outputSchema: output,
-        annotations: annotateCreate,
+        annotations: { ...annotateCreate, openWorldHint: true },
         _meta,
       },
       (origin, { authInfo }) =>
@@ -284,7 +266,7 @@ export function registerDraftTools(
           "Copy the reviewed workflow from its exact repository ref, path and commit into a private Daggler draft. Use the fileOrigin returned by Open repository workflow YAML. This does not write to GitHub.",
         inputSchema: repositoryWorkflowOriginSchema,
         outputSchema: output,
-        annotations: annotateCreate,
+        annotations: { ...annotateCreate, openWorldHint: true },
         _meta,
       },
       (origin, { authInfo }) =>

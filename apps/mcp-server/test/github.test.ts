@@ -20,6 +20,42 @@ const sha = "0123456789abcdef0123456789abcdef01234567";
 const githubToken = "ghu_abcdefghijklmnopqrstuvwxyz";
 const signedUrl =
   "https://logs.blob.core.windows.net/workflow/job?sig=a-signature";
+
+test("lists open pull request numbers for the selected repository", async () => {
+  const { client, requests } = setup((url) => {
+    if (url.pathname !== prefix + "/pulls") return;
+    assert.equal(url.searchParams.get("state"), "open");
+    assert.equal(url.searchParams.get("page"), "2");
+    assert.equal(url.searchParams.get("per_page"), "20");
+    return Response.json([{ number: 42, title: "Test workflow" }], {
+      headers: {
+        link: '<https://api.github.com/repos/Acme/pipeline/pulls?page=3>; rel="next"',
+      },
+    });
+  });
+
+  const result = await client.listPullRequests({
+    owner: "Acme",
+    repo: "pipeline",
+    expectedRepositoryId: 77,
+    page: 2,
+  });
+  assert.deepEqual(result.pullRequests, [
+    { number: 42, title: "Test workflow" },
+  ]);
+  assert.equal(result.hasNextPage, true);
+  assert.equal(requests.filter((path) => path === prefix + "/pulls").length, 1);
+  await assert.rejects(
+    client.listPullRequests({
+      owner: "Acme",
+      repo: "pipeline",
+      expectedRepositoryId: 78,
+      page: 1,
+    }),
+    /selected repository has changed/,
+  );
+  assert.equal(requests.filter((path) => path === prefix + "/pulls").length, 1);
+});
 const job = {
   id: 999,
   name: "Test",

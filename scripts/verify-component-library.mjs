@@ -94,9 +94,7 @@ async function verifyVariant(base, theme, narrow) {
     await activate(app.getByRole("button", { name: "Graph", exact: true }));
     const execution = app.locator(".graph");
     await execution.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
-    await execution
-      .getByRole("img", { name: "Check types: Failed" })
-      .waitFor();
+    await execution.getByRole("img", { name: "Check types: Failed" }).waitFor();
     const rerunJob = execution.getByRole("button", {
       name: "Review rerun of Typecheck",
       exact: true,
@@ -124,10 +122,10 @@ async function verifyVariant(base, theme, narrow) {
       rerunMenu.getByRole("button", { name: /^Re-run Typecheck/ }),
     );
     const jobApproval = app.getByRole("region", {
-      name: "Approve sandbox action",
+      name: "Review GitHub Actions rerun",
     });
     await jobApproval
-      .getByRole("heading", { name: "Rerun failed GitHub job" })
+      .getByRole("heading", { name: "Rerun failed GitHub Actions job" })
       .waitFor();
     assert.match(await jobApproval.innerText(), /Typecheck/);
     assert.match(await jobApproval.innerText(), /89 · attempt 2/);
@@ -236,7 +234,7 @@ async function verifyVariant(base, theme, narrow) {
       /jobs\.test\.strategy\.matrix\.node/,
     );
     const token = panel.getByRole("textbox", {
-      name: "New value for Axis values",
+      name: "Add Node version",
     });
     await token.fill("26");
     await token.press("Enter");
@@ -320,9 +318,7 @@ async function verifyGallery(base) {
       .first()
       .waitFor();
     await page.getByRole("button", { name: "Run outcome canvas" }).click();
-    await inner
-      .getByRole("img", { name: "Check types: Failed" })
-      .waitFor();
+    await inner.getByRole("img", { name: "Check types: Failed" }).waitFor();
     await page.getByRole("button", { name: "Run and attempt row" }).click();
     await inner.locator(".atlas-run-row").first().waitFor();
     await page.getByRole("button", { name: "View capture" }).click();

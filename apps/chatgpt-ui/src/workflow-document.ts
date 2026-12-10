@@ -6,11 +6,7 @@ import {
   type SandboxControls,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
-import {
-  inspectWorkflow,
-  WORKFLOW_EXAMPLE,
-  type WorkflowInspection,
-} from "@daggler/workflow";
+import { inspectWorkflow, type WorkflowInspection } from "@daggler/workflow";
 
 import { z } from "zod";
 import type { FileVersion } from "./host-workflow-file";
@@ -32,6 +28,7 @@ export type WorkflowDocument = {
   newFile?: boolean;
   builder?: boolean;
   localOrigin?: { ref: string | null; branch: string | null; revision: string };
+  pairedFilePath?: string;
   externalFile?: FileVersion;
   hostFile?: { uri: string; etag: string };
   initialView?: "source" | "diff" | "fields";
@@ -77,14 +74,6 @@ export function inspectDocument(
   };
 }
 
-export function exampleDocument() {
-  return inspectDocument(
-    "example",
-    ".github/workflows/ci.yml",
-    WORKFLOW_EXAMPLE,
-  );
-}
-
 export function parseToolDocument(result?: Record<string, unknown>) {
   if (
     (result?.sourceKind !== "example" && result?.sourceKind !== "provided") ||
@@ -107,7 +96,8 @@ export function parseToolDocument(result?: Record<string, unknown>) {
       revision: z.string(),
     })
     .safeParse(result.localOrigin).data;
-  if (document.localOrigin) document.initialView = "source";
+  if (document.localOrigin || (document.newFile && result.view === "source"))
+    document.initialView = "source";
   const snapshot = result.githubSnapshot;
   const file = repositoryWorkflowOriginSchema.safeParse(result.fileOrigin);
   if (

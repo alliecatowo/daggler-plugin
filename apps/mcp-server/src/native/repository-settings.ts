@@ -125,7 +125,11 @@ export function registerRepositorySettings(
       outputSchema: OpenAISettingsReadResultSchema.safeExtend({
         values: valuesSchema,
       }),
-      annotations: { readOnlyHint: true, openWorldHint: true },
+      annotations: {
+        readOnlyHint: true,
+        openWorldHint: true,
+        destructiveHint: false,
+      },
       _meta,
     },
     (_, { authInfo }) =>

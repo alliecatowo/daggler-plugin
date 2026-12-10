@@ -123,6 +123,11 @@
 .field-binding input {
   width: 10em;
 }
+.field-input-hint {
+  margin: 6px 0 0;
+  color: var(--atlas-muted);
+  font-size: 12px;
+}
 .field-map-control {
   display: grid;
   gap: 6px;

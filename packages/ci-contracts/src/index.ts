@@ -99,6 +99,16 @@ export const repositoryTagsSchema = repositoryBranchesSchema
   .extend({ tags: repositoryBranchesSchema.shape.branches });
 export type RepositoryTags = z.infer<typeof repositoryTagsSchema>;
 
+export const repositoryPullRequestsInput = repositoryBranchesInput;
+export const repositoryPullRequestsSchema = repositoryBranchesSchema
+  .omit({ branches: true })
+  .extend({
+    pullRequests: z.array(z.object({ number: githubId, title: z.string() })),
+  });
+export type RepositoryPullRequests = z.infer<
+  typeof repositoryPullRequestsSchema
+>;
+
 export const liveRunSchema = z.object({
   id: githubId,
   runNumber: githubId.optional(),

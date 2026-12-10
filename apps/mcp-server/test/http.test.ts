@@ -22,7 +22,7 @@ async function serve(options?: Parameters<typeof createHttpServer>[0]) {
   return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
-test("MCP exposes the example throughout the tool and UI resource flow", async (t) => {
+test("MCP opens the workspace and exposes file handling and static validation", async (t) => {
   const { server, baseUrl } = await serve();
   t.after(() => {
     server.close();
@@ -34,29 +34,45 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   );
 
   const { tools } = await client.listTools();
-  const example = tools.find((tool) => tool.name === "open_example_workflow");
-  assert(example);
-  assert.equal(example.annotations?.readOnlyHint, true);
-  assert.deepEqual(example._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
-  assert.deepEqual(example._meta?.["openai/ui"], {
+  const workspace = tools.find(
+    (tool) => tool.name === "open_daggler_workspace",
+  );
+  assert(workspace);
+  assert.equal(workspace.title, "Daggler");
+  const compatibility = tools.find(
+    (tool) => tool.name === "open_example_workflow",
+  );
+  assert(compatibility);
+  assert.deepEqual(compatibility._meta?.ui, {
+    resourceUri: WORKFLOW_RESOURCE_URI,
+    visibility: ["app"],
+  });
+  assert.equal(compatibility._meta?.["openai/ui"], undefined);
+  assert.equal(workspace.annotations?.readOnlyHint, true);
+  assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
+  assert.deepEqual(workspace._meta?.["openai/ui"], {
+    preferredModelDisplayMode: "fullscreen",
     entrypoints: [
       { type: "global", quickAction: newWorkflowShortcut },
       { type: "thread" },
     ],
   });
 
-  const exampleResult = await client.callTool({
-    name: example.name,
+  const workspaceResult = await client.callTool({
+    name: workspace.name,
     arguments: {},
   });
-  assert.notEqual(exampleResult.isError, true);
-  const inspection = inspectWorkflow(WORKFLOW_EXAMPLE);
-  assert.deepEqual(exampleResult.structuredContent, {
-    sourceKind: "example",
-    path: ".github/workflows/ci.yml",
-    source: WORKFLOW_EXAMPLE,
-    inspection,
+  assert.notEqual(workspaceResult.isError, true);
+  assert.deepEqual(workspaceResult.structuredContent, {
+    kind: "workspace-home",
   });
+  assert.equal(workspaceResult._meta?.githubAvailable, false);
+  const compatibilityResult = await client.callTool({
+    name: compatibility.name,
+    arguments: {},
+  });
+  assert.deepEqual(compatibilityResult, workspaceResult);
+  const inspection = inspectWorkflow(WORKFLOW_EXAMPLE);
 
   const resource = await client.readResource({ uri: WORKFLOW_RESOURCE_URI });
   const view = resource.contents[0];
@@ -108,6 +124,31 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   });
   const validationTool = tools.find(({ name }) => name === "validate_workflow");
   assert.match(JSON.stringify(validationTool?.outputSchema), /"repair":\{/);
+});
+
+test("serves the configured publishing challenge and identifies the deployed commit", async (t) => {
+  const path = "/.well-known/openai-apps-challenge";
+  const noChallenge = await serve();
+  t.after(() => noChallenge.server.close());
+  assert.equal((await fetch(new URL(path, noChallenge.baseUrl))).status, 404);
+
+  const commit = "a".repeat(40);
+  const token = "openai-domain-verification=review-token";
+  const configured = await serve({
+    buildRevision: commit,
+    appsChallenge: token,
+  });
+  t.after(() => configured.server.close());
+  const challenge = await fetch(new URL(path, configured.baseUrl));
+  assert.equal(challenge.status, 200);
+  assert.equal(
+    challenge.headers.get("content-type"),
+    "text/plain; charset=utf-8",
+  );
+  assert.equal(await challenge.text(), token);
+  const health = await fetch(new URL("/healthz", configured.baseUrl));
+  assert.deepEqual(await health.json(), { status: "ok", commit });
+  assert.throws(() => createHttpServer({ appsChallenge: "two\nlines" }));
 });
 
 test("development root redirects to the live browser preview", async (t) => {

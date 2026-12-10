@@ -16,7 +16,7 @@ mise run bootstrap
 mise run dev
 ```
 
-Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview uses the same labeled example as the MCP tool. While `mise run dev` is running, the preview updates on UI edits and reloads when shared workflow packages or MCP server code change. The MCP server’s browser root at [127.0.0.1:8787](http://127.0.0.1:8787/) also opens the live preview. Reopen the embedded widget in the MCP host to load the latest rebuilt HTML.
+Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview supports opening a local workflow with **Open YAML**. While `mise run dev` is running, the preview updates on UI edits and reloads when shared workflow packages or MCP server code change. The MCP server’s browser root at [127.0.0.1:8787](http://127.0.0.1:8787/) also opens the live preview. Reopen the embedded widget in the MCP host to load the latest rebuilt HTML.
 
 | Task                                   | Use                                                     |
 | -------------------------------------- | ------------------------------------------------------- |
@@ -44,11 +44,32 @@ The packaged stdio plugin checks the unsaved editor buffer with the pinned `acti
 
 For a paired local checkout, set `DAGGLER_LOCAL_WORKSPACE` to its absolute path in the local stdio server environment. Start that server with `act` 0.2.99 on its executable path and Docker running. Pull the runner image once with `docker pull node:24-bookworm-slim`, or provide a preloaded image in `DAGGLER_ACT_IMAGE`. **Create file** writes new workflows exclusively under the paired checkout’s `.github/workflows` directory. **Run locally** reviews the selected file, source digest, Git commit, event, jobs and image before executing a supported Ubuntu workflow. Review the actual output in the widget. `mise run local:smoke` exercises the packaged plugin against a disposable checkout and Docker.
 
-For a new workflow in chat, ask Daggler to open the workflow builder, or use **New workflow** in the global sidebar on supported hosts. Choose the file name, trigger, runner and steps. You can keep editing the draft or create a private revision for collaborative editing.
+### Draft a workflow from chat
+
+Give Daggler a target file and the behavior you want.
+
+> Draft `.github/workflows/compatibility.yml` for pull requests into `main`. Run `npm ci` and `npm test` on Node 22 and 24, then run `npm run build` after both pass. Open the YAML for review.
+
+Daggler opens the generated YAML as an editable draft. Review the workflow, edit it as needed, and use **Create file** in a paired local checkout. The **YAML** view’s file actions menu offers **Download YAML** when available and **Copy YAML** for a new draft. **Create file** saves a new file under `.github/workflows` in the paired checkout.
+
+Use **New workflow** for a guided starter. The chat-driven flow requires an installed or hosted build that exposes `path` and `source` on `open_workflow_builder`. If the local connection still shows only the starter, refresh the package and open a new chat.
 
 ## Open the plugin
 
-Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open the example workflow in Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
+Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
+
+### Refresh the existing local install
+
+After updating a bootstrapped source checkout, run:
+
+```sh
+mise run plugin:refresh -- --dry-run
+mise run plugin:refresh
+```
+
+Both commands build and smoke-test the package before checking the registered source. The dry run prints the selected source without changing it. Refresh targets the existing enabled `daggler@daggler-dev` in the configured local marketplace and updates its `dist/daggler` distribution, even when you run it from a separate development worktree. It preserves the configured MCP environment, including `DAGGLER_LOCAL_WORKSPACE`, then reinstalls the same plugin ID with the Codex CLI and checks that the installed files match the new package. The configured marketplace and the installed session remain separate from the hosted Work plugin.
+
+Start a new Codex session or reopen the desktop app to load the updated files. If refresh fails after replacing the package, the command restores the previous source and attempts to restore the previously installed copy. If recovery fails, it prints the path holding the recovery files.
 
 To test the HTTP endpoint independently before using a host, run:
 
@@ -56,7 +77,7 @@ To test the HTTP endpoint independently before using a host, run:
 mise exec -- pnpm dlx @modelcontextprotocol/inspector@2.18.0
 ```
 
-Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_example_workflow`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
+Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_daggler_workspace`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
 
 ## Inspect a local workflow
 
@@ -80,4 +101,4 @@ Follow [AGENTS.md](AGENTS.md) for issue state, worktree ownership, and verificat
 - `packages/workflow` owns shared static inspection and the example. It is a new implementation. The original Daggler informed the job dependency model and mise task layout.
 - `plugin.json`, `mcp.json` and `skills/setup` define local plugin packaging and onboarding.
 
-The hosted path supports GitHub App user OAuth and signed CI events. The local package supports examples and local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation.
+The hosted path supports GitHub App user OAuth and signed CI events. The local package supports creating and opening local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation.

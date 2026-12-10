@@ -5,6 +5,9 @@ import {
 } from "@daggler/ci-contracts";
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { LinkExternalWebsite } from "@openai/apps-sdk-ui/components/Icon";
+import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
+import { AskChatGPTAction, failureRepairPrompt } from "./chat-follow-up";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
 import {
@@ -35,6 +38,7 @@ type GitHubProps = RunMonitorHost & {
     options?: { restoreRuns?: boolean },
   ) => Promise<void>;
   openLink: (url: string) => void;
+  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
 };
 
 const runFilters = [
@@ -44,12 +48,41 @@ const runFilters = [
   ["Completed", "completed"],
 ] as const;
 
+type GitHubJob = Extract<GitHubView, { kind: "github-job-log" }>["job"];
+
+function JobDuration({ job }: { job: GitHubJob }) {
+  const { startedAt, completedAt, conclusion, status } = job;
+  if (
+    !startedAt ||
+    !completedAt ||
+    status !== "completed" ||
+    conclusion === "skipped"
+  )
+    return null;
+  const elapsed = Date.parse(completedAt) - Date.parse(startedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+  const total = Math.floor(elapsed / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const parts = [];
+  if (hours) parts.push(hours + "h");
+  if (minutes) parts.push(minutes + "m");
+  if (seconds || !parts.length) parts.push(seconds + "s");
+  return (
+    <time className="ci-job-duration" dateTime={"PT" + total + "S"}>
+      Duration {parts.join(" ")}
+    </time>
+  );
+}
+
 export function GitHubViewer({
   view: selectedView,
   logReturn,
   canChangeScope,
   openTool,
   openLink,
+  onAsk,
   ...monitorHost
 }: GitHubProps) {
   const [tracked, setTracked] = useState<TrackedRun>();
@@ -254,6 +287,7 @@ export function GitHubViewer({
 
   const { run } = view;
   const runInput = { ...repository, runId: run.id, attempt: run.attempt };
+  const repair = failureRepairPrompt(view);
   function readLog(jobId: number, stepNumber?: number) {
     void openTool("get_job_log", { ...runInput, jobId, stepNumber });
   }
@@ -279,10 +313,20 @@ export function GitHubViewer({
             <div className="ci-row-name">
               <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
               <RunMeta run={run} />
+              {view.kind === "github-job-log" && <JobDuration job={view.job} />}
             </div>
             <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
           </header>
           <div className="ci-actions">
+            {repair && onAsk && (
+              <AskChatGPTAction
+                key={repair}
+                label="Fix with GPT"
+                prompt={repair}
+                onAsk={onAsk}
+                sendImmediately
+              />
+            )}
             {canChangeScope && view.kind === "github-run" && (
               <Button
                 color="secondary"
@@ -312,18 +356,18 @@ export function GitHubViewer({
                 Attempt {run.attempt - 1}
               </Button>
             )}
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              onClick={() =>
-                openLink(
-                  `https://github.com/${owner}/${name}/actions/runs/${run.id}/attempts/${run.attempt}`,
-                )
-              }
-            >
-              Open on GitHub
-            </Button>
+            <Tooltip compact content="Open on GitHub">
+              <Button
+                aria-label="Open on GitHub"
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                uniform
+                onClick={() => openLink(run.url)}
+              >
+                <LinkExternalWebsite aria-hidden="true" />
+              </Button>
+            </Tooltip>
             <Button
               color="secondary"
               variant="ghost"
@@ -351,100 +395,143 @@ export function GitHubViewer({
           {view.kind === "github-run" ? (
             <>
               <ul className="ci-rows">
-                {view.jobs.map((job) => {
-                  const restore =
-                    logReturn?.jobId === job.id ? logReturn : undefined;
-                  const canReadLog =
-                    job.status === "completed" && job.conclusion !== "skipped";
-                  const failedSteps = job.steps.filter((step) =>
-                    hasFailureConclusion(step.conclusion),
-                  );
-                  const otherSteps = job.steps.filter(
-                    (step) =>
-                      !hasFailureConclusion(step.conclusion) &&
-                      step.status === "completed" &&
-                      step.conclusion !== "skipped",
-                  );
-                  return (
-                    <li key={job.id} className="ci-job">
-                      <div className="ci-job-heading">
-                        <div className="ci-row-name">
-                          <strong>{job.name}</strong>
-                          <span>
-                            {job.steps.length}{" "}
-                            {job.steps.length === 1 ? "step" : "steps"}
-                          </span>
-                        </div>
-                        <RunStatus {...job} />
-                        {canReadLog && (
-                          <Button
-                            color="secondary"
-                            variant="soft"
-                            size="sm"
-                            ref={
-                              restore && restore.stepNumber === undefined
-                                ? logTrigger
-                                : undefined
-                            }
-                            onClick={() => readLog(job.id)}
-                          >
-                            Job log
-                          </Button>
-                        )}
-                      </div>
-                      {canReadLog && failedSteps.length > 0 && (
-                        <div className="ci-failed-steps">
-                          {failedSteps.map((step) => (
-                            <div className="ci-job-heading" key={step.number}>
-                              <span className="ci-row-name">{step.name}</span>
-                              <Button
-                                color="secondary"
-                                variant="ghost"
-                                size="sm"
-                                ref={
-                                  restore?.stepNumber === step.number
-                                    ? logTrigger
-                                    : undefined
-                                }
-                                aria-label={`Read log for ${step.name}`}
-                                onClick={() => readLog(job.id, step.number)}
-                              >
-                                Step log
-                              </Button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                      {canReadLog && otherSteps.length > 0 && (
-                        <details
-                          className="step-log-list"
-                          open={
-                            otherSteps.some(
-                              ({ number }) => restore?.stepNumber === number,
-                            ) || undefined
-                          }
-                        >
-                          <summary>Step logs ({otherSteps.length})</summary>
-                          {otherSteps.map((step) => (
-                            <button
-                              type="button"
-                              key={step.number}
+                {[...view.jobs]
+                  .sort(
+                    (first, second) =>
+                      Number(hasFailureConclusion(second.conclusion)) -
+                      Number(hasFailureConclusion(first.conclusion)),
+                  )
+                  .map((job) => {
+                    const jobUrl = job.url;
+                    const restore =
+                      logReturn?.jobId === job.id ? logReturn : undefined;
+                    const canReadLog =
+                      job.status === "completed" &&
+                      job.conclusion !== "skipped";
+                    const canRerun =
+                      view.sandboxControls?.rerun &&
+                      job.status === "completed" &&
+                      hasFailureConclusion(job.conclusion);
+                    const failedSteps = job.steps.filter(({ conclusion }) =>
+                      hasFailureConclusion(conclusion),
+                    );
+                    return (
+                      <li key={job.id} className="ci-job">
+                        <div className="ci-job-heading">
+                          <div className="ci-row-name">
+                            <strong>{job.name}</strong>
+                            <JobDuration job={job} />
+                          </div>
+                          <RunStatus {...job} />
+                          {canReadLog && (
+                            <Button
+                              color="secondary"
+                              variant="ghost"
+                              size="sm"
                               ref={
-                                restore?.stepNumber === step.number
+                                restore && restore.stepNumber === undefined
                                   ? logTrigger
                                   : undefined
                               }
-                              onClick={() => readLog(job.id, step.number)}
+                              onClick={() => readLog(job.id)}
                             >
-                              {step.number}. {step.name}
-                              <span>Read log ↗</span>
-                            </button>
-                          ))}
-                        </details>
-                      )}
-                    </li>
-                  );
-                })}
+                              Job log
+                            </Button>
+                          )}
+                          {canRerun && (
+                            <Button
+                              aria-label={`Review GitHub Actions rerun for ${job.name}`}
+                              color="secondary"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                void openTool("prepare_run_action", {
+                                  ...runInput,
+                                  action: "rerun",
+                                  jobId: job.id,
+                                })
+                              }
+                            >
+                              Review job rerun
+                            </Button>
+                          )}
+                          {jobUrl && (
+                            <Tooltip compact content="Open on GitHub">
+                              <Button
+                                aria-label={"Open " + job.name + " on GitHub"}
+                                color="secondary"
+                                variant="ghost"
+                                size="sm"
+                                uniform
+                                onClick={() => openLink(jobUrl)}
+                              >
+                                <LinkExternalWebsite aria-hidden="true" />
+                              </Button>
+                            </Tooltip>
+                          )}
+                        </div>
+                        {failedSteps.length > 0 && (
+                          <p className="ci-failed-summary">
+                            Failed:{" "}
+                            {failedSteps.map(({ name }) => name).join(", ")}
+                          </p>
+                        )}
+                        {job.steps.length > 0 && (
+                          <details
+                            className="step-log-list"
+                            open={
+                              failedSteps.length > 0 ||
+                              (restore?.stepNumber != null &&
+                                job.steps.some(
+                                  ({ number }) => number === restore.stepNumber,
+                                ))
+                            }
+                          >
+                            <summary>
+                              {job.steps.length}{" "}
+                              {job.steps.length === 1 ? "step" : "steps"}
+                            </summary>
+                            <ol
+                              className="ci-step-rows"
+                              aria-label={`${job.name} steps`}
+                            >
+                              {job.steps.map((step) => (
+                                <li
+                                  key={step.number}
+                                  className="ci-job-heading"
+                                >
+                                  <span className="ci-row-name">
+                                    {step.number}. {step.name}
+                                  </span>
+                                  <RunStatus {...step} />
+                                  {canReadLog &&
+                                    step.status === "completed" &&
+                                    step.conclusion !== "skipped" && (
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="sm"
+                                        ref={
+                                          restore?.stepNumber === step.number
+                                            ? logTrigger
+                                            : undefined
+                                        }
+                                        aria-label={`Read log for ${step.name}`}
+                                        onClick={() =>
+                                          readLog(job.id, step.number)
+                                        }
+                                      >
+                                        Log
+                                      </Button>
+                                    )}
+                                </li>
+                              ))}
+                            </ol>
+                          </details>
+                        )}
+                      </li>
+                    );
+                  })}
               </ul>
               {view.jobs.length === 0 && (
                 <p>GitHub has not returned any jobs for this attempt.</p>

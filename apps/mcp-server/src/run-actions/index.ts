@@ -10,11 +10,14 @@ import {
   githubRequestStatus,
 } from "../github/client.ts";
 import {
+  boundRunActionSchema,
   prepareRunActionSchema,
   previewSchema,
   receiptSchema,
   repositoryInput,
   githubId,
+  runActionRefName,
+  runActionReviewedSha,
   type BoundRunAction,
   type PrepareRunAction,
   type RunActionReceipt,
@@ -24,6 +27,11 @@ import {
   type RepositoryWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import { readFieldValues } from "@daggler/workflow";
+import {
+  manualDispatchInputs,
+  manualInputChoices,
+  reviewedManualInputs,
+} from "./dispatch.ts";
 import { canonicalInputs, type SandboxRunPolicy } from "./policy.ts";
 import { RunActionStore } from "./store.ts";
 
@@ -47,13 +55,13 @@ const prepareToolInput = repositoryInput.strict().extend({
   workflowId: githubId.optional().describe("Required for a dispatch."),
   ref: dispatchShape.ref
     .optional()
-    .describe("Required for a dispatch. The exact configured ref."),
+    .describe("Required for a dispatch. The branch or tag to run."),
   publicationApprovalId: dispatchShape.publicationApprovalId,
   sourcePath: dispatchShape.sourcePath,
   inputs: dispatchShape.inputs
     .unwrap()
     .optional()
-    .describe("The explicitly approved values for the dispatch."),
+    .describe("The declared workflow inputs to review."),
 });
 
 interface Identity {
@@ -75,7 +83,7 @@ interface RunActionServiceOptions {
 }
 
 interface RunActionToolOptions {
-  actions: SandboxRunActions;
+  actions: GitHubRunActions;
   authorize(authInfo: AuthInfo | undefined): Promise<Identity | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;
@@ -97,6 +105,18 @@ function compareRepo(
   );
 }
 
+function verifiedRepositoryRun(
+  run: Awaited<ReturnType<GitHubActions["getRerunState"]>>,
+) {
+  return (
+    run.runRepositoryId === run.repositoryId &&
+    run.sourceRepositoryId === run.repositoryId &&
+    githubId.safeParse(run.workflowId).success &&
+    runActionRefName.safeParse(run.ref).success &&
+    runActionReviewedSha.safeParse(run.headSha).success
+  );
+}
+
 function dispatchPermitted(
   policy: SandboxRunPolicy | undefined,
 ): SandboxRunPolicy {
@@ -112,7 +132,7 @@ function failureMessage(error: unknown) {
   return githubErrorMessage(error);
 }
 
-class SandboxRunActions {
+class GitHubRunActions {
   readonly #store: RunActionStore;
   readonly #allowlist: readonly SandboxRunPolicy[];
   readonly #fetch?: typeof fetch;
@@ -168,7 +188,25 @@ class SandboxRunActions {
         candidate.headSha === origin.headSha &&
         candidate.dispatch,
     );
-    if (!policy?.dispatch) return;
+    if (!policy?.dispatch) {
+      // A deployment may keep extra restrictions for a previously configured repository.
+      if (this.#allowlist.some((candidate) => compareRepo(candidate, origin)))
+        return;
+      const github = new GitHubActions(identity.accessToken, {
+        fetch: this.#fetch,
+      });
+      const live = await github.getManualDispatchWorkflow({
+        ...origin,
+        sourcePath: origin.path,
+      });
+      if (
+        live.repositoryId !== origin.expectedRepositoryId ||
+        live.headSha !== origin.headSha
+      )
+        return;
+      const choices = manualInputChoices(manualDispatchInputs(live.source));
+      return choices && { workflowId: live.workflowId, ref: live.ref, choices };
+    }
     const trigger = readFieldValues(source).on;
     const declaresDispatch =
       trigger === "workflow_dispatch" ||
@@ -197,50 +235,47 @@ class SandboxRunActions {
       };
   }
 
-  // Reading a historical attempt never creates an approval. Offer controls only
-  // for a live, push-authorized repository matching this installation's policy.
+  // Reading an attempt does not create an approval. Only return rerun controls
+  // for the current completed attempt in a repository with Actions write access.
   async controlsForRun(
     identity: Identity,
     repository: { owner: string; repo: string },
     run: LiveRun,
   ): Promise<SandboxControls | undefined> {
-    const candidates = this.#allowlist.filter(
-      (policy) =>
-        compareRepo(policy, repository) &&
-        policy.ref === run.branch &&
-        policy.headSha === run.headSha,
-    );
-    if (!candidates.length) return;
+    if (run.status !== "completed") return;
     const github = new GitHubActions(identity.accessToken, {
       fetch: this.#fetch,
     });
-    const live = await github.getSandboxRerunState({
+    const live = await github.getRerunState({
       ...repository,
       runId: run.id,
     });
     if (
       live.runId !== run.id ||
       live.attempt !== run.attempt ||
-      live.sourceRepositoryId !== live.repositoryId
+      live.status !== "completed" ||
+      live.ref !== run.branch ||
+      live.headSha !== run.headSha ||
+      (run.workflowId !== undefined && live.workflowId !== run.workflowId) ||
+      !verifiedRepositoryRun(live)
     )
       return;
-    const policy = candidates.find(
+    const policy = this.#allowlist.find(
       (candidate) =>
+        compareRepo(candidate, repository) &&
         candidate.workflowId === live.workflowId &&
         candidate.repositoryId === live.repositoryId &&
         candidate.ref === live.ref &&
         candidate.headSha === live.headSha,
     );
-    if (!policy) return;
-    const rerun = Boolean(policy.rerun && live.status === "completed");
-    const dispatch = policy.dispatch
+    const dispatch = policy?.dispatch
       ? {
           workflowId: policy.workflowId,
           ref: policy.ref,
           choices: policy.dispatch.inputs,
         }
       : undefined;
-    if (rerun || dispatch) return { rerun, dispatch };
+    return { rerun: true, dispatch };
   }
 
   async #resolve(
@@ -249,24 +284,8 @@ class SandboxRunActions {
     userId: number,
   ): Promise<BoundRunAction> {
     const repo = normalizedRepository(input.owner, input.repo);
-    const allowed = this.#allowlist.filter((policy) =>
-      compareRepo(policy, input),
-    );
-    if (!allowed.length)
-      throw new RunActionError(
-        "That repository is outside the configured sandbox.",
-      );
-
     if (input.action === "rerun") {
-      const candidates = allowed.filter((policy) => policy.rerun);
-      if (!candidates.length)
-        throw new RunActionError(
-          "Reruns are not enabled for this sandbox repository.",
-        );
-      const run = await github.getSandboxRerunState({
-        ...repo,
-        runId: input.runId,
-      });
+      const run = await github.getRerunState({ ...repo, runId: input.runId });
       if (
         run.runId !== input.runId ||
         run.attempt !== input.attempt ||
@@ -276,46 +295,40 @@ class SandboxRunActions {
           "The selected attempt is no longer the latest completed attempt. Inspect the run again before requesting approval.",
         );
       }
-      const policy = candidates.find(
-        (candidate) =>
-          candidate.repositoryId === run.repositoryId &&
-          candidate.workflowId === run.workflowId &&
-          candidate.ref === run.ref &&
-          candidate.headSha === run.headSha,
-      );
-      if (!policy || run.sourceRepositoryId !== run.repositoryId) {
+      if (!verifiedRepositoryRun(run) || !run.ref) {
         throw new RunActionError(
-          "The original run does not match the reviewed sandbox workflow, ref and commit.",
+          "GitHub could not verify the original run, its source repository, and its exact commit.",
         );
       }
-      if (input.jobId && run.runRepositoryId !== policy.repositoryId)
-        throw new RunActionError(
-          "GitHub did not verify the owning repository for this attempt.",
-        );
       const job = input.jobId
-        ? await github.verifySandboxRerunJob({
+        ? await github.verifyRerunJob({
             ...repo,
             runId: input.runId,
             attempt: input.attempt,
-            headSha: policy.headSha,
+            headSha: run.headSha,
             jobId: input.jobId,
           })
         : undefined;
       return {
         ...repo,
         action: "rerun",
-        repositoryId: policy.repositoryId,
-        workflowId: policy.workflowId,
-        ref: policy.ref,
-        headSha: policy.headSha,
+        repositoryId: run.repositoryId,
+        workflowId: run.workflowId,
+        ref: run.ref,
+        headSha: run.headSha,
         runId: input.runId,
         attempt: input.attempt,
         ...(job && { job }),
       };
     }
 
+    const allowed = this.#allowlist.filter((policy) =>
+      compareRepo(policy, input),
+    );
     if (
-      input.ref.startsWith("daggler/publish/") &&
+      input.ref
+        .replace(/^refs\/(?:heads|tags)\//, "")
+        .startsWith("daggler/publish/") &&
       !input.publicationApprovalId
     )
       throw new RunActionError(
@@ -334,6 +347,27 @@ class SandboxRunActions {
       throw new RunActionError(
         "This branch has no matching confirmed publication for your connected GitHub account.",
       );
+    if (!allowed.length && !publication) {
+      const live = await github.getManualDispatchWorkflow({
+        ...repo,
+        ...input,
+      });
+      const inputs = reviewedManualInputs(
+        manualDispatchInputs(live.source),
+        input.inputs,
+      );
+      return {
+        ...repo,
+        action: "dispatch",
+        repositoryId: live.repositoryId,
+        workflowId: live.workflowId,
+        ref: live.ref,
+        headSha: live.headSha,
+        sourcePath: live.path,
+        inputs,
+      };
+    }
+
     const policy = dispatchPermitted(
       publication
         ? this.#publicationPolicy(publication)
@@ -391,11 +425,17 @@ class SandboxRunActions {
     const github = new GitHubActions(identity.accessToken, {
       fetch: this.#fetch,
     });
-    const target = await this.#resolve(github, input, identity.userId);
+    const target = boundRunActionSchema.safeParse(
+      await this.#resolve(github, input, identity.userId),
+    );
+    if (!target.success)
+      throw new RunActionError(
+        "The GitHub response did not identify a supported run target.",
+      );
     return this.#store.create(
       identity.userId,
       identity.clientId,
-      target,
+      target.data,
       this.#now(),
     );
   }
@@ -412,7 +452,7 @@ class SandboxRunActions {
     );
     if (!approval)
       throw new RunActionError(
-        "This sandbox approval expired, was already used, or belongs to a different GitHub connection.",
+        "This approval expired, was already used, or belongs to a different GitHub connection.",
       );
 
     const github = new GitHubActions(identity.accessToken, {
@@ -443,7 +483,7 @@ class SandboxRunActions {
           current.job?.name !== target.job?.name))
     ) {
       throw new RunActionError(
-        "The sandbox target changed after review. Prepare a new approval.",
+        "The GitHub target changed after review. Prepare a new approval.",
       );
     }
     if (
@@ -464,11 +504,11 @@ class SandboxRunActions {
     try {
       if (target.action === "rerun") {
         githubStatus = target.job
-          ? await github.postSandboxJobRerun({
+          ? await github.postJobRerun({
               ...target,
               jobId: target.job.id,
             })
-          : await github.postSandboxRerun(target);
+          : await github.postRerun(target);
         if (githubStatus === 201) {
           status = "accepted";
           message = target.job
@@ -476,7 +516,15 @@ class SandboxRunActions {
             : "GitHub accepted the rerun request for the original workflow commit.";
         }
       } else {
-        const response = await github.postSandboxDispatch(target);
+        const qualified =
+          target.ref.startsWith("refs/heads/") ||
+          target.ref.startsWith("refs/tags/");
+        const response = await github.postSandboxDispatch({
+          ...target,
+          ref: qualified
+            ? target.ref.replace(/^refs\/(?:heads|tags)\//, "")
+            : target.ref,
+        });
         githubStatus = response.status;
         if (
           target.publicationApprovalId &&
@@ -486,7 +534,7 @@ class SandboxRunActions {
             "GitHub returned no verified run at the published commit. Check for a matching run in the publication receipt.";
           if (response.runId) {
             attempt = await github
-              .verifyPublishedDispatchRun(target, response.runId)
+              .verifyDispatchRun(target, response.runId)
               .catch(() => undefined);
             if (attempt) {
               runId = response.runId;
@@ -495,6 +543,19 @@ class SandboxRunActions {
                 "GitHub verified the dispatched run and attempt at the published commit.";
             }
           }
+        } else if (
+          qualified &&
+          (githubStatus === 200 || githubStatus === 204)
+        ) {
+          status = "accepted";
+          runId = response.runId ?? null;
+          if (runId)
+            attempt = await github
+              .verifyDispatchRun(target, runId)
+              .catch(() => undefined);
+          message = attempt
+            ? "GitHub accepted the dispatch and verified the resulting attempt at the reviewed commit."
+            : "GitHub accepted the dispatch. Match the resulting run and commit in GitHub.";
         } else {
           runId = response.runId ?? null;
           if (
@@ -550,10 +611,8 @@ class SandboxRunActions {
 
 export function createSandboxRunActions(
   options: RunActionServiceOptions,
-): SandboxRunActions | undefined {
-  return options.allowlist.length > 0
-    ? new SandboxRunActions(options)
-    : undefined;
+): GitHubRunActions {
+  return new GitHubRunActions(options);
 }
 
 export function registerSandboxRunTools(
@@ -566,12 +625,12 @@ export function registerSandboxRunTools(
     readOnlyHint: false,
     destructiveHint: false,
     idempotentHint: false,
-    openWorldHint: false,
+    openWorldHint: true,
   };
 
   function unauthorized(): CallToolResult {
     const text =
-      "Connect an account with permission to execute the approved sandbox workflow.";
+      "Connect with permission to run GitHub Actions in this repository.";
     return {
       content: [{ type: "text", text }],
       isError: true,
@@ -610,9 +669,9 @@ export function registerSandboxRunTools(
     server,
     "prepare_run_action",
     {
-      title: "Review a sandbox run action",
+      title: "Review a GitHub Actions run",
       description:
-        "Prepare a preview for a configured, non-production GitHub Actions workflow. Nothing runs until the user confirms from the Daggler card.",
+        "Show the exact GitHub Actions target. The user confirms the action separately in Daggler.",
       inputSchema: prepareToolInput,
       outputSchema: previewSchema,
       annotations,
@@ -628,7 +687,7 @@ export function registerSandboxRunTools(
           throw new RunActionError(
             input.action === "rerun"
               ? "Provide the exact repository, run ID and attempt for a rerun."
-              : "Provide the exact repository, workflow ID, ref and configured inputs for a dispatch.",
+              : "Provide the exact repository, workflow ID, branch or tag, and workflow inputs for a dispatch.",
           );
         const { preview, approvalToken } = await options.actions.prepare(
           identity,
@@ -638,7 +697,7 @@ export function registerSandboxRunTools(
           content: [
             {
               type: "text",
-              text: "Review the exact sandbox action in Daggler to approve execution.",
+              text: "Review the exact GitHub Actions target in Daggler to approve execution.",
             },
           ],
           structuredContent: preview,
@@ -651,7 +710,7 @@ export function registerSandboxRunTools(
     server,
     "confirm_run_action",
     {
-      title: "Run the approved sandbox workflow",
+      title: "Run the approved GitHub Actions workflow",
       description:
         "Submit the reviewed action only from an explicit confirmation in the Daggler preview. An approval is single-use and cannot be changed.",
       inputSchema: z.strictObject({ approvalToken: tokenSchema }),

@@ -287,7 +287,7 @@ export class GitHubActions {
     };
   }
 
-  async #authorizeSandboxRepository(
+  async #authorizeActionsRepository(
     target: RepositoryTarget,
     requirePrivate = false,
   ) {
@@ -302,15 +302,15 @@ export class GitHubActions {
       data.disabled
     ) {
       throw new GitHubToolError(
-        "Your connected GitHub account cannot run Actions in this sandbox repository.",
+        "Your connected GitHub account cannot run Actions in this repository.",
       );
     }
     return { params, repositoryId: repository.id };
   }
 
-  async getSandboxRerunState(request: RepositoryTarget & { runId: number }) {
+  async getRerunState(request: RepositoryTarget & { runId: number }) {
     const { params, repositoryId } =
-      await this.#authorizeSandboxRepository(request);
+      await this.#authorizeActionsRepository(request);
     // Fetch the latest run state. GitHub's rerun endpoint cannot act on a historical attempt.
     const { data: run } = await this.#api.rest.actions.getWorkflowRun({
       ...params,
@@ -329,7 +329,7 @@ export class GitHubActions {
     };
   }
 
-  async verifySandboxRerunJob(
+  async verifyRerunJob(
     target: RepositoryTarget & {
       runId: number;
       attempt: number;
@@ -555,7 +555,7 @@ export class GitHubActions {
       sourcePath?: string;
     },
   ) {
-    const { params, repositoryId } = await this.#authorizeSandboxRepository(
+    const { params, repositoryId } = await this.#authorizeActionsRepository(
       request,
       Boolean(request.publishedPath),
     );
@@ -613,7 +613,79 @@ export class GitHubActions {
     };
   }
 
-  async verifyPublishedDispatchRun(
+  async getManualDispatchWorkflow(
+    request: RepositoryTarget & {
+      workflowId: number;
+      ref: string;
+      sourcePath?: string;
+    },
+  ) {
+    const { params, repositoryId } =
+      await this.#authorizeActionsRepository(request);
+    const name = request.ref.replace(/^refs\/(?:heads|tags)\//, "");
+    const branchRef = `refs/heads/${name}`;
+    const tagRef = `refs/tags/${name}`;
+    const getRef = (ref: string) =>
+      this.#api.rest.git
+        .getRef({ ...params, ref: ref.slice("refs/".length) })
+        .then(({ data }) => data)
+        .catch((error: unknown) => {
+          if (githubRequestStatus(error) !== 404) throw error;
+        });
+    const [{ data: workflow }, branch, tag] = await Promise.all([
+      this.#api.rest.actions.getWorkflow({
+        ...params,
+        workflow_id: request.workflowId,
+      }),
+      getRef(branchRef),
+      getRef(tagRef),
+    ]);
+    if (
+      workflow.state !== "active" ||
+      workflow.id !== request.workflowId ||
+      !repositoryWorkflowPath.safeParse(workflow.path).success ||
+      (request.sourcePath !== undefined && workflow.path !== request.sourcePath)
+    )
+      throw new GitHubToolError(
+        "GitHub did not verify the selected active workflow and path.",
+      );
+    if (branch && tag)
+      throw new GitHubToolError(
+        "A branch and a tag share this name. Open an unambiguous ref to dispatch.",
+      );
+    const selected = branch ?? tag;
+    if (
+      !selected ||
+      selected.ref !== (branch ? branchRef : tagRef) ||
+      (request.ref !== name && request.ref !== selected.ref)
+    )
+      throw new GitHubToolError(
+        "GitHub did not verify the selected branch or tag.",
+      );
+    let headSha: string;
+    if (selected.object.type === "commit") {
+      headSha = selected.object.sha;
+    } else if (!branch && selected.object.type === "tag") {
+      const { data: commit } = await this.#api.rest.repos.getCommit({
+        ...params,
+        ref: selected.ref,
+      });
+      headSha = commit.sha;
+    } else {
+      throw new GitHubToolError("The selected ref does not point to a commit.");
+    }
+    const source = await this.#readWorkflowFile(params, workflow.path, headSha);
+    return {
+      repositoryId,
+      workflowId: workflow.id,
+      path: workflow.path,
+      ref: selected.ref,
+      headSha,
+      source,
+    };
+  }
+
+  async verifyDispatchRun(
     request: RepositoryTarget & {
       repositoryId: number;
       workflowId: number;
@@ -635,13 +707,13 @@ export class GitHubActions {
       run.repository?.id === request.repositoryId &&
       run.head_repository?.id === request.repositoryId &&
       run.workflow_id === request.workflowId &&
-      run.head_branch === request.ref &&
+      run.head_branch === request.ref.replace(/^refs\/(?:heads|tags)\//, "") &&
       run.head_sha === request.headSha
     )
       return run.run_attempt;
   }
 
-  async postSandboxRerun(target: RepositoryTarget & { runId: number }) {
+  async postRerun(target: RepositoryTarget & { runId: number }) {
     const { status } = await this.#api.rest.actions.reRunWorkflow({
       owner: target.owner,
       repo: target.repo,
@@ -651,7 +723,7 @@ export class GitHubActions {
     return status;
   }
 
-  async postSandboxJobRerun(target: RepositoryTarget & { jobId: number }) {
+  async postJobRerun(target: RepositoryTarget & { jobId: number }) {
     const { status } = await this.#api.rest.actions.reRunJobForWorkflowRun({
       owner: target.owner,
       repo: target.repo,
@@ -798,6 +870,28 @@ export class GitHubActions {
         state,
       })),
       total: data.total_count,
+      page: request.page,
+      hasNextPage:
+        request.page < maxRunListPage &&
+        (headers.link?.includes('rel="next"') ?? false),
+    };
+  }
+
+  async listPullRequests(
+    request: RepositoryTarget & { page: number; expectedRepositoryId?: number },
+  ) {
+    const { target, repositoryId, repository } =
+      await this.#browseRepository(request);
+    const { data, headers } = await this.#api.rest.pulls.list({
+      ...target,
+      state: "open",
+      page: request.page,
+      per_page: 20,
+    });
+    return {
+      repository,
+      expectedRepositoryId: repositoryId,
+      pullRequests: data.map(({ number, title }) => ({ number, title })),
       page: request.page,
       hasNextPage:
         request.page < maxRunListPage &&

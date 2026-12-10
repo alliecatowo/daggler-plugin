@@ -7,7 +7,11 @@ import {
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useState } from "react";
-import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
+import {
+  AskChatGPTAction,
+  contextualPrompt,
+  failureRepairPrompt,
+} from "./chat-follow-up";
 import type { WorkflowDocument } from "./workflow-document";
 
 import "./investigation.css";
@@ -182,7 +186,7 @@ type InlineCardProps = {
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
   onOpen: () => Promise<void>;
-  onAsk?: (prompt: string) => Promise<string>;
+  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
 };
 
 export function InlineCard({
@@ -200,10 +204,15 @@ export function InlineCard({
       : result.kind === "github"
         ? summarizeGitHub(result.view)
         : undefined;
-  const prompt = contextualPrompt(
-    result.kind === "ready" ? result.document : null,
+  const repair = failureRepairPrompt(
     result.kind === "github" ? result.view : null,
   );
+  const prompt =
+    repair ??
+    contextualPrompt(
+      result.kind === "ready" ? result.document : null,
+      result.kind === "github" ? result.view : null,
+    );
   const Icon = result.kind === "github" ? Terminal : FileCode;
   const log =
     result.kind === "github" &&
@@ -244,14 +253,13 @@ export function InlineCard({
                   : result.kind === "error"
                     ? "View details"
                     : "Explore workflow";
-  const askLabel =
-    failedJob || log
-      ? "Investigate failure"
-      : result.kind === "ready" && result.document.sourceKind === "draft"
-        ? "Review draft"
-        : github
-          ? "Summarize attempt"
-          : "Explain workflow";
+  const askLabel = repair
+    ? "Fix with GPT"
+    : result.kind === "ready" && result.document.sourceKind === "draft"
+      ? "Review draft"
+      : github
+        ? "Summarize attempt"
+        : "Explain workflow";
 
   async function openWorkspace(runId?: number, attempt?: number) {
     setOpening(true);
@@ -353,7 +361,17 @@ export function InlineCard({
           >
             <Expand aria-hidden="true" /> {actionLabel}
           </Button>
-          {rerun && github?.kind === "github-run" ? (
+          {onAsk && prompt && (
+            <AskChatGPTAction
+              label={askLabel}
+              key={prompt}
+              prompt={prompt}
+              onAsk={onAsk}
+              disabled={opening}
+              sendImmediately={Boolean(repair)}
+            />
+          )}
+          {rerun && github?.kind === "github-run" && (
             <Button
               size="sm"
               color="secondary"
@@ -371,17 +389,6 @@ export function InlineCard({
             >
               Review rerun
             </Button>
-          ) : (
-            onAsk &&
-            prompt && (
-              <AskChatGPTAction
-                label={askLabel}
-                key={prompt}
-                prompt={prompt}
-                onAsk={onAsk}
-                disabled={opening}
-              />
-            )
           )}
         </div>
       )}

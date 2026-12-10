@@ -36,6 +36,7 @@ import {
   useReactFlow,
   useNodesInitialized,
   useStore,
+  useUpdateNodeInternals,
 } from "@xyflow/react";
 import { z } from "zod";
 import "./investigation.css";
@@ -58,6 +59,7 @@ type JobNode = Node<
 >;
 
 function JobTile({
+  id,
   data: {
     job,
     evidence,
@@ -72,6 +74,20 @@ function JobTile({
   },
 }: NodeProps<JobNode>) {
   const { rerunJobId } = evidence;
+  const targetVisible = Boolean(hasIncoming || editable);
+  const sourceVisible = Boolean(hasOutgoing || editable);
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    // A workflow edit can add ports without changing the measured card size.
+    updateNodeInternals(id);
+  }, [
+    id,
+    targetVisible,
+    sourceVisible,
+    editable,
+    vertical,
+    updateNodeInternals,
+  ]);
   return (
     <JobNodeCard
       job={job}
@@ -84,14 +100,14 @@ function JobTile({
         onReviewJob && rerunJobId ? () => onReviewJob(rerunJobId) : undefined
       }
     >
-      {(hasIncoming || editable) && (
+      {targetVisible && (
         <Handle
           type="target"
           position={vertical ? Position.Top : Position.Left}
           isConnectable={editable}
         />
       )}
-      {(hasOutgoing || editable) && (
+      {sourceVisible && (
         <Handle
           type="source"
           title={

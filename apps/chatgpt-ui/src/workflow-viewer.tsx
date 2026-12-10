@@ -1,7 +1,9 @@
 import { type GitHubView } from "@daggler/ci-contracts";
 import {
   createWorkflowDiff,
+  readFieldValues,
   readWorkflowStep,
+  valueAtPath,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
@@ -13,11 +15,17 @@ import {
   Code,
   DotsVertical,
   File as FileIcon,
+  FolderOpen,
   Trash,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
+import {
+  AskChatGPTAction,
+  contextualPrompt,
+  failureRepairPrompt,
+  localWorkflowRepairPrompt,
+} from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
@@ -85,6 +93,8 @@ type DocumentViewProps = {
   onSave: () => Promise<string>;
   onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
+  onExport?: () => Promise<string>;
+  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
@@ -108,6 +118,8 @@ function WorkflowContent({
   onSave,
   onResolveFile,
   onCreateFile,
+  onExport,
+  onAsk,
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
@@ -168,6 +180,10 @@ function WorkflowContent({
   const diagnostics = lint.report?.result
     ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
     : document.inspection.diagnostics;
+  const localRepairPrompt =
+    onAsk && diagnostics.some(({ severity }) => severity === "error")
+      ? localWorkflowRepairPrompt(document)
+      : undefined;
   const diagnosed = lint.report?.result
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
@@ -182,9 +198,16 @@ function WorkflowContent({
       ),
     [document.source, diagnosed.inspection, execution, document.githubSnapshot],
   );
+  const showActionSteps =
+    view === "graph" && selectedJob?.steps.some(({ kind }) => kind === "uses");
+  const actionFields = useMemo(
+    () => (showActionSteps ? readFieldValues(document.source) : undefined),
+    [document.source, showActionSteps],
+  );
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
-  const snapshot = isRepositorySnapshot(document);
+  const snapshot =
+    isRepositorySnapshot(document) || Boolean(document.localOrigin?.ref);
   const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
@@ -509,6 +532,15 @@ function WorkflowContent({
           role="group"
           aria-label="Workflow actions"
         >
+          {localRepairPrompt && onAsk && (
+            <AskChatGPTAction
+              key={localRepairPrompt}
+              label="Fix and save with GPT"
+              prompt={localRepairPrompt}
+              onAsk={onAsk}
+              sendImmediately
+            />
+          )}
           {document.sourceKind === "draft" && view !== "diff" && (
             <Button
               color="secondary"
@@ -531,8 +563,7 @@ function WorkflowContent({
                 Save file
               </Button>
             )}
-          {(view === "source" || view === "diff") &&
-            document.newFile &&
+          {document.newFile &&
             environment?.transport === "stdio" &&
             environment.localRun && (
               <Button
@@ -702,6 +733,47 @@ function WorkflowContent({
         revision={document.revision}
         onEdit={editable ? onEdit : undefined}
         onSourceLine={(line) => setAnchor({ line })}
+        actions={
+          onExport || document.newFile ? (
+            <details className="yaml-file-actions">
+              <summary aria-label="YAML file actions" title="YAML file actions">
+                <DotsVertical aria-hidden="true" />
+              </summary>
+              <div className="destination-popover">
+                {onExport && (
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.currentTarget.closest("details")!.open = false;
+                      void onExport().then(setFeedback);
+                    }}
+                  >
+                    Download YAML
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.currentTarget.closest("details")!.open = false;
+                    void Promise.resolve()
+                      .then(() =>
+                        navigator.clipboard.writeText(document.source),
+                      )
+                      .then(
+                        () => setFeedback("Copied YAML."),
+                        () =>
+                          setFeedback(
+                            "Clipboard unavailable. Select the YAML to copy it.",
+                          ),
+                      );
+                  }}
+                >
+                  Copy YAML
+                </button>
+              </div>
+            </details>
+          ) : undefined
+        }
       >
         {yamlEditable ? (
           <WorkflowYamlEditor
@@ -976,6 +1048,23 @@ function WorkflowContent({
                       <ol ref={stepsList} {...stepOrder.list}>
                         {selectedJob.steps.map((step, index) => {
                           const kind = step.kind;
+                          const action =
+                            kind === "uses"
+                              ? valueAtPath(actionFields, [
+                                  "jobs",
+                                  selectedJob.id,
+                                  "steps",
+                                  index,
+                                ])
+                              : undefined;
+                          const actionRef = valueAtPath(action, ["uses"]);
+                          const inputs = valueAtPath(action, ["with"]);
+                          const inputCount =
+                            inputs &&
+                            typeof inputs === "object" &&
+                            !Array.isArray(inputs)
+                              ? Object.keys(inputs).length
+                              : 0;
                           const value =
                             editingStep === index && kind !== "unknown"
                               ? readWorkflowStep(
@@ -1005,9 +1094,27 @@ function WorkflowContent({
                                       <DotsVertical />
                                     </span>
                                   )}
-                                <span className="inspector-step-label">
-                                  {step.name}
-                                </span>
+                                <div className="inspector-step-summary">
+                                  <span className="inspector-step-label">
+                                    {step.name}
+                                  </span>
+                                  {typeof actionRef === "string" && (
+                                    <div className="inspector-action-summary">
+                                      <span className="sr-only">
+                                        Configured action reference
+                                      </span>
+                                      <code>{actionRef}</code>
+                                      {inputCount > 0 && (
+                                        <span>
+                                          {inputCount} configured{" "}
+                                          {inputCount === 1
+                                            ? "input"
+                                            : "inputs"}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                                 {editable && selectedJob.steps.length > 1 && (
                                   <div className="edit-actions">
                                     <Button
@@ -1258,8 +1365,9 @@ export function WorkflowViewer() {
     askChatGPT,
     openLocalFile,
     openFixture,
-    openExample,
+    openWorkspaceHome,
     createWorkflow,
+    resumeWorkflow,
     privateDraftsAvailable,
     shareSelection,
     editWorkflow,
@@ -1269,12 +1377,16 @@ export function WorkflowViewer() {
     resolveFile,
     saveHostFile,
     saveNewFile,
+    exportYaml,
     openGitHubTool,
     openGitHubLink,
     goBack,
     canGoBack,
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
+  const home = state.kind === "home" ? state : null;
+  const pairedCheckout =
+    environment?.transport === "stdio" && environment.localRun;
   const document = state.kind === "ready" ? state.document : null;
   const fixture =
     document?.fixture ??
@@ -1329,9 +1441,11 @@ export function WorkflowViewer() {
     document && !pickerContext ? (fixture ?? defaultFixture) : undefined;
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
-  const workspacePrompt = nativeWorkspace
-    ? contextualPrompt(document, github)
-    : undefined;
+  const workspacePrompt =
+    (nativeWorkspace || document?.hostFile?.uri.startsWith("paired:")) &&
+    !failureRepairPrompt(github)
+      ? contextualPrompt(document, github)
+      : undefined;
 
   useLayoutEffect(() => {
     // SDK tooltips render through a portal outside the viewer surface.
@@ -1357,6 +1471,7 @@ export function WorkflowViewer() {
     );
   if (
     showInlineCard &&
+    state.kind !== "home" &&
     !document?.builder &&
     document?.initialView !== "source" &&
     state.kind !== "run-action" &&
@@ -1415,7 +1530,7 @@ export function WorkflowViewer() {
                       ? `${runAction.target.owner}/${runAction.target.repo}`
                       : document?.path?.split("/").pop() ||
                         document?.inspection.name ||
-                        "Workflow"}
+                        (home ? "Daggler" : "Workflow")}
               </h1>
             )}
             <div className="fixture-workflow-meta">
@@ -1464,17 +1579,14 @@ export function WorkflowViewer() {
               openTool={openGitHubTool}
             />
           )}
-          {document &&
-            !origin &&
-            environment?.transport === "stdio" &&
-            environment.localRun && (
-              <LocalWorkspaceSelectors
-                key={document.documentId}
-                document={document}
-                readTool={callWorkflowTool}
-                openTool={openGitHubTool}
-              />
-            )}
+          {document && !origin && pairedCheckout && (
+            <LocalWorkspaceSelectors
+              key={document?.documentId ?? "workspace"}
+              document={document ?? undefined}
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          )}
           {privateDraftsAvailable && document?.newFile && (
             <details className="share-draft">
               <summary>Edit with ChatGPT</summary>
@@ -1498,22 +1610,22 @@ export function WorkflowViewer() {
               </div>
             </details>
           )}
-          {(document || github) && (
+          {(document || github || home) && (
             <NewWorkflow
               launchKey={document?.builder ? document.documentId : undefined}
               onCreate={createWorkflow}
             />
           )}
-          {state.kind === "error" ? (
+          {state.kind === "error" && !retry && (
             <Button
               color="secondary"
               variant="ghost"
               size="sm"
-              onClick={openExample}
+              onClick={openWorkspaceHome}
             >
-              View example
+              Back to workflows
             </Button>
-          ) : null}
+          )}
           {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
             document &&
             document.inspection.kind === "workflow" && (
@@ -1577,6 +1689,99 @@ export function WorkflowViewer() {
         </div>
       </header>
 
+      {home && (
+        <div className="workspace-home">
+          {home.pendingWorkflow && (
+            <section
+              className="workspace-home-card"
+              aria-label="Unsaved workflow"
+            >
+              <header>
+                <h2>
+                  {home.pendingWorkflow.path?.split("/").pop() ??
+                    "New workflow"}
+                </h2>
+                <p>Unsaved workflow</p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={resumeWorkflow}
+              >
+                Continue editing
+              </Button>
+            </section>
+          )}
+          {pairedCheckout ? (
+            <LocalWorkspaceSelectors
+              home
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          ) : openLocalFile ? (
+            <section
+              className="workspace-home-card"
+              aria-label="Local workflows"
+            >
+              <header>
+                <h2>Open a local workflow</h2>
+                <p>
+                  No paired checkout. Open a YAML file now, or set{" "}
+                  <code>DAGGLER_LOCAL_WORKSPACE</code> on the local plugin to
+                  browse and edit a Git checkout.
+                </p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() => picker.current?.click()}
+              >
+                <FolderOpen aria-hidden="true" /> Open YAML
+              </Button>
+            </section>
+          ) : (
+            !home.githubAvailable && (
+              <section
+                className="workspace-home-card"
+                aria-label="Local workflows"
+              >
+                <header>
+                  <h2>Open a local workflow</h2>
+                  <p>
+                    Use a paired Daggler installation in Codex Desktop or open a
+                    YAML workflow with Daggler from a supported file viewer.
+                  </p>
+                </header>
+              </section>
+            )
+          )}
+          {home.githubAvailable && (
+            <section
+              className="workspace-home-card"
+              aria-label="GitHub Actions"
+            >
+              <header>
+                <h2>GitHub Actions</h2>
+                <p>Browse your repositories, workflows and run history.</p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void openGitHubTool("list_repositories", {
+                    includeDefault: true,
+                  })
+                }
+              >
+                Browse GitHub
+              </Button>
+            </section>
+          )}
+        </div>
+      )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
           Opening workflow…
@@ -1628,6 +1833,7 @@ export function WorkflowViewer() {
           }}
           canChangeScope={nativeWorkspace}
           view={github}
+          onAsk={askChatGPT}
           logReturn={state.kind === "github" ? state.logReturn : undefined}
           openTool={openGitHubTool}
           openLink={openGitHubLink}
@@ -1665,6 +1871,7 @@ export function WorkflowViewer() {
         <WorkflowContent
           key={document.documentId}
           execution={execution}
+          onAsk={askChatGPT}
           onReviewJob={
             execution?.sandboxControls?.rerun && runOrigin
               ? (jobId) =>
@@ -1709,6 +1916,7 @@ export function WorkflowViewer() {
           onSave={() => saveHostFile(document)}
           onResolveFile={(choice) => resolveFile(document, choice)}
           onCreateFile={() => saveNewFile(document)}
+          onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={(onCurrent) => refreshDraft(document, onCurrent)}
         />

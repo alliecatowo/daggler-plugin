@@ -38,6 +38,7 @@ export function WorkflowYamlWorkspace({
   revision,
   onEdit,
   onSourceLine,
+  actions,
   children,
 }: {
   visible: boolean;
@@ -45,6 +46,7 @@ export function WorkflowYamlWorkspace({
   revision: number;
   onEdit?: CommitEdit;
   onSourceLine: (line: number) => void;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const outline = useMemo(
@@ -250,18 +252,21 @@ export function WorkflowYamlWorkspace({
         }}
       />
       <section className="yaml-raw-pane" aria-label="YAML source">
-        {anchor && (
+        {(anchor || actions) && (
           <div className="yaml-source-actions">
-            <Button
-              color="secondary"
-              variant="ghost"
-              size="xs"
-              onClick={() =>
-                (selectedKey.current ?? outlinePanel.current)?.focus()
-              }
-            >
-              Back to outline
-            </Button>
+            {anchor && (
+              <Button
+                color="secondary"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  (selectedKey.current ?? outlinePanel.current)?.focus()
+                }
+              >
+                Back to outline
+              </Button>
+            )}
+            {actions}
           </div>
         )}
         {children}

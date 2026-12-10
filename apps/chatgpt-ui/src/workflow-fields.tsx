@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { InfoCircle } from "@openai/apps-sdk-ui/components/Icon";
+import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
 import {
   applyWorkflowEdit,
   fieldBinding,
@@ -37,6 +39,17 @@ type Props = {
 
 const firstField = workflowFields.find((f) => f.scope === "Matrix")!;
 const ownsJob = (spec: FieldSpec) => spec.path.startsWith("jobs.");
+const isNodeVersionKey = (key: string) =>
+  key === "node" || key === "node-version";
+
+function fieldLabel(spec: FieldSpec, matrixKey?: string) {
+  if (spec.scope !== "Matrix" || spec.type !== "typedList" || !matrixKey)
+    return spec.label;
+  return isNodeVersionKey(matrixKey)
+    ? "Node versions"
+    : `Values for ${matrixKey}`;
+}
+
 const isMapValue = (value: unknown): value is FieldMap =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const permissionNames = [
@@ -264,11 +277,13 @@ function FieldControl({
   value,
   change,
   options,
+  matrixKey,
 }: {
   spec: FieldSpec;
   value: FieldValue;
   change: (v: FieldValue, error?: string) => void;
   options: string[];
+  matrixKey?: string;
 }) {
   const [raw, setRaw] = useState(() => JSON.stringify(value, null, 2));
   const selected = Array.isArray(value) ? value : [];
@@ -299,7 +314,16 @@ function FieldControl({
     case "typedList":
       return (
         <TokenField
-          label={spec.type === "typedList" ? "Axis values" : spec.label}
+          label={fieldLabel(spec, matrixKey)}
+          inputLabel={
+            matrixKey
+              ? isNodeVersionKey(matrixKey)
+                ? "Add Node version"
+                : `Add value for ${matrixKey}`
+              : spec.scope === "Matrix"
+                ? "Add operating system"
+                : undefined
+          }
           values={selected.map((v) =>
             spec.type === "typedList"
               ? displayScalar(v as FieldScalar)
@@ -349,7 +373,7 @@ function FieldControl({
     case "objects":
       return (
         <label className="atlas-field-control">
-          <span>{spec.type === "objects" ? "Combinations" : spec.label}</span>
+          <span>{spec.label}</span>
           <textarea
             rows={4}
             value={spec.type === "objects" ? raw : String(value ?? "")}
@@ -361,7 +385,12 @@ function FieldControl({
                 const nextValue = workflowFieldValue.parse(JSON.parse(next));
                 change(nextValue);
               } catch {
-                change(value, "Enter an array of objects.");
+                change(
+                  value,
+                  spec.scope === "Matrix"
+                    ? 'Enter combinations as a JSON list, such as [{"node": 24}].'
+                    : "Enter the steps as a JSON list of objects.",
+                );
               }
             }}
           />
@@ -381,6 +410,11 @@ function FieldControl({
                   : "text"
             }
             min={spec.type === "integer" ? 1 : undefined}
+            spellCheck={
+              spec.type === "expression" || spec.type === "reference"
+                ? false
+                : undefined
+            }
             value={value === null ? "" : String(value)}
             onChange={(e) => {
               const next = e.currentTarget.value;
@@ -507,21 +541,28 @@ function FieldDraft({
       setPending(false);
     }
   }
-  const axisPreview =
-    !existingIssue &&
+  const matrixList =
     spec.scope === "Matrix" &&
-    (spec.type === "typedList" || spec.type === "tokens") &&
-    Array.isArray(value)
+    (spec.type === "typedList" || spec.type === "tokens");
+  const matrixKey = matrixList ? target.binding : undefined;
+  const matrixHelpId = useId();
+  const showMatrixHelp = matrixList && onEdit;
+  const matrixPreview =
+    !existingIssue && matrixList && Array.isArray(value)
       ? value.map((v) => displayScalar(v as FieldScalar))
       : undefined;
   const hidesDiff = useMemo(() => hasLiteralRegistryPassword(model), [model]);
   return (
     <>
-      {renderPlacement(axisPreview)}
+      {renderPlacement(matrixPreview)}
       <FieldPanel
         path={pathText}
-        title={spec.label}
-        hint={spec.hint}
+        title={fieldLabel(spec, matrixKey)}
+        hint={
+          matrixList
+            ? "GitHub runs this job once for each resulting combination of matrix values."
+            : spec.hint
+        }
         actions={
           <>
             {onEdit && !existingIssue && (
@@ -555,11 +596,16 @@ function FieldDraft({
         }
       >
         {!existingIssue && (
-          <fieldset disabled={!onEdit || pending} className="field-input-set">
+          <fieldset
+            disabled={!onEdit || pending}
+            className="field-input-set"
+            aria-describedby={showMatrixHelp ? matrixHelpId : undefined}
+          >
             <FieldControl
               key={atRevision}
               spec={spec}
               value={value}
+              matrixKey={matrixKey}
               options={spec.path.endsWith(".needs") ? otherJobs : spec.options}
               change={(v, err) => {
                 setDirty(true);
@@ -568,6 +614,12 @@ function FieldDraft({
                 setReceipt(undefined);
               }}
             />
+            {showMatrixHelp && (
+              <p id={matrixHelpId} className="field-input-hint">
+                Press Enter or select Add to include a value. Use × beside a
+                value to remove it.
+              </p>
+            )}
           </fieldset>
         )}
         {!existingIssue && !literalInput && (
@@ -601,8 +653,11 @@ export function WorkflowFields({
   const [scope, setScope] = useState(firstField.scope);
   const [search, setSearch] = useState("");
   const [index, setIndex] = useState(0);
-  const [binding, setBinding] = useState("");
+  const [binding, setBinding] = useState<string>();
+  const bindingId = useId();
   const spec = workflowFields.find((f) => f.id === fieldId)!;
+  const defaultBinding = fieldBinding(spec);
+  const selectedBinding = binding ?? defaultBinding;
   const model = useMemo(
     () => readFieldValues(document.source),
     [document.source],
@@ -624,7 +679,7 @@ export function WorkflowFields({
   const target: FieldTarget = {
     ...(ownsJob(spec) && job && { jobId: job.id }),
     ...(spec.scope === "Step" && { stepIndex }),
-    ...(fieldBinding(spec) && { binding: binding || fieldBinding(spec) }),
+    ...(selectedBinding !== undefined && { binding: selectedBinding }),
   };
   const match = (f: FieldSpec, group: string, term: string) =>
     (group === "All" || f.scope === group) &&
@@ -635,7 +690,7 @@ export function WorkflowFields({
   const results = workflowFields.filter((f) => match(f, scope, search));
   function choose(f: FieldSpec) {
     setFieldId(f.id);
-    setBinding("");
+    setBinding(undefined);
   }
   function filter(group: string, term: string) {
     setScope(group);
@@ -645,10 +700,13 @@ export function WorkflowFields({
       if (first) choose(first);
     }
   }
+  const invalidBinding =
+    selectedBinding !== undefined &&
+    !/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(selectedBinding);
   const targetValid =
     (!ownsJob(spec) || !!job) &&
     (spec.scope !== "Step" || !!job?.steps.length) &&
-    (!binding || /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(binding));
+    !invalidBinding;
   function renderPlacement(matrix?: string[]) {
     return (
       <>
@@ -679,7 +737,7 @@ export function WorkflowFields({
                 {matrix?.length ? (
                   <ul
                     className="matrix-preview"
-                    aria-label="Proposed matrix axis values"
+                    aria-label="Proposed matrix values"
                   >
                     {matrix.slice(0, 6).map((value, i) => (
                       <li key={i} title={value}>
@@ -711,18 +769,39 @@ export function WorkflowFields({
             </>
           )}
         </div>
-        {fieldBinding(spec) && (
-          <label className="field-binding">
-            {spec.scope === "Services"
-              ? "Service"
-              : spec.scope === "Matrix"
-                ? "Axis"
-                : "Binding name"}
+        {defaultBinding && (
+          <div className="field-binding">
+            <label htmlFor={bindingId}>
+              {spec.scope === "Services"
+                ? "Service"
+                : spec.scope === "Matrix"
+                  ? "Matrix key"
+                  : "Binding name"}
+            </label>
             <input
-              value={binding || fieldBinding(spec)}
+              id={bindingId}
+              value={selectedBinding}
+              aria-invalid={invalidBinding || undefined}
               onChange={(e) => setBinding(e.currentTarget.value)}
             />
-          </label>
+            {spec.scope === "Matrix" && (
+              <Tooltip
+                compact
+                content="Use the key to reference these values in expressions such as matrix.node."
+              >
+                <Button
+                  type="button"
+                  aria-label="About the matrix key"
+                  color="secondary"
+                  variant="ghost"
+                  size="sm"
+                  uniform
+                >
+                  <InfoCircle aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            )}
+          </div>
         )}
       </>
     );
@@ -783,8 +862,8 @@ export function WorkflowFields({
               <>
                 {renderPlacement()}
                 <p className="field-empty">
-                  {binding
-                    ? "Enter a valid name."
+                  {invalidBinding
+                    ? "Use a name that starts with a letter or underscore."
                     : spec.scope === "Workflow call"
                       ? "This workflow has no reusable workflow call."
                       : "Choose a job with an eligible step."}{" "}

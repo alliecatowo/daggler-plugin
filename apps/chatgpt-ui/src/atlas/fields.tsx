@@ -101,12 +101,19 @@ export function PresetField({
 
 type TokenProps = {
   label: string;
+  inputLabel?: string;
   values: readonly string[];
   onChange: (values: string[]) => void;
   disabled?: boolean;
 };
 
-export function TokenField({ label, values, onChange, disabled }: TokenProps) {
+export function TokenField({
+  label,
+  inputLabel,
+  values,
+  onChange,
+  disabled,
+}: TokenProps) {
   const [entry, setEntry] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const labelId = useId();
@@ -143,7 +150,7 @@ export function TokenField({ label, values, onChange, disabled }: TokenProps) {
       <div className="atlas-token-entry">
         <input
           ref={input}
-          aria-label={"New value for " + label}
+          aria-label={inputLabel ?? "New value for " + label}
           value={entry}
           onChange={(e) => setEntry(e.currentTarget.value)}
           onKeyDown={(e) => {

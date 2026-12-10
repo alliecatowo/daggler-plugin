@@ -19,8 +19,8 @@ export function RunApproval({
   const heading =
     target.action === "rerun"
       ? job
-        ? "Rerun failed GitHub job"
-        : "Rerun sandbox workflow"
+        ? "Rerun failed GitHub Actions job"
+        : "Rerun GitHub Actions workflow"
       : target.publicationApprovalId
         ? "Dispatch published sandbox workflow"
         : "Dispatch sandbox workflow";
@@ -28,7 +28,13 @@ export function RunApproval({
   return (
     <section
       className="ci-view"
-      aria-label={preview ? "Approve sandbox action" : "GitHub Actions receipt"}
+      aria-label={
+        preview
+          ? target.action === "rerun"
+            ? "Review GitHub Actions rerun"
+            : "Approve sandbox action"
+          : "GitHub Actions receipt"
+      }
     >
       <header className="ci-section-title">
         <h2>{preview ? heading : "GitHub Actions receipt"}</h2>
