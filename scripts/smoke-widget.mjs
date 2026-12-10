@@ -860,7 +860,18 @@ try {
   await page.goto(`${url}/widget`);
   const localHome = page.getByRole("region", { name: "Local workflows" });
   await localHome.getByText(/No paired checkout/).waitFor();
-  await localHome.getByRole("button", { name: "Open YAML" }).waitFor();
+  const homeFileChooser = page.waitForEvent("filechooser");
+  await localHome.getByRole("button", { name: "Open YAML" }).click();
+  await (
+    await homeFileChooser
+  ).setFiles({
+    name: "from-home.yml",
+    mimeType: "text/yaml",
+    buffer: Buffer.from(example.source),
+  });
+  await page
+    .getByRole("heading", { name: "from-home.yml", exact: true })
+    .waitFor();
 
   await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
   const githubHome = app.getByRole("region", { name: "GitHub Actions" });
