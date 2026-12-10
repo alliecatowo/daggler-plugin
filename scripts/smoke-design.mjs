@@ -34,6 +34,16 @@ try {
   await app.getByRole("button", { name: "Jump to error" }).click();
   assert.equal(await find.inputValue(), "");
   await app.getByRole("button", { name: "Back", exact: true }).click();
+  const run = app.getByRole("region", { name: "Run details" });
+  const steps = run.locator(".step-log-list").first();
+  const firstStep = steps.locator("button").first();
+  await steps.locator("summary").press("Enter");
+  await firstStep.press("Enter");
+  await app.getByRole("region", { name: "Redacted log reader" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).press("Enter");
+  await firstStep.and(steps.locator("button:focus")).waitFor();
+  assert.equal(await steps.evaluate((details) => details.open), true);
+  await run.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
   assert.equal(
     await app.getByRole("button", { name: "Review rerun" }).count(),
