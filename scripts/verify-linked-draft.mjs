@@ -144,9 +144,64 @@ try {
   const reopened = await callFixtureTool("get_workflow_draft", { draftId });
   assert.equal(reopened.structuredContent.revision, 1);
   assert.equal(reopened._meta.diff, updated.result._meta.diff);
+
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  const edge = app.getByLabel("Dependency from build to test", { exact: true });
+  await edge.focus();
+  await edge
+    .getByRole("button", { name: "Insert job between build and test" })
+    .press("Enter");
+  const job = app.getByRole("complementary", { name: "Job details" });
+  const jobId = job.getByRole("textbox", { name: "Job ID" });
+  await jobId.fill("gate");
+  await job
+    .getByRole("textbox", { name: "Command", exact: true })
+    .fill("echo gate");
+  const preview = job.getByRole("button", { name: "Preview insertion" });
+  const insert = job.getByRole("button", { name: "Insert job", exact: true });
+  await preview.click();
+  await job.getByText("Changes to revision 1", { exact: true }).waitFor();
+
+  const concurrent = await callFixtureTool("apply_workflow_edit", {
+    draftId,
+    expectedRevision: 1,
+    operationId: randomUUID(),
+    commands: [
+      { type: "job.setRunner", jobId: "build", runsOn: "macos-latest" },
+    ],
+  });
+  assert.equal(concurrent.structuredContent.revision, 2);
+  const staleInsert = toolResponse("apply_workflow_edit");
+  await insert.click();
+  const staleInsertion = await asToolCall(await staleInsert);
+  assert.equal(staleInsertion.request.arguments.expectedRevision, 1);
+  assert.equal(staleInsertion.result._meta.code, "REVISION_CONFLICT");
+  await job
+    .getByText("Inserting job…", { exact: true })
+    .waitFor({ state: "hidden" });
+  await app.getByRole("button", { name: "Refresh revision" }).click();
+  await app
+    .getByText(/Draft revision 2/)
+    .first()
+    .waitFor();
+  await preview.waitFor();
+  assert.equal(await jobId.inputValue(), "gate");
+  assert.equal(await job.getByLabel("Dependency insertion diff").count(), 0);
+  await preview.click();
+  await job.getByText("Changes to revision 2", { exact: true }).waitFor();
+  const confirmed = toolResponse("apply_workflow_edit");
+  await insert.click();
+  const insertion = await asToolCall(await confirmed);
+  assert.equal(insertion.request.arguments.expectedRevision, 2);
+  assert.equal(insertion.result.structuredContent.revision, 3);
+  assert.match(insertion.result._meta.source, /runs-on: macos-latest/);
+  assert.match(insertion.result._meta.source, /test:\n[\s\S]*?needs: gate/);
+  await app
+    .getByLabel("Dependency from gate to test", { exact: true })
+    .waitFor();
   assert.deepEqual(errors, []);
   console.log(
-    "Passed PR #17 → run 89 attempt 2 → TS2322 → commit-backed YAML → private revision 0 → matrix edit → revision 1 lint → cumulative diff, stale revision rejection, owner isolation, and reread. Fixture evidence, production MCP tools and SQLite store.",
+    "Passed PR #17 → exact failed attempt → commit-backed YAML → private matrix and graph edits, revisioned lint and diff, stale insertion recovery, owner isolation, and reread with production MCP tools and a SQLite fixture.",
   );
 } finally {
   await browser.close();

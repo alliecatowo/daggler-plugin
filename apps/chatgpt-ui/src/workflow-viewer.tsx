@@ -899,6 +899,8 @@ function WorkflowContent({
                     ])}
                     prerequisite={addingJob.prerequisite}
                     insertBefore={addingJob.insertBefore}
+                    document={document}
+                    expectedRevision={addingJob.revision}
                     jobs={jobs}
                     commit={commit}
                     close={() => {
