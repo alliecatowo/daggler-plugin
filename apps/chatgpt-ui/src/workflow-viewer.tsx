@@ -226,6 +226,7 @@ function WorkflowContent({
                 <AddJob
                   key={addingJob.prerequisite ?? ""}
                   prerequisite={addingJob.prerequisite}
+                  jobs={jobs}
                   commit={commit}
                   close={() => setAddingJob(null)}
                 />
