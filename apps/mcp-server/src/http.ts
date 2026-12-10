@@ -21,6 +21,7 @@ interface HttpOptions {
   allowedHosts?: readonly string[];
   allowedOrigins?: readonly string[];
   uiFile?: URL;
+  devPreviewPort?: number;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   events?: ReturnType<typeof createCiEvents>;
@@ -31,6 +32,7 @@ export function createHttpServer({
   allowedHosts = [],
   allowedOrigins = [],
   uiFile,
+  devPreviewPort,
   auth,
   drafts,
   events,
@@ -82,6 +84,15 @@ export function createHttpServer({
     }
 
     if (request.url === "/" && request.method === "GET") {
+      if (localHost && devPreviewPort !== undefined) {
+        response
+          .writeHead(307, {
+            Location: `http://127.0.0.1:${devPreviewPort}/`,
+            "Cache-Control": "no-store",
+          })
+          .end();
+        return;
+      }
       try {
         const html = await readFile(uiFile ?? builtUi, "utf8");
         response
@@ -183,6 +194,19 @@ if (import.meta.main) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("DAGGLER_MCP_PORT must be an integer from 1 to 65535.");
   }
+  const devPreviewPort = process.env.DAGGLER_DEV_PREVIEW_PORT
+    ? Number(process.env.DAGGLER_DEV_PREVIEW_PORT)
+    : undefined;
+  if (
+    devPreviewPort !== undefined &&
+    (!Number.isInteger(devPreviewPort) ||
+      devPreviewPort < 1 ||
+      devPreviewPort > 65535)
+  ) {
+    throw new Error(
+      "DAGGLER_DEV_PREVIEW_PORT must be an integer from 1 to 65535.",
+    );
+  }
   const auth = createDagglerAuthFromEnv({
     ...process.env,
     DAGGLER_PUBLIC_URL: endpoint?.origin,
@@ -217,6 +241,7 @@ if (import.meta.main) {
         })
       : undefined;
   const server = createHttpServer({
+    devPreviewPort: endpoint ? undefined : devPreviewPort,
     auth,
     drafts,
     events,

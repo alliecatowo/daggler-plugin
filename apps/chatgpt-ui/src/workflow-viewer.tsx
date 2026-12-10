@@ -1,13 +1,15 @@
 import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
+  ArrowDownSm,
+  ArrowUpSm,
   Branch,
   Code,
   FileCode,
   FolderOpen,
   ShieldCheck,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
@@ -19,6 +21,7 @@ import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
 type View = "graph" | "source" | "diff";
+type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
   document: WorkflowDocument;
@@ -41,8 +44,19 @@ function WorkflowContent({
   const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
     null,
   );
+  const [movingStep, setMovingStep] = useState(false);
+  const stepsList = useRef<HTMLOListElement>(null);
+  const moveFocus = useRef<{
+    jobId: string;
+    index: number;
+    direction: StepDirection;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
+  const [removalRevision, setRemovalRevision] = useState<number | null>(null);
+  const reviewRemoval = removalRevision === document.revision;
+  const [removingJob, setRemovingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
@@ -55,14 +69,35 @@ function WorkflowContent({
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
 
+  const dependents = document.inspection.edges
+    .filter((edge) => edge.source === selectedJobId)
+    .map((edge) => edge.target);
+
   useEffect(() => {
     shareSelection(document, selectedJob?.id ?? null);
   }, [document, selectedJob?.id, shareSelection]);
+
+  useLayoutEffect(() => {
+    const target = moveFocus.current;
+    if (movingStep || !target) return;
+    moveFocus.current = null;
+    if (view !== "graph" || selectedJobId !== target.jobId) return;
+    const { activeElement, body } = target.trigger.ownerDocument;
+    if (activeElement !== target.trigger && activeElement !== body) return;
+    const row = stepsList.current?.children[target.index];
+    const button =
+      row?.querySelector<HTMLButtonElement>(
+        `button[data-step-move="${target.direction}"]:enabled`,
+      ) ??
+      row?.querySelector<HTMLButtonElement>("button[data-step-move]:enabled");
+    button?.focus({ preventScroll: true });
+  }, [movingStep, document.revision, selectedJobId, view]);
 
   function select(id: string | null) {
     setSelectedJobId(id);
     setAddingJob(null);
     setEditingJob(false);
+    setRemovalRevision(null);
     setEditingStep(null);
   }
 
@@ -71,6 +106,41 @@ function WorkflowContent({
     setFeedback(failure);
     if (!failure && command.type === "job.add") select(command.jobId);
     return !failure;
+  }
+
+  async function moveStep(
+    jobId: string,
+    from: number,
+    direction: StepDirection,
+    trigger: HTMLButtonElement,
+  ) {
+    if (movingStep || editingStep !== null) return;
+    const to = from + (direction === "up" ? -1 : 1);
+    setMovingStep(true);
+    try {
+      const moved = await commit({ type: "step.move", jobId, from, to });
+      moveFocus.current = {
+        jobId,
+        index: moved ? to : from,
+        direction,
+        trigger,
+      };
+    } finally {
+      setMovingStep(false);
+    }
+  }
+
+  async function removeJob(id: string) {
+    if (removingJob) return;
+    setRemovingJob(true);
+    try {
+      if (await commit({ type: "job.remove", jobId: id })) {
+        select(null);
+        setView("diff");
+      }
+    } finally {
+      setRemovingJob(false);
+    }
   }
 
   return (
@@ -242,8 +312,11 @@ function WorkflowContent({
                     </div>
                   </dl>
                   <h3>Steps</h3>
+                  {editingStep !== null && selectedJob.steps.length > 1 && (
+                    <p>Save or cancel the step edit before reordering.</p>
+                  )}
                   {selectedJob.steps.length ? (
-                    <ol>
+                    <ol ref={stepsList}>
                       {selectedJob.steps.map((step, index) => {
                         const kind = step.kind;
                         const value =
@@ -259,6 +332,56 @@ function WorkflowContent({
                           <li key={index} className="inspector-step">
                             <div className="inspector-step-row">
                               <span>{step.name}</span>
+                              {editable && selectedJob.steps.length > 1 && (
+                                <div className="edit-actions">
+                                  <Button
+                                    color="secondary"
+                                    variant="ghost"
+                                    size="xs"
+                                    uniform
+                                    disabled={
+                                      movingStep ||
+                                      editingStep !== null ||
+                                      index === 0
+                                    }
+                                    data-step-move="up"
+                                    aria-label={`Move step ${index + 1} up: ${step.name}`}
+                                    onClick={(event) =>
+                                      void moveStep(
+                                        selectedJob.id,
+                                        index,
+                                        "up",
+                                        event.currentTarget,
+                                      )
+                                    }
+                                  >
+                                    <ArrowUpSm aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    color="secondary"
+                                    variant="ghost"
+                                    size="xs"
+                                    uniform
+                                    disabled={
+                                      movingStep ||
+                                      editingStep !== null ||
+                                      index === selectedJob.steps.length - 1
+                                    }
+                                    data-step-move="down"
+                                    aria-label={`Move step ${index + 1} down: ${step.name}`}
+                                    onClick={(event) =>
+                                      void moveStep(
+                                        selectedJob.id,
+                                        index,
+                                        "down",
+                                        event.currentTarget,
+                                      )
+                                    }
+                                  >
+                                    <ArrowDownSm aria-hidden="true" />
+                                  </Button>
+                                </div>
+                              )}
                               {editable && kind !== "unknown" ? (
                                 <Button
                                   color="secondary"
@@ -266,6 +389,7 @@ function WorkflowContent({
                                   size="xs"
                                   aria-label={`Edit step ${index + 1}: ${step.name}`}
                                   aria-expanded={editingStep === index}
+                                  disabled={movingStep}
                                   onClick={() =>
                                     setEditingStep(
                                       editingStep === index ? null : index,
@@ -315,7 +439,57 @@ function WorkflowContent({
                       >
                         Edit job
                       </Button>
+                      {jobs.length > 1 && (
+                        <Button
+                          color="secondary"
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={reviewRemoval}
+                          onClick={() =>
+                            setRemovalRevision(
+                              reviewRemoval ? null : document.revision,
+                            )
+                          }
+                        >
+                          Remove job
+                        </Button>
+                      )}
                     </div>
+                  )}
+                  {editable && reviewRemoval && (
+                    <section
+                      className="edit-form"
+                      aria-label="Review job removal"
+                    >
+                      <h3>Remove {selectedJob.name}?</h3>
+                      {dependents.length > 0 ? (
+                        <p>
+                          The draft will also remove this prerequisite from{" "}
+                          {dependents.join(", ")}.
+                        </p>
+                      ) : (
+                        <p>No other job depends on this job.</p>
+                      )}
+                      <div className="edit-actions">
+                        <Button
+                          color="primary"
+                          size="sm"
+                          disabled={removingJob}
+                          onClick={() => void removeJob(selectedJob.id)}
+                        >
+                          Confirm removal
+                        </Button>
+                        <Button
+                          color="secondary"
+                          variant="ghost"
+                          size="sm"
+                          disabled={removingJob}
+                          onClick={() => setRemovalRevision(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </section>
                   )}
                   {editable && editingJob && (
                     <EditJob
