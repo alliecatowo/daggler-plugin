@@ -68,6 +68,8 @@ export const liveLogSchema = z.object({
   stepNumber: githubId.nullable(),
 });
 
+export const maxRunListPage = 50;
+
 export const runListFiltersSchema = z.object({
   branch: z.string().trim().min(1).max(255).optional(),
   status: z.enum(["failure", "in_progress", "completed"]).optional(),
@@ -92,6 +94,7 @@ export const runListSchema = z.object({
   total: z.number().int().nonnegative(),
   page: githubId,
   filters: runListFiltersSchema.optional(),
+  hasNextPage: z.boolean().optional(),
 });
 
 export const runDetailsSchema = z.object({
