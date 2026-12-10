@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
-import { createWorkflowDiff } from "../packages/workflow/dist/index.js";
+import {
+  applyWorkflowEdit,
+  createWorkflowDiff,
+} from "../packages/workflow/dist/index.js";
 import { WORKFLOW_EXAMPLE } from "../packages/workflow/dist/example.js";
 
 const widget = await readFile(
@@ -56,6 +59,30 @@ const draftResults = draftSources.map((source, revision) => ({
   },
   _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
 }));
+const addJobCommand = {
+  type: "job.add",
+  jobId: "pending_job",
+  name: "Deferred build",
+  runsOn: "ubuntu-latest",
+  needs: ["build"],
+  steps: [{ type: "run", run: "echo submitted command" }],
+};
+const addJobEdit = applyWorkflowEdit(
+  { source: draftSources[2], revision: 2 },
+  { expectedRevision: 2, commands: [addJobCommand] },
+);
+assert.ok(addJobEdit.ok);
+const addedJobDraft = {
+  ...draftResults[2],
+  structuredContent: {
+    ...draftResults[2].structuredContent,
+    revision: addJobEdit.revision,
+  },
+  _meta: {
+    source: addJobEdit.source,
+    diff: createWorkflowDiff(draftBase, addJobEdit.source, example.path),
+  },
+};
 const scalarDraftInitial = {
   ...draftResults[0],
   _meta: { source: example.source, diff: "" },
@@ -238,6 +265,20 @@ const hostHtml = `<!doctype html>
       const args = params.arguments;
       if (args.draftId !== currentDraft.structuredContent.draftId) return;
       if (params.name === "get_workflow_draft") send({id, result: currentDraft});
+      if (params.name === "apply_workflow_edit" && args.commands[0].type === "job.add") {
+        window.completeAddJob = () => {
+          if (args.expectedRevision !== currentDraft.structuredContent.revision) {
+            send({id, result: {
+              isError: true,
+              content: [{type: "text", text: "The workflow changed before this edit. Refresh it and try again."}],
+              _meta: {code: "REVISION_CONFLICT"},
+            }});
+            return;
+          }
+          currentDraft = ${JSON.stringify(addedJobDraft)};
+          send({id, result: currentDraft});
+        };
+      }
       if (params.name === "apply_workflow_edit" &&
           args.commands[0].type === "yaml.setScalar" &&
           args.expectedRevision === currentDraft.structuredContent.revision) {
@@ -895,11 +936,98 @@ try {
     })),
   );
 
-  await page.goto(`${url}/?mode=fullscreen`);
-  await app.getByRole("group", { name: "Inspect Build job" }).click();
+  const openAddJobAfterBuild = async () => {
+    await app.getByRole("group", { name: "Inspect Build job" }).click();
+    await app
+      .getByRole("button", { name: "Add job after Build", exact: true })
+      .click();
+  };
+  await page.goto(`${url}/?mode=fullscreen&draft`);
+  await openAddJobAfterBuild();
+  const pendingForm = app.getByRole("complementary", { name: "Job details" });
+  const jobIdInput = pendingForm.getByLabel("Job ID");
+  const commandInput = pendingForm.getByRole("textbox", {
+    name: "Command",
+    exact: true,
+  });
+  const submitJob = pendingForm.getByRole("button", {
+    name: "Add job",
+    exact: true,
+  });
+  const pendingStatus = pendingForm
+    .getByRole("status")
+    .filter({ hasText: "Adding job…" });
+  await jobIdInput.fill(addJobCommand.jobId);
+  await pendingForm.getByLabel("Display name").fill(addJobCommand.name);
+  await commandInput.fill(addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  assert.equal(await commandInput.isDisabled(), true);
+  assert.equal(await jobIdInput.isDisabled(), true);
+  assert.equal(await pendingForm.getByLabel("Job template").isDisabled(), true);
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Add step", exact: true })
+      .isDisabled(),
+    true,
+  );
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Cancel", exact: true })
+      .isDisabled(),
+    true,
+  );
+  await commandInput.evaluate((input) => input.focus());
+  await page.keyboard.type("do not save this");
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+
+  await page.evaluate(() => {
+    window.applyChatDraftEdit();
+    window.completeAddJob();
+    delete window.completeAddJob;
+  });
   await app
-    .getByRole("button", { name: "Add job after Build", exact: true })
+    .getByRole("alert")
+    .filter({
+      hasText:
+        "The workflow changed before this edit. Refresh it and try again.",
+    })
+    .waitFor();
+  assert.equal(await commandInput.isEnabled(), true);
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  assert.equal(await jobIdInput.inputValue(), addJobCommand.jobId);
+  await app
+    .getByRole("button", { name: "Refresh revision", exact: true })
     .click();
+  await app.getByText("Draft revision 2", { exact: false }).waitFor();
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  await page.evaluate(() => window.completeAddJob());
+  await app
+    .getByRole("group", { name: "Inspect Deferred build job", exact: true })
+    .waitFor();
+  const addJobRequests = await page.evaluate(() =>
+    window.requests
+      .filter(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "apply_workflow_edit",
+      )
+      .map(({ params }) => params.arguments),
+  );
+  assert.deepEqual(
+    addJobRequests.map(({ expectedRevision }) => expectedRevision),
+    [0, 2],
+  );
+  for (const { commands } of addJobRequests)
+    assert.deepEqual(commands, [addJobCommand]);
+  await yaml.click();
+  assert.equal(await yamlSource.textContent(), addedJobDraft._meta.source);
+
+  await page.goto(`${url}/?mode=fullscreen`);
+  await openAddJobAfterBuild();
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
