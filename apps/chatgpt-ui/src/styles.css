@@ -304,6 +304,32 @@ body {
   tab-size: 2;
 }
 
+.yaml-source {
+  color-scheme: light;
+}
+
+[data-theme="dark"] .yaml-source {
+  color-scheme: dark;
+}
+
+.yaml-source .hljs-attr,
+.yaml-source .hljs-meta {
+  color: light-dark(#1d4ed8, #93c5fd);
+}
+
+.yaml-source .hljs-string {
+  color: light-dark(#166534, #86efac);
+}
+
+.yaml-source .hljs-literal,
+.yaml-source .hljs-number {
+  color: light-dark(#7e22ce, #d8b4fe);
+}
+
+.yaml-source .hljs-comment {
+  color: var(--color-text-secondary);
+}
+
 .draft-review-header,
 .draft-review-actions {
   padding: 12px 18px;

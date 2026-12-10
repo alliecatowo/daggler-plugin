@@ -24,6 +24,7 @@
     "@openai/mcp-extensions": "0.2.1",
     "@replit/codemirror-indentation-markers": "6.5.3",
     "@xyflow/react": "12.12.1",
+    "highlight.js": "11.11.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tailwindcss": "4.3.5",

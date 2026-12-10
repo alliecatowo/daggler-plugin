@@ -15,6 +15,8 @@ const example = {
   path: ".github/workflows/ci.yml",
   source: WORKFLOW_EXAMPLE,
 };
+const malformedSource =
+  "name: Malformed\0 workflow\r\non: push\r\njobs: [unterminated";
 
 const draftId = "83b6eb10-42da-4712-8be5-ff781abf1174";
 const draftBase = example.source.replace(
@@ -97,7 +99,16 @@ const hostHtml = `<!doctype html>
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
-  let fileText = fixture.source;
+  if (query.has("malformed")) {
+    fixture.sourceKind = "provided";
+    fixture.source = ${JSON.stringify(malformedSource)};
+    fixture.githubSnapshot = {
+      owner: "Acme", repo: "pipeline", runId: 1, attempt: 1, headSha: "f".repeat(40)
+    };
+  }
+  let fileText = query.has("crlf")
+    ? fixture.source.replaceAll("\\n", "\\r\\n")
+    : fixture.source;
   let etag = "fixture-1";
   window.requests = [];
   window.setDisplayMode = (displayMode) => {
@@ -147,7 +158,9 @@ const hostHtml = `<!doctype html>
       } else {
         fileText = params.text;
         etag = "fixture-2";
-        send({id, result: {outcome: "saved", etag}});
+        const confirmSave = () => send({id, result: {outcome: "saved", etag}});
+        if (query.has("crlf")) window.confirmFileSave = confirmSave;
+        else confirmSave();
       }
     }
     if (method === "tools/call" && openDraft) {
@@ -257,19 +270,33 @@ try {
   );
   assert.equal(displayMode, "fullscreen");
   await workspace.getByRole("button", { name: "YAML" }).click();
-  await app
-    .getByLabel("Workflow YAML")
-    .getByText("name: Pull request checks", {
-      exact: false,
-    })
-    .waitFor();
+  const yamlSource = app.getByLabel("Workflow YAML");
+  await yamlSource.locator(".yaml-key").first().waitFor();
+  assert.match(
+    (await yamlSource.locator(".cm-line").allTextContents()).join("\n"),
+    /name: Pull request checks/,
+  );
+  await app.locator(".cm-lineNumbers").waitFor();
 
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Open workspace" }).waitFor();
 
+  await page.goto(`${url}/?mode=fullscreen&malformed`);
+  await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
+  const malformedAnchor = yamlSource.locator(".source-anchor");
+  assert.equal(await yamlSource.locator("code").textContent(), malformedSource);
+  assert.equal(await malformedAnchor.textContent(), "jobs: [unterminated");
+  assert.equal(
+    await malformedAnchor.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
+
   await page.goto(`${url}/?mode=fullscreen`);
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
+  assert.equal(await app.getByRole("button", { name: "Open YAML" }).count(), 0);
 
   const buildJob = app.getByRole("group", { name: "Inspect Build job" });
   await buildJob.click();
@@ -358,7 +385,7 @@ try {
     openOther,
   ]);
 
-  await page.goto(`${url}/?mode=fullscreen&file`);
+  await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
@@ -412,12 +439,24 @@ try {
     /echo last step[^\n]*\n[+].*echo first save[^\n]*\n[+].*echo moved step/,
   );
   await save.click();
-  await app.getByText("This revision has no source changes.").waitFor();
-
-  await graph.click();
-  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
-  await app.getByLabel("Command", { exact: true }).fill("echo second save");
-  await app.getByRole("button", { name: "Save step" }).click();
+  await page.waitForFunction(
+    () => typeof window.confirmFileSave === "function",
+  );
+  const savedYaml = await page.evaluate(
+    () =>
+      window.requests.find(({ method }) => method === "openai/resources/write")
+        .params.text,
+  );
+  assert.ok(savedYaml.includes("\r\n"));
+  assert.equal(savedYaml.replaceAll("\r\n", "").includes("\n"), false);
+  await workspace.getByRole("button", { name: "YAML" }).click();
+  const raw = app.getByRole("textbox", { name: "Workflow YAML" });
+  await raw.fill(savedYaml.replace("echo last step", "echo second save"));
+  await page.evaluate(() => window.confirmFileSave());
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Saved through the host." })
+    .waitFor();
   await diff.click();
   await save.click();
   await app
@@ -431,6 +470,10 @@ try {
     window.requests
       .filter(({ method }) => method === "openai/resources/write")
       .map(({ params }) => params),
+  );
+  assert.equal(
+    writes[1].text,
+    savedYaml.replace("echo last step", "echo second save"),
   );
   assert.deepEqual(
     writes.map(({ ifMatch }) => ifMatch),
@@ -488,6 +531,7 @@ try {
     .getByLabel("Workflow YAML")
     .locator(".source-anchor");
   assert.match(await sourceAnchor.innerText(), /- name: Check formatting/);
+  assert.ok((await sourceAnchor.locator(".hljs-attr").count()) > 0);
   assert.equal(
     await sourceAnchor.evaluate(
       (node) => node === node.ownerDocument.activeElement,
@@ -571,9 +615,17 @@ try {
     { name: "confirm_run_action", arguments: { approvalToken } },
   ]);
   assert.equal(await card.count(), 0);
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.goto(`${url}/widget`);
+  await page.getByRole("button", { name: "Open YAML" }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views, repository navigation, workflow edits, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
+    "Verified native result views, repository navigation, workflow edits, dark mode preferences, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
