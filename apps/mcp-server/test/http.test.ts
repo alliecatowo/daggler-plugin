@@ -106,6 +106,20 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   assert.match(JSON.stringify(validationTool?.outputSchema), /"repair":\{/);
 });
 
+test("development root redirects to the live browser preview", async (t) => {
+  const { server, baseUrl } = await serve({ devPreviewPort: 5173 });
+  t.after(() => server.close());
+
+  const root = await fetch(baseUrl, { redirect: "manual" });
+  assert.equal(root.status, 307);
+  assert.equal(root.headers.get("location"), "http://127.0.0.1:5173/");
+  assert.equal(root.headers.get("cache-control"), "no-store");
+
+  const health = await fetch(new URL("/healthz", baseUrl));
+  assert.equal(health.status, 200);
+  assert.deepEqual(await health.json(), { status: "ok" });
+});
+
 test("local transport rejects untrusted Host and Origin headers", async (t) => {
   const { server, baseUrl } = await serve();
   t.after(() => {
