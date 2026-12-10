@@ -580,7 +580,11 @@ export function WorkflowViewer() {
               color="secondary"
               variant="outline"
               size="sm"
-              onClick={() => void openGitHubTool("list_repositories", {})}
+              onClick={() =>
+                void openGitHubTool("list_repositories", {
+                  includeDefault: true,
+                })
+              }
             >
               Browse GitHub
             </Button>
@@ -631,7 +635,9 @@ export function WorkflowViewer() {
                 color="primary"
                 size="sm"
                 onClick={() =>
-                  void openGitHubTool(retry.name, retry.arguments, false)
+                  void openGitHubTool(retry.name, retry.arguments, {
+                    retainPrevious: false,
+                  })
                 }
               >
                 Retry GitHub read
@@ -653,6 +659,9 @@ export function WorkflowViewer() {
       {github && (
         <GitHubViewer
           view={github}
+          defaultRepositoryUnavailable={
+            state.kind === "github" && state.defaultRepositoryUnavailable
+          }
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />
