@@ -7,7 +7,6 @@ import { Button } from "@openai/apps-sdk-ui/components/Button";
 
 type GitHubProps = {
   view: GitHubView;
-  defaultRepositoryUnavailable?: boolean;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
 };
@@ -46,16 +45,11 @@ const runFilters = [
   ["Completed", "completed"],
 ] as const;
 
-export function GitHubViewer({
-  view,
-  defaultRepositoryUnavailable,
-  openTool,
-  openLink,
-}: GitHubProps) {
+export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
-        {defaultRepositoryUnavailable && (
+        {view.defaultRepositoryUnavailable && (
           <p role="status" className="text-sm text-secondary">
             Couldn’t open your default repository. Choose a connected
             repository.

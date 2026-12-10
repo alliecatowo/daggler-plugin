@@ -163,6 +163,7 @@ const hostHtml = `<!doctype html>
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   const github = query.has("github");
   const failDefault = query.has("failDefault");
+  const lostDefault = query.has("lostDefault");
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
@@ -287,12 +288,17 @@ const hostHtml = `<!doctype html>
       const repositories = ["pipeline", "other"].map((name, index) => ({
         id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
         url: "https://github.com/Acme/" + name
-      }));
-      const defaultRepository = params.arguments.includeDefault
+      })).filter(({name}) => !lostDefault || name !== "pipeline");
+      const defaultRepository = params.arguments.includeDefault && !lostDefault
         ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
         : undefined;
       send({id, result: {
-        content: [], structuredContent: {kind: "github-repositories", repositories, defaultRepository}
+        content: [], structuredContent: {
+          kind: "github-repositories",
+          repositories,
+          defaultRepository,
+          ...(params.arguments.includeDefault && lostDefault && {defaultRepositoryUnavailable: true})
+        }
       }});
     }
     if (github && method === "tools/call" && params.name === "list_workflow_runs") {
@@ -552,12 +558,11 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&github&failDefault`);
   await browseGitHub.click();
-  await app
-    .getByRole("status")
-    .getByText(
+  const defaultUnavailable = app.getByRole("status").filter({
+    hasText:
       "Couldn’t open your default repository. Choose a connected repository.",
-    )
-    .waitFor();
+  });
+  await defaultUnavailable.waitFor();
   await chooseOther.click();
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [
@@ -565,6 +570,20 @@ try {
     openDefault,
     openOther,
   ]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&lostDefault`);
+  await browseGitHub.click();
+  await defaultUnavailable.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault]);
+  assert.equal(
+    await app
+      .getByRole("button", { name: "View runs for Acme/pipeline" })
+      .count(),
+    0,
+  );
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault, openOther]);
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
