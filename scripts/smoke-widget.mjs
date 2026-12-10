@@ -235,6 +235,29 @@ try {
     0,
   );
 
+  const buildJob = app.getByRole("group", { name: "Inspect Build job" });
+  await buildJob.click();
+  const removeJob = app.getByRole("button", {
+    name: "Remove job",
+    exact: true,
+  });
+  const removalReview = app.getByRole("region", { name: "Review job removal" });
+  await removeJob.click();
+  await removalReview
+    .getByText("The draft will also remove this prerequisite from test.")
+    .waitFor();
+  await removalReview.getByRole("button", { name: "Cancel" }).click();
+  await buildJob.waitFor();
+  await removeJob.click();
+  await removalReview
+    .getByRole("button", { name: "Confirm removal" })
+    .press("Enter");
+  const removalDiff = await app.getByLabel("Unified workflow diff").innerText();
+  assert.match(removalDiff, /-  build:/);
+  assert.match(removalDiff, /[+].*needs: \[\]/);
+  await workspace.getByRole("button", { name: "Graph", exact: true }).click();
+  assert.equal(await buildJob.count(), 0);
+
   await page.goto(`${url}/?mode=fullscreen&file`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });

@@ -46,6 +46,9 @@ function WorkflowContent({
   const [movingStep, setMovingStep] = useState(false);
   const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
+  const [removalRevision, setRemovalRevision] = useState<number | null>(null);
+  const reviewRemoval = removalRevision === document.revision;
+  const [removingJob, setRemovingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
@@ -58,6 +61,10 @@ function WorkflowContent({
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
 
+  const dependents = document.inspection.edges
+    .filter((edge) => edge.source === selectedJobId)
+    .map((edge) => edge.target);
+
   useEffect(() => {
     shareSelection(document, selectedJob?.id ?? null);
   }, [document, selectedJob?.id, shareSelection]);
@@ -66,6 +73,7 @@ function WorkflowContent({
     setSelectedJobId(id);
     setAddingJob(null);
     setEditingJob(false);
+    setRemovalRevision(null);
     setEditingStep(null);
   }
 
@@ -84,6 +92,19 @@ function WorkflowContent({
       await commit({ type: "step.move", jobId, from, to });
     } finally {
       setMovingStep(false);
+    }
+  }
+
+  async function removeJob(id: string) {
+    if (removingJob) return;
+    setRemovingJob(true);
+    try {
+      if (await commit({ type: "job.remove", jobId: id })) {
+        select(null);
+        setView("diff");
+      }
+    } finally {
+      setRemovingJob(false);
     }
   }
 
@@ -370,7 +391,57 @@ function WorkflowContent({
                       >
                         Edit job
                       </Button>
+                      {jobs.length > 1 && (
+                        <Button
+                          color="secondary"
+                          variant="ghost"
+                          size="sm"
+                          aria-expanded={reviewRemoval}
+                          onClick={() =>
+                            setRemovalRevision(
+                              reviewRemoval ? null : document.revision,
+                            )
+                          }
+                        >
+                          Remove job
+                        </Button>
+                      )}
                     </div>
+                  )}
+                  {editable && reviewRemoval && (
+                    <section
+                      className="edit-form"
+                      aria-label="Review job removal"
+                    >
+                      <h3>Remove {selectedJob.name}?</h3>
+                      {dependents.length > 0 ? (
+                        <p>
+                          The draft will also remove this prerequisite from{" "}
+                          {dependents.join(", ")}.
+                        </p>
+                      ) : (
+                        <p>No other job depends on this job.</p>
+                      )}
+                      <div className="edit-actions">
+                        <Button
+                          color="primary"
+                          size="sm"
+                          disabled={removingJob}
+                          onClick={() => void removeJob(selectedJob.id)}
+                        >
+                          Confirm removal
+                        </Button>
+                        <Button
+                          color="secondary"
+                          variant="ghost"
+                          size="sm"
+                          disabled={removingJob}
+                          onClick={() => setRemovalRevision(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </section>
                   )}
                   {editable && editingJob && (
                     <EditJob

@@ -425,3 +425,42 @@ test("rejects moving an aliased step when the result would change its binding", 
   );
   assert.ok(!result.ok && result.code === "UNSUPPORTED_TARGET");
 });
+
+test("removes a job and only its dependent needs edges in one revision", () => {
+  const result = edit([{ type: "job.remove", jobId: "build" }]);
+  assert.ok(result.ok);
+  assert.equal(result.revision, 4);
+  assert.equal(
+    result.source,
+    base
+      .replace(/  build:\n[\s\S]*?(?=  test:)/, "")
+      .replace("needs: build # documented edge", "needs: [] # documented edge"),
+  );
+  assert.deepEqual(
+    result.inspection.jobs.map(({ id }) => id),
+    ["test"],
+  );
+  assert.deepEqual(result.inspection.edges, []);
+});
+
+test("preserves flow siblings and refuses to remove the final job", () => {
+  const source =
+    "name: CI\njobs: {build: {runs-on: ubuntu-latest, steps: [{run: build}]}, test: {runs-on: ubuntu-latest, needs: [build], steps: [{run: test}]}}\n";
+  const removed = edit([{ type: "job.remove", jobId: "build" }], source);
+  assert.ok(removed.ok);
+  assert.match(
+    removed.source,
+    /test: \{runs-on: ubuntu-latest, needs: \[\], steps: \[\{run: test\}\]\}/,
+  );
+  const last = edit([{ type: "job.remove", jobId: "test" }], removed.source);
+  assert.ok(!last.ok && last.code === "INVALID_WORKFLOW");
+});
+
+test("rejects removing a job that remaining YAML still references", () => {
+  const source = base.replace(
+    "needs: build # documented edge",
+    "needs: build\n    if: needs.build.result == 'success'",
+  );
+  const result = edit([{ type: "job.remove", jobId: "build" }], source);
+  assert.ok(!result.ok && result.code === "INVALID_DEPENDENCY");
+});
