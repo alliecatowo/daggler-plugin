@@ -201,6 +201,11 @@ function WorkflowContent({
           <>
             <WorkflowGraph
               inspection={document.inspection}
+              draftId={
+                document.sourceKind === "draft"
+                  ? document.documentId
+                  : undefined
+              }
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
