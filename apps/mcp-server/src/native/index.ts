@@ -22,6 +22,7 @@ import {
   githubAuthenticationExpired,
   githubErrorMessage,
   githubEventAccessRevoked,
+  GitHubToolError,
 } from "../github/client.ts";
 import {
   githubLinkInput,
@@ -79,6 +80,14 @@ function runTitle(run: Run) {
   return `${run.name} #${run.id} · attempt ${run.attempt}`;
 }
 
+function repositoryMention({ owner, name }: { owner: string; name: string }) {
+  return mentionItem(
+    { owner, repo: name },
+    `${owner}/${name}`,
+    "GitHub Actions repository",
+  );
+}
+
 function qualifiedQuery(query: string) {
   const [, owner, repo, match] =
     /^([^/\s]+)\/([^\s#]+)(?:[\s#]+(.+))?$/.exec(query) ?? [];
@@ -89,50 +98,25 @@ function qualifiedQuery(query: string) {
 async function findMentions(github: GitHubActions, query: string) {
   const text = query.trim().toLowerCase();
   const qualified = qualifiedQuery(text);
-  if (qualified?.match) {
+  if (qualified) {
     try {
       return await findRunMentions(github, qualified, qualified.match);
     } catch (error) {
       if (
-        !githubAuthenticationExpired(error) &&
-        githubEventAccessRevoked(error)
+        githubAuthenticationExpired(error) ||
+        !githubEventAccessRevoked(error)
       )
-        return [];
-      throw error;
+        throw error;
+      // A qualified prefix may be incomplete while someone is typing.
+      if (qualified.match || !(error instanceof GitHubToolError)) return [];
     }
   }
 
-  const repos = await github.listRepositories(50);
-  const matching = repos.filter(({ owner, name }) =>
-    `${owner}/${name}`.toLowerCase().includes(text),
-  );
-  const exact =
-    qualified &&
-    matching.find(
-      ({ owner, name }) =>
-        owner.toLowerCase() === qualified.owner &&
-        name.toLowerCase() === qualified.repo,
-    );
-  if (!exact) {
-    return matching
-      .slice(0, maxResults)
-      .map(({ owner, name }) =>
-        mentionItem(
-          { owner, repo: name },
-          `${owner}/${name}`,
-          "GitHub Actions repository",
-        ),
-      );
-  }
-
-  const repository = { owner: exact.owner, repo: exact.name };
-  const repoItem = mentionItem(
-    repository,
-    `${exact.owner}/${exact.name}`,
-    "GitHub Actions repository",
-  );
-  const runs = await findRunMentions(github, repository);
-  return [repoItem, ...runs.slice(0, maxResults - 1)];
+  const repos = await github.listRepositories(maxResults, {
+    query: text,
+    owner: qualified?.owner,
+  });
+  return repos.map(repositoryMention);
 }
 
 async function findRunMentions(
@@ -168,7 +152,7 @@ async function findRunMentions(
     ...filters,
     page: 1,
   });
-  return runs
+  const matching = runs
     .filter(
       (run) =>
         !match ||
@@ -176,7 +160,7 @@ async function findRunMentions(
           .toLowerCase()
           .includes(match),
     )
-    .slice(0, maxResults)
+    .slice(0, match ? maxResults : maxResults - 1)
     .map((run) =>
       mentionItem(
         {
@@ -189,6 +173,7 @@ async function findRunMentions(
         `${actual.owner}/${actual.name} · ${run.conclusion ?? run.status}`,
       ),
     );
+  return match ? matching : [repositoryMention(actual), ...matching];
 }
 
 async function resolveReference(
