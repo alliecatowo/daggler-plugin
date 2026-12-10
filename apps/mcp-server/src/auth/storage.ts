@@ -33,6 +33,11 @@ export type LinkedAccount = GitHubCredentials & {
   userId: number;
   login: string;
 };
+export type RepositoryPreference = {
+  repositoryId: number;
+  owner: string;
+  repo: string;
+};
 type Records = {
   client: OAuthClientInformationFull;
   pending: Pending;
@@ -79,6 +84,12 @@ export class AuthStore {
       );
       CREATE INDEX IF NOT EXISTS oauth_record_expiry ON oauth_records(expires);
       CREATE INDEX IF NOT EXISTS oauth_record_subject ON oauth_records(kind, subject);
+      CREATE TABLE IF NOT EXISTS oauth_repository_preferences (
+        connection_lookup TEXT PRIMARY KEY,
+        kind TEXT NOT NULL DEFAULT 'connection' CHECK (kind = 'connection'),
+        payload BLOB NOT NULL,
+        FOREIGN KEY (kind, connection_lookup) REFERENCES oauth_records(kind, lookup) ON DELETE CASCADE
+      ) STRICT;
     `);
     this.cleanup();
   }
@@ -179,6 +190,58 @@ export class AuthStore {
         "DELETE FROM oauth_records WHERE kind = 'connection' AND subject = ?",
       )
       .run(userId);
+  }
+
+  getRepositoryPreference(connectionId: string) {
+    const lookup = this.lookup("connection", connectionId);
+    const row = this.db
+      .prepare(
+        `
+        SELECT preference.payload
+        FROM oauth_repository_preferences AS preference
+        JOIN oauth_records AS connection
+          ON connection.kind = preference.kind AND connection.lookup = preference.connection_lookup
+        WHERE preference.connection_lookup = ? AND connection.expires > ?
+      `,
+      )
+      .get(lookup, now()) as { payload: Uint8Array } | undefined;
+    return (
+      row &&
+      this.unseal<RepositoryPreference>(
+        `repository-preference:${lookup}`,
+        row.payload,
+      )
+    );
+  }
+
+  setRepositoryPreference(
+    connectionId: string,
+    preference: RepositoryPreference | null,
+  ) {
+    const lookup = this.lookup("connection", connectionId);
+    return this.transact(() => {
+      if (!this.get("connection", connectionId)) return false;
+      if (preference) {
+        this.db
+          .prepare(
+            `
+          INSERT INTO oauth_repository_preferences (connection_lookup, payload) VALUES (?, ?)
+          ON CONFLICT (connection_lookup) DO UPDATE SET payload = excluded.payload
+        `,
+          )
+          .run(
+            lookup,
+            this.seal(`repository-preference:${lookup}`, preference),
+          );
+      } else {
+        this.db
+          .prepare(
+            "DELETE FROM oauth_repository_preferences WHERE connection_lookup = ?",
+          )
+          .run(lookup);
+      }
+      return true;
+    });
   }
 
   transact<T>(operation: () => T): T {

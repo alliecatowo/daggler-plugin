@@ -93,6 +93,7 @@ export const runListSchema = z.object({
   runs: z.array(liveRunSchema),
   total: z.number().int().nonnegative(),
   page: githubId,
+  expectedRepositoryId: githubId.optional(),
   filters: runListFiltersSchema.optional(),
   hasNextPage: z.boolean().optional(),
 });
@@ -117,6 +118,9 @@ export const jobLogSchema = z.object({
 
 export const repositoryListSchema = z.object({
   kind: z.literal("github-repositories"),
+  defaultRepository: repositoryInput
+    .extend({ repositoryId: githubId })
+    .optional(),
   repositories: z.array(
     repositorySchema.extend({
       id: githubId,
