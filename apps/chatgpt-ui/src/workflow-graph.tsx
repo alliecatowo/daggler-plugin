@@ -17,16 +17,28 @@ import {
 } from "@xyflow/react";
 
 type WorkflowJob = WorkflowInspection["jobs"][number];
-type JobNode = Node<{ job: WorkflowJob; selected: boolean }, "job">;
+type JobNode = Node<
+  {
+    job: WorkflowJob;
+    selected: boolean;
+    hasIncoming: boolean;
+    hasOutgoing: boolean;
+  },
+  "job"
+>;
 
 export function stepCount(count: number) {
   return `${count} ${count === 1 ? "step" : "steps"}`;
 }
 
-function JobTile({ data: { job, selected } }: NodeProps<JobNode>) {
+function JobTile({
+  data: { job, selected, hasIncoming, hasOutgoing },
+}: NodeProps<JobNode>) {
   return (
     <div className="job-tile" data-selected={selected}>
-      <Handle type="target" position={Position.Left} isConnectable={false} />
+      {hasIncoming && (
+        <Handle type="target" position={Position.Left} isConnectable={false} />
+      )}
       <div className="job-tile-icon">
         <Terminal aria-hidden="true" />
       </div>
@@ -34,7 +46,9 @@ function JobTile({ data: { job, selected } }: NodeProps<JobNode>) {
         <strong title={job.name}>{job.name}</strong>
         <span>{stepCount(job.steps.length)}</span>
       </div>
-      <Handle type="source" position={Position.Right} isConnectable={false} />
+      {hasOutgoing && (
+        <Handle type="source" position={Position.Right} isConnectable={false} />
+      )}
     </div>
   );
 }
@@ -69,9 +83,11 @@ function FitButton() {
 function initialNodes(inspection: WorkflowInspection): JobNode[] {
   const incoming = new Map(inspection.jobs.map(({ id }) => [id, 0]));
   const outgoing = new Map<string, string[]>();
+  const hasIncoming = new Set<string>();
   for (const { source, target } of inspection.edges) {
     if (!incoming.has(source) || !incoming.has(target)) continue;
     incoming.set(target, incoming.get(target)! + 1);
+    hasIncoming.add(target);
     const next = outgoing.get(source) ?? [];
     next.push(target);
     outgoing.set(source, next);
@@ -91,6 +107,23 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
         Math.max(column.get(target) ?? 0, column.get(id)! + 1),
       );
       if (remaining === 0) queue.push(target);
+    }
+  }
+
+  // Move short branches closer to their downstream jobs so their edges cross fewer columns.
+  for (const id of [...queue].reverse()) {
+    const targets = outgoing.get(id);
+    if (
+      targets?.length &&
+      targets.every((target) => incoming.get(target) === 0)
+    ) {
+      column.set(
+        id,
+        targets.reduce(
+          (rank, target) => Math.min(rank, column.get(target)!),
+          Infinity,
+        ) - 1,
+      );
     }
   }
 
@@ -117,7 +150,12 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
         x: index * 218,
         y: (row - (groupSizes.get(index)! - 1) / 2) * 98,
       },
-      data: { job, selected: false },
+      data: {
+        job,
+        selected: false,
+        hasIncoming: hasIncoming.has(job.id),
+        hasOutgoing: outgoing.has(job.id),
+      },
     };
   });
 }
