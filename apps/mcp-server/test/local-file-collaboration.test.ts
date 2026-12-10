@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  rename,
   rm,
   symlink,
   writeFile,
@@ -71,6 +72,9 @@ test("paired MCP files round-trip exact text and preserve a newer disk version",
       "app",
     ]);
   }
+
+  const saveTool = tools.find((tool) => tool.name === "save_local_workflow");
+  assert.equal(saveTool?.annotations?.destructiveHint, true);
 
   const opened = await call("open_local_workflow", { path });
   assert.equal(opened._meta?.source, original);
@@ -183,4 +187,57 @@ test("paired MCP files round-trip exact text and preserve a newer disk version",
     true,
   );
   assert.equal(await readFile(join(root, "outside/ci.yml"), "utf8"), external);
+});
+
+test("paired tools reject a replaced checkout root until it is paired again", async (t) => {
+  const parent = await mkdtemp(join(tmpdir(), "daggler-paired-root-test-"));
+  t.after(() => rm(parent, { force: true, recursive: true }));
+  const root = join(parent, "paired");
+  const moved = join(parent, "original");
+  async function createCheckout(folder: string, source: string) {
+    await mkdir(join(folder, ".github/workflows"), { recursive: true });
+    execFileSync("git", ["init", "-b", "main"], {
+      cwd: folder,
+      stdio: "ignore",
+    });
+    await writeFile(join(folder, path), source);
+  }
+
+  await createCheckout(root, original);
+  const server = new McpServer({ name: "paired-root-test", version: "1" });
+  registerLocalCatalog(server, root);
+  const [clientTransport, serverTransport] =
+    InMemoryTransport.createLinkedPair();
+  await server.connect(serverTransport);
+  const client = new Client({ name: "paired-root-test-client", version: "1" });
+  await client.connect(clientTransport);
+  t.after(() => client.close());
+  const call = (name: string, args: Record<string, unknown>) =>
+    client.callTool({ name, arguments: args });
+  const reviewed = await call("read_local_workflow", { path });
+  const etag = (reviewed._meta?.fileVersion as { etag?: string })?.etag;
+  assert.ok(etag);
+
+  async function assertUnpaired() {
+    const calls = await Promise.all([
+      call("list_local_workflows", {}),
+      call("open_local_workflow", { path }),
+      call("read_local_workflow", { path }),
+      call("save_local_workflow", { path, ifMatch: etag, source: authored }),
+    ]);
+    for (const result of calls) {
+      assert.equal(result.isError, true);
+      assert.equal(result._meta?.source, undefined);
+    }
+    assert.equal(await readFile(join(root, path), "utf8"), external);
+  }
+
+  await rename(root, moved);
+  await createCheckout(root, external);
+  await assertUnpaired();
+  const replacement = join(parent, "replacement");
+  await rename(root, replacement);
+  await symlink(replacement, root);
+  await assertUnpaired();
+  assert.equal(await readFile(join(moved, path), "utf8"), original);
 });
