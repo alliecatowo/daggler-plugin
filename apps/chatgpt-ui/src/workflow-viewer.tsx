@@ -1,6 +1,8 @@
 import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
+  ArrowDownSm,
+  ArrowUpSm,
   Branch,
   Code,
   FileCode,
@@ -40,6 +42,7 @@ function WorkflowContent({
   const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
     null,
   );
+  const [movingStep, setMovingStep] = useState(false);
   const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
@@ -70,6 +73,17 @@ function WorkflowContent({
     setFeedback(failure);
     if (!failure && command.type === "job.add") select(command.jobId);
     return !failure;
+  }
+
+  async function moveStep(jobId: string, from: number, to: number) {
+    if (movingStep) return;
+    setEditingStep(null);
+    setMovingStep(true);
+    try {
+      await commit({ type: "step.move", jobId, from, to });
+    } finally {
+      setMovingStep(false);
+    }
   }
 
   return (
@@ -258,6 +272,47 @@ function WorkflowContent({
                           <li key={index} className="inspector-step">
                             <div className="inspector-step-row">
                               <span>{step.name}</span>
+                              {editable && selectedJob.steps.length > 1 && (
+                                <div className="edit-actions">
+                                  <Button
+                                    color="secondary"
+                                    variant="ghost"
+                                    size="xs"
+                                    uniform
+                                    disabled={movingStep || index === 0}
+                                    aria-label={`Move step ${index + 1} up: ${step.name}`}
+                                    onClick={() =>
+                                      void moveStep(
+                                        selectedJob.id,
+                                        index,
+                                        index - 1,
+                                      )
+                                    }
+                                  >
+                                    <ArrowUpSm aria-hidden="true" />
+                                  </Button>
+                                  <Button
+                                    color="secondary"
+                                    variant="ghost"
+                                    size="xs"
+                                    uniform
+                                    disabled={
+                                      movingStep ||
+                                      index === selectedJob.steps.length - 1
+                                    }
+                                    aria-label={`Move step ${index + 1} down: ${step.name}`}
+                                    onClick={() =>
+                                      void moveStep(
+                                        selectedJob.id,
+                                        index,
+                                        index + 1,
+                                      )
+                                    }
+                                  >
+                                    <ArrowDownSm aria-hidden="true" />
+                                  </Button>
+                                </div>
+                              )}
                               {editable && kind !== "unknown" ? (
                                 <Button
                                   color="secondary"
