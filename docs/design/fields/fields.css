@@ -523,3 +523,134 @@ footer a {
   border-top: 1px dashed #8aa590;
   background: none;
 }
+.primary-action {
+  background: var(--ink);
+  color: white;
+  border-color: var(--ink);
+  font-weight: 560;
+}
+.placement,
+.draft-top,
+.draft-actions {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.placement {
+  margin-top: 18px;
+}
+.placement label {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.placement label select {
+  font-size: 12px;
+  max-width: 200px;
+  color: var(--ink);
+}
+.action-note {
+  font-size: 12px;
+  color: var(--jade);
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+}
+.action-note button {
+  border: 0;
+  background: none;
+  color: var(--jade);
+  text-decoration: underline;
+  padding: 0;
+}
+#draft {
+  background: white;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+.draft-top {
+  justify-content: space-between;
+  align-items: center;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.draft-columns {
+  display: grid;
+  grid-template-columns: minmax(180px, 230px) minmax(0, 1fr);
+}
+.draft-outline {
+  padding: 18px;
+  background: #f3f5f0;
+  border-right: 1px solid var(--line);
+}
+.draft-outline h3 {
+  font-size: 14px;
+  margin: 0 0 8px;
+}
+#draft-jobs {
+  display: grid;
+  gap: 4px;
+}
+#draft-jobs button {
+  display: flex;
+  justify-content: space-between;
+  text-align: start;
+  gap: 6px;
+  word-break: break-all;
+  font: 12px var(--mono);
+}
+#draft-jobs small {
+  font: 11px system-ui;
+  white-space: nowrap;
+  color: var(--muted);
+}
+#new-job {
+  margin: 18px 0;
+}
+.draft-code {
+  padding: 18px;
+  min-width: 0;
+}
+.draft-code textarea {
+  margin-top: 6px;
+  line-height: 1.65;
+  min-height: 330px;
+}
+.draft-code label {
+  font: 600 13px var(--mono);
+}
+#draft-diagnostics {
+  font: 12px/1.6 var(--mono);
+  color: var(--muted);
+  padding: 8px 0;
+}
+#draft-note:not(:empty) {
+  margin: 0;
+  padding: 12px 18px;
+  background: var(--tint);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (max-width: 620px) {
+  .draft-columns {
+    grid-template-columns: 1fr;
+  }
+  .draft-outline {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .seg {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .seg button {
+    font-size: 12px;
+  }
+  .draft-actions button {
+    font-size: 12px;
+  }
+}

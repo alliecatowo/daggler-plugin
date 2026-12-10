@@ -428,11 +428,15 @@ function pick(f) {
   selected = f;
   renderList();
 
-  $("path").textContent = f.path;
+  $("apply-note").textContent = "";
+  refreshPlacement();
   $("fieldName").textContent = f.label;
   $("hint").textContent = f.hint;
   const yaml = (v) => {
-    $("yaml").textContent = snippet(f, v);
+    $("yaml").textContent = snippet(
+      { ...f, path: placementPath().join(".") },
+      v,
+    );
     renderMap(f, v);
   };
   renderControl($("control"), f, yaml);
@@ -517,6 +521,8 @@ function sheet() {
   }
 }
 function mode(showSheet) {
+  $("draft").hidden = true;
+  $("draftTab").setAttribute("aria-pressed", "false");
   $("sheet").hidden = !showSheet;
   $("explorer").hidden = showSheet;
   $("exploreTab").setAttribute("aria-pressed", String(!showSheet));
@@ -526,4 +532,6 @@ function mode(showSheet) {
 }
 $("exploreTab").onclick = () => mode(false);
 $("sheetTab").onclick = () => mode(true);
+initComposer();
 mode(location.hash === "#sheet");
+if (location.hash === "#draft") showDraft();
