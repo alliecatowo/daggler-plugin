@@ -180,8 +180,34 @@ test("queues matching attempts, retains retry IDs and ignores an older started e
       attempt: 2,
       event: receipt.event,
     });
+    store.recordCallbackStatus(
+      receipt.event.eventId,
+      base,
+      200,
+      Number(now) + 1_000,
+    );
     store.settle(receipt.event.eventId, base.id);
     assert.equal(store.claim(Number(now) + 10_000), undefined);
+    assert.equal(
+      store.getReceipt(receipt.event.eventId, 20, base.userId),
+      undefined,
+    );
+    assert.deepEqual(
+      store.getReceipt(receipt.event.eventId, base.repositoryId, 99)?.callbacks,
+      [],
+    );
+    assert.deepEqual(
+      store.getReceipt(receipt.event.eventId, base.repositoryId, base.userId)
+        ?.callbacks,
+      [
+        {
+          accepted: true,
+          status: 200,
+          observedAt: new Date(Number(now) + 1_000).toISOString(),
+          attempts: 2,
+        },
+      ],
+    );
   } finally {
     store.close();
   }
@@ -216,6 +242,9 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
     databasePath: ":memory:",
     encryptionKey: Buffer.alloc(32, 1),
     githubSecret: secret,
+    resourceMetadataUrl: new URL(
+      "https://mcp.example.test/.well-known/oauth-protected-resource/mcp",
+    ),
     githubSubscriptionGrant: async (auth) =>
       auth?.token === "app-token"
         ? { id: "grant-id", identity: identities }
@@ -305,7 +334,7 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
   await mcp.connect(serverTransport);
   await client.connect(clientTransport);
   context.after(() => client.close());
-  assert.deepEqual(incomingCapability, { events: {} });
+  assert.deepEqual((incomingCapability as { events?: unknown }).events, {});
 
   const catalog = await client.request(
     { method: "events/list" },
@@ -419,6 +448,16 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
   await Promise.race([delivered, timeout()]);
   assert.equal(await emitRun(2), 200);
   assert.equal(successful.length, 1);
+  const result = await client.callTool({
+    name: "get_event_receipt",
+    arguments: {
+      owner: "acme",
+      repo: "pipeline",
+      eventId: receipt.event.eventId,
+    },
+  });
+  assert.equal(result.isError, undefined);
+  assert.match(JSON.stringify(result.structuredContent), /"accepted":true/);
 
   grantAllowed = false;
   assert.equal(await emitRun(3), 202);
@@ -438,4 +477,35 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
     ),
     {},
   );
+});
+
+test("callback transport accepts only approved HTTPS origins and rejects non-public addresses", async () => {
+  const { isPublicAddress, parseCallbackUrl } =
+    await import("../src/events/callback.ts");
+  const allowlist = new Set(["chatgpt.com"]);
+  assert.equal(
+    parseCallbackUrl("https://chatgpt.com/events/123", allowlist).hostname,
+    "chatgpt.com",
+  );
+  for (const url of [
+    "http://chatgpt.com/",
+    "https://chatgpt.com.attacker.example/",
+    "https://chatgpt.com:8443/",
+    "https://secret@chatgpt.com/",
+    "https://chatgpt.com/#secret",
+  ]) {
+    assert.throws(() => parseCallbackUrl(url, allowlist));
+  }
+  for (const address of [
+    "127.0.0.1",
+    "169.254.169.254",
+    "192.168.0.1",
+    "::1",
+    "::ffff:10.0.0.1",
+    "fd00::1",
+  ]) {
+    assert.equal(isPublicAddress(address), false, address);
+  }
+  assert.equal(isPublicAddress("8.8.8.8"), true);
+  assert.equal(isPublicAddress("2606:4700:4700::1111"), true);
 });

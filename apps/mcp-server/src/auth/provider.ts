@@ -214,7 +214,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       })
       .set(
         "Content-Security-Policy",
-        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com ${new URL(params.redirectUri).origin}; frame-ancestors 'none'; base-uri 'none'`,
       )
       .set("Referrer-Policy", "no-referrer")
       .type("html")

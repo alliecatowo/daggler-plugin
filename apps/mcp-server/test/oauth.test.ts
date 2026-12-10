@@ -144,6 +144,10 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
 
   const review = await fetch(`${local}/authorize?${query}`);
   assert.equal(review.status, 200);
+  assert.match(
+    review.headers.get("content-security-policy") ?? "",
+    /form-action 'self' https:\/\/github\.com https:\/\/chatgpt\.com;/,
+  );
   const reviewPage = await review.text();
   assert.match(reviewPage, /Connect GitHub to Daggler/);
   const state = /name="state" type="hidden" value="([^"]+)"/.exec(

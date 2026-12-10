@@ -6,14 +6,15 @@ The current staging origin is `https://daggler-mcp.onrender.com`. The hosted MCP
 
 Use a Render Node web service with the repository root as the build directory, Node matching `mise.toml`, build command `pnpm install --frozen-lockfile && pnpm -r build`, and start command `pnpm --filter @daggler/mcp-server start`. Set the health check path to `/healthz`. The hosted server uses Render's assigned `PORT`.
 
-| Variable                       | Value                                                                                                                               |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `DAGGLER_PUBLIC_URL`           | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                       |
-| `DAGGLER_GITHUB_CLIENT_ID`     | Client ID of the Daggler GitHub App.                                                                                                |
-| `DAGGLER_GITHUB_CLIENT_SECRET` | GitHub App client secret, stored as a Render secret environment variable.                                                           |
-| `DAGGLER_AUTH_DB`              | Server-only SQLite path. With a disk mounted at `/var/data`, use `/var/data/daggler.sqlite`.                                        |
-| `DAGGLER_AUTH_KEY`             | A stable 32-byte base64url encryption key, stored as a separate Render secret. Keep this key paired with the database for recovery. |
-| `DAGGLER_OAUTH_REDIRECT_URIS`  | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                            |
+| Variable                        | Value                                                                                                                               |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `DAGGLER_PUBLIC_URL`            | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                       |
+| `DAGGLER_GITHUB_CLIENT_ID`      | Client ID of the Daggler GitHub App.                                                                                                |
+| `DAGGLER_GITHUB_CLIENT_SECRET`  | GitHub App client secret, stored as a Render secret environment variable.                                                           |
+| `DAGGLER_AUTH_DB`               | Server-only SQLite path. With a disk mounted at `/var/data`, use `/var/data/daggler.sqlite`.                                        |
+| `DAGGLER_GITHUB_WEBHOOK_SECRET` | GitHub App webhook signature secret. Set it to enable GitHub ingress and MCP Events.                                                |
+| `DAGGLER_AUTH_KEY`              | A stable 32-byte base64url encryption key, stored as a separate Render secret. Keep this key paired with the database for recovery. |
+| `DAGGLER_OAUTH_REDIRECT_URIS`   | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                            |
 
 For the anonymous preview, configure the origin and leave all four OAuth credential and storage variables unset. Enable them together when the GitHub App is ready.
 
@@ -52,3 +53,15 @@ The remote release archive is `dist/daggler-remote.zip`. The anonymous preview a
 ## Verify in ChatGPT
 
 In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm the example opens anonymously. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+
+## Verify a real GitHub account independently of ChatGPT
+
+Set `DAGGLER_OAUTH_REDIRECT_URIS` to include the exact callback `http://127.0.0.1:8789/callback` on a test deployment. Use the known failed sandbox run or a replacement from the same controlled workflow.
+
+```sh
+mise exec -- node scripts/verify-github-account.mjs \
+  https://daggler-mcp.onrender.com/mcp \
+  alliecatowo/daggler-ci-sandbox 48622466540
+```
+
+Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates an example draft to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.

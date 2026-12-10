@@ -1,8 +1,8 @@
 # Daggler
 
-Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. The bootstrap ships a read-only workflow graph, a labeled example, and static YAML diagnostics. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
+Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
 
-[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
+[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
 
 ## Start developing
 
@@ -50,4 +50,4 @@ Branch from `main`, keep PRs focused, and run `mise run check` before opening a 
 - `packages/workflow` owns shared static inspection and the example. It is a new implementation. The original Daggler informed the job dependency model and mise task layout.
 - `plugin.json`, `mcp.json` and `skills/setup` define local plugin packaging and onboarding.
 
-The first slice is static and read-only. GitHub OAuth, actual runs and logs, signed events, and workflow editing are follow-on work tracked in the canonical spec.
+The hosted path supports GitHub App user OAuth and signed CI events. The local package supports examples and local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation.

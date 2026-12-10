@@ -1,4 +1,9 @@
-import { githubViewSchema, type GitHubView } from "@daggler/ci-contracts";
+import {
+  githubViewSchema,
+  repositoryInput,
+  runInput,
+  type GitHubView,
+} from "@daggler/ci-contracts";
 import {
   applyWorkflowEdit,
   createWorkflowDiff,
@@ -29,6 +34,36 @@ type ViewerState =
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView }
   | { kind: "error"; message: string };
+
+function deepLinkTool(path: string) {
+  const match =
+    /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
+      path,
+    );
+  if (!match) return;
+  try {
+    const [, owner, repo, runId, attempt] = match;
+    const repository = {
+      owner: decodeURIComponent(owner),
+      repo: decodeURIComponent(repo),
+    };
+    return runId
+      ? {
+          name: "get_workflow_run",
+          arguments: runInput.parse({
+            ...repository,
+            runId: Number(runId),
+            attempt: Number(attempt),
+          }),
+        }
+      : {
+          name: "list_workflow_runs",
+          arguments: repositoryInput.parse(repository),
+        };
+  } catch {
+    return undefined;
+  }
+}
 
 function toolView(result: CallToolResult): ViewerState {
   if (result.isError) {
@@ -87,6 +122,7 @@ export function useWorkflowHost() {
     const extensions = new OpenAIExtensions(app);
     let disposed = false;
     let fileEntrypoint = false;
+    let activeLink: string | undefined;
 
     const applyTheme = (context?: { theme?: "light" | "dark" }) => {
       if (context?.theme) {
@@ -95,7 +131,35 @@ export function useWorkflowHost() {
       }
     };
 
-    app.addEventListener("hostcontextchanged", applyTheme);
+    async function followDeepLink() {
+      const link = extensions.deepLink.getCurrent()?.url;
+      if (!link || link === activeLink || disposed) return;
+      activeLink = link;
+      const tool = deepLinkTool(link);
+      if (!tool) {
+        setState({ kind: "error", message: "This Daggler link is invalid." });
+        return;
+      }
+      const id = ++requestId.current;
+      history.current = [];
+      setState({ kind: "loading" });
+      try {
+        const result = await app.callServerTool(tool);
+        if (!disposed && id === requestId.current) setState(toolView(result));
+      } catch {
+        if (!disposed && id === requestId.current) {
+          setState({
+            kind: "error",
+            message: "The linked GitHub view could not be loaded.",
+          });
+        }
+      }
+    }
+
+    app.addEventListener("hostcontextchanged", (context) => {
+      applyTheme(context);
+      if (activeHost.current) void followDeepLink();
+    });
     app.addEventListener("toolinput", async ({ arguments: args }) => {
       const input = OpenAIFileEntrypointInputSchema.safeParse(args);
       if (!input.success) return;
@@ -155,7 +219,7 @@ export function useWorkflowHost() {
     });
 
     app.addEventListener("toolresult", (result) => {
-      if (disposed || fileEntrypoint) return;
+      if (disposed || fileEntrypoint || activeLink) return;
       ++requestId.current;
       try {
         history.current = [];
@@ -172,6 +236,7 @@ export function useWorkflowHost() {
       if (disposed) return;
       activeHost.current = { app, extensions };
       applyTheme(app.getHostContext());
+      if (!fileEntrypoint) void followDeepLink();
     });
     void connected.catch(() => {
       if (!disposed && requestId.current === 0) {

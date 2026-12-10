@@ -21,6 +21,7 @@ import { z } from "zod";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { registerGitHubTools } from "./github/tools.ts";
+import { registerGitHubNativeExtensions } from "./native/index.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
 const defaultUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
@@ -205,11 +206,16 @@ export function createMcpServer({
   );
 
   if (auth) {
-    registerGitHubTools(server, {
+    const github = {
       authorize: async (authInfo) =>
         (await auth.githubIdentity(authInfo))?.accessToken,
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
+    } satisfies Parameters<typeof registerGitHubTools>[1];
+    registerGitHubTools(server, github);
+    registerGitHubNativeExtensions(server, {
+      ...github,
+      hostedPluginId: process.env.DAGGLER_OPENAI_PLUGIN_ID,
     });
     if (drafts)
       registerDraftTools(server, {
