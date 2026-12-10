@@ -23,6 +23,7 @@ import {
 } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
+import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
 type View = "graph" | "source" | "diff";
 type StepDirection = "up" | "down";
@@ -32,6 +33,7 @@ type DocumentViewProps = {
   theme: "dark" | "light";
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
+  onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
   onReview: (
     decision: DraftDecision,
@@ -44,6 +46,7 @@ function WorkflowContent({
   theme,
   shareSelection,
   onEdit,
+  onEditYaml,
   onSave,
   onReview,
   refreshDraft,
@@ -76,6 +79,8 @@ function WorkflowContent({
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const yamlEditable =
+    document.sourceKind !== "draft" && !document.githubSnapshot;
   const editable =
     kind === "workflow" &&
     !document.githubSnapshot &&
@@ -275,8 +280,18 @@ function WorkflowContent({
           {feedback}
         </p>
       )}
-      {view === "source" && (
-        <WorkflowSource source={document.source} anchor={anchor} />
+      {yamlEditable ? (
+        <WorkflowYamlEditor
+          path={document.path}
+          source={document.source}
+          visible={view === "source"}
+          anchor={anchor}
+          onEdit={onEditYaml}
+        />
+      ) : (
+        view === "source" && (
+          <WorkflowSource source={document.source} anchor={anchor} />
+        )
       )}
       {view === "diff" && (
         <section
@@ -677,6 +692,7 @@ export function WorkflowViewer() {
   const {
     state,
     theme,
+    changeTheme,
     showInlineCard,
     nativeWorkspace,
     openWorkspace,
@@ -685,6 +701,7 @@ export function WorkflowViewer() {
     openExample,
     shareSelection,
     editWorkflow,
+    editYaml,
     reviewWorkflow,
     refreshDraft,
     saveHostFile,
@@ -777,6 +794,21 @@ export function WorkflowViewer() {
           </div>
         </div>
         <div className="header-actions">
+          {changeTheme && (
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              aria-label={
+                theme === "dark"
+                  ? "Switch to light mode"
+                  : "Switch to dark mode"
+              }
+              onClick={() => changeTheme(theme === "dark" ? "light" : "dark")}
+            >
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </Button>
+          )}
           {canGoBack && (
             <Button
               color="secondary"
@@ -924,6 +956,7 @@ export function WorkflowViewer() {
           theme={theme}
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
+          onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={() => refreshDraft(document)}
