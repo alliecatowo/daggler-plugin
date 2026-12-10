@@ -1,0 +1,231 @@
+.field-workspace {
+  display: grid;
+  grid-template-columns: minmax(178px, 23%) minmax(0, 1fr);
+  min-height: 410px;
+  background: var(--atlas-panel);
+  color: var(--atlas-ink);
+  border-top: 1px solid var(--atlas-line);
+}
+.field-shelf {
+  min-width: 0;
+  padding: 16px;
+  border-inline-end: 1px solid var(--atlas-line);
+}
+.field-shelf label,
+.field-binding {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.field-shelf input,
+.field-shelf select,
+.field-binding input,
+.field-map-row input,
+.field-map-row select,
+.field-input-set textarea {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--atlas-line);
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: var(--atlas-panel);
+  color: inherit;
+  font: inherit;
+}
+.field-shelf nav {
+  display: grid;
+  gap: 2px;
+  max-height: 23rem;
+  overflow: auto;
+}
+.field-shelf nav button {
+  display: block;
+  text-align: start;
+  border-radius: 8px;
+  padding: 7px 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.field-shelf nav button[aria-current="true"],
+.field-choice-set button[aria-pressed="true"] {
+  color: var(--atlas-accent);
+  background: var(--atlas-tint);
+}
+.field-shelf nav code {
+  display: block;
+  color: var(--atlas-muted);
+  font: 10px/1.5 var(--atlas-mono);
+  overflow-wrap: anywhere;
+}
+.field-count {
+  margin: 7px 0 4px;
+  color: var(--atlas-muted);
+  font-size: 11px;
+}
+.field-detail {
+  min-width: 0;
+}
+.field-location {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 116px;
+  padding: 16px;
+  gap: 0;
+  flex-wrap: wrap;
+  background-color: var(--atlas-canvas);
+  background-image: radial-gradient(var(--atlas-line) 0.85px, transparent 1px);
+  background-size: 12px 12px;
+  border-bottom: 1px solid var(--atlas-line);
+}
+.location-node {
+  border: 1px solid var(--atlas-line);
+  background: var(--atlas-panel);
+  border-radius: 11px;
+  min-width: 70px;
+  max-width: 45%;
+  padding: 8px 12px;
+  box-shadow: 0 2px 8px -6px #293c2d70;
+}
+.location-node small {
+  display: block;
+  color: var(--atlas-muted);
+  font: 10px/1.5 var(--atlas-mono);
+}
+.location-node strong,
+.location-node select {
+  font-size: clamp(16px, 1.35vw, 20px);
+  font-weight: 600;
+  max-width: 100%;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.location-node.active {
+  border-color: var(--atlas-accent);
+  box-shadow: 0 0 0 2px var(--atlas-tint);
+}
+.field-location > i {
+  height: 1px;
+  width: clamp(12px, 3vw, 35px);
+  background: var(--atlas-muted);
+}
+.field-binding {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 24px 0;
+  color: var(--atlas-muted);
+}
+.field-binding input {
+  width: 10em;
+}
+.field-map-control {
+  display: grid;
+  gap: 6px;
+}
+.field-map-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 5px;
+}
+.field-map-row button,
+.field-add-row,
+.field-choice-set button,
+.field-empty button,
+.atlas-field-actions > button:not([class]) {
+  cursor: pointer;
+  padding: 4px 9px;
+  border: 1px solid var(--atlas-line);
+  border-radius: 7px;
+  font-size: 12px;
+}
+.field-add-row {
+  justify-self: start;
+}
+.field-diff {
+  font-size: 12px;
+}
+.field-diff summary {
+  cursor: pointer;
+}
+.field-diff pre {
+  overflow: auto;
+  max-height: 12rem;
+  white-space: pre-wrap;
+  font: 11px/1.6 var(--atlas-mono);
+}
+.field-toggle,
+.field-choice-set {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.field-toggle input {
+  accent-color: var(--atlas-accent);
+}
+.field-empty,
+.field-issue {
+  font-size: 13px;
+  color: var(--atlas-muted);
+}
+.field-empty {
+  padding: 24px;
+}
+.field-input-set {
+  min-width: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.field-input-set textarea {
+  font-family: var(--atlas-mono);
+}
+.field-workspace :focus-visible {
+  outline: 2px solid var(--atlas-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 650px) {
+  .field-workspace {
+    grid-template-columns: 1fr;
+  }
+  .field-shelf {
+    padding: 12px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--atlas-line);
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px 8px;
+  }
+  .field-shelf label {
+    margin: 0;
+  }
+  .field-shelf .field-count,
+  .field-shelf nav {
+    grid-column: 1/-1;
+  }
+  .field-shelf nav {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 105px;
+  }
+  .field-shelf nav button {
+    padding: 4px 6px;
+  }
+  .field-location {
+    min-height: 82px;
+  }
+  .field-binding {
+    margin-left: 15px;
+  }
+  .location-node {
+    max-width: 43%;
+    padding: 6px 9px;
+  }
+  .field-location:has(select[aria-label="Target step"]) .location-node {
+    max-width: 29%;
+  }
+}
