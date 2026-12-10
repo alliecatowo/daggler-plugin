@@ -783,7 +783,10 @@ try {
     ),
     false,
   );
-  await raw.fill(savedYaml.replace("echo last step", "echo second save"));
+  await raw.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    savedYaml.replace("echo last step", "echo second save"),
+  );
   await page.evaluate(() => window.confirmFileSave());
   await app
     .getByRole("alert")
