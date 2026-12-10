@@ -258,16 +258,46 @@ try {
     .getByRole("group", { name: "Step 2", exact: true })
     .getByLabel("Command", { exact: true })
     .fill("echo moved step");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
+  await app
+    .getByRole("group", { name: "Step 3", exact: true })
+    .getByLabel("Command", { exact: true })
+    .fill("echo last step");
   await app
     .getByRole("button", { name: "Add job", exact: true })
     .last()
     .click();
+
+  const moveUp = (number) =>
+    app.getByRole("button", { name: `Move step ${number} up: Step ${number}` });
+  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
+  const command = app.getByLabel("Command", { exact: true });
+  await command.fill("echo unsaved");
+  assert.equal(await moveUp(3).isEnabled(), false);
   await app
-    .getByRole("button", { name: "Move step 2 up: Step 2" })
-    .press("Enter");
+    .getByText("Save or cancel the step edit before reordering.")
+    .waitFor();
+  assert.equal(await command.inputValue(), "echo unsaved");
+  await app.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  await moveUp(3).press("Enter");
+  await app
+    .locator(
+      'button[data-step-move="up"]:focus[aria-label="Move step 2 up: Step 2"]',
+    )
+    .waitFor();
+  await page.keyboard.press("Enter");
+  await app
+    .locator(
+      'button[data-step-move="down"]:focus[aria-label="Move step 1 down: Step 1"]',
+    )
+    .waitFor();
   await diff.click();
   const movedDiff = await app.getByLabel("Unified workflow diff").innerText();
-  assert.match(movedDiff, /echo moved step[^\n]*\n[+].*echo first save/);
+  assert.match(
+    movedDiff,
+    /echo last step[^\n]*\n[+].*echo first save[^\n]*\n[+].*echo moved step/,
+  );
   await save.click();
   await app.getByText("This revision has no source changes.").waitFor();
 
@@ -282,7 +312,7 @@ try {
     .filter({ hasText: "This file changed outside Daggler" })
     .waitFor();
   const localDiff = await app.getByLabel("Unified workflow diff").innerText();
-  assert.match(localDiff, /-.*echo moved step/);
+  assert.match(localDiff, /-.*echo last step/);
   assert.match(localDiff, /[+].*echo second save/);
   const writes = await page.evaluate(() =>
     window.requests
