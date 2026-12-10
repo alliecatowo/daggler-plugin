@@ -14,6 +14,7 @@ export type WorkflowDocument = {
   diff: string;
   hostFile?: { uri: string; etag: string };
   openDiff?: boolean;
+  githubAvailable?: boolean;
   inspection: WorkflowInspection;
 };
 

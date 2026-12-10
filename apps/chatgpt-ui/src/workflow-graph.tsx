@@ -1,5 +1,10 @@
 import type { WorkflowInspection } from "@daggler/workflow";
-import { Branch, Expand, Terminal } from "@openai/apps-sdk-ui/components/Icon";
+import {
+  Branch,
+  Expand,
+  PlusSm12px,
+  Terminal,
+} from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useMemo, useState } from "react";
 import {
@@ -25,6 +30,7 @@ type JobNode = Node<
     hasIncoming: boolean;
     hasOutgoing: boolean;
     editable?: boolean;
+    onAddDependent?: () => void;
   },
   "job"
 >;
@@ -34,7 +40,7 @@ export function stepCount(count: number) {
 }
 
 function JobTile({
-  data: { job, selected, hasIncoming, hasOutgoing, editable },
+  data: { job, selected, hasIncoming, hasOutgoing, editable, onAddDependent },
 }: NodeProps<JobNode>) {
   return (
     <div className="job-tile" data-selected={selected}>
@@ -52,6 +58,23 @@ function JobTile({
         <strong title={job.name}>{job.name}</strong>
         <span>{stepCount(job.steps.length)}</span>
       </div>
+      {selected && onAddDependent && (
+        <Button
+          className="job-tile-add nodrag nopan"
+          color="secondary"
+          variant="ghost"
+          size="xs"
+          uniform
+          title={`Add job after ${job.name}`}
+          aria-label={`Add job after ${job.name}`}
+          onClick={(event) => {
+            event.stopPropagation();
+            onAddDependent();
+          }}
+        >
+          <PlusSm12px aria-hidden="true" />
+        </Button>
+      )}
       {(hasOutgoing || editable) && (
         <Handle
           type="source"
@@ -176,6 +199,7 @@ type WorkflowGraphProps = {
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
   onConnect?: (from: string, to: string) => void;
+  onAddDependent?: (id: string) => void;
 };
 
 export function WorkflowGraph({
@@ -184,6 +208,7 @@ export function WorkflowGraph({
   theme,
   onSelect,
   onConnect,
+  onAddDependent,
 }: WorkflowGraphProps) {
   const [positions, setPositions] = useState<Map<string, XYPosition>>(
     () => new Map(),
@@ -222,6 +247,7 @@ export function WorkflowGraph({
           data: {
             ...node.data,
             editable: Boolean(onConnect),
+            onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
             selected: node.id === selectedJobId,
           },
         }))}

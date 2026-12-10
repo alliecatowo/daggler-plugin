@@ -1,4 +1,8 @@
-import type { GitHubView, LiveRun } from "@daggler/ci-contracts";
+import {
+  hasFailureConclusion,
+  type GitHubView,
+  type LiveRun,
+} from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 
 type GitHubProps = {
@@ -27,12 +31,60 @@ function RunMeta({ run }: { run: LiveRun }) {
     <span className="ci-run-meta">
       {run.branch && <span>{run.branch}</span>}
       <code>{run.headSha.slice(0, 8)}</code>
-      <span>Attempt {run.attempt}</span>
+      <span>
+        Run {run.id} · Attempt {run.attempt}
+      </span>
     </span>
   );
 }
 
+const runFilters = [
+  ["All", undefined],
+  ["Failed", "failure"],
+  ["Running", "in_progress"],
+  ["Completed", "completed"],
+] as const;
+
 export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
+  if (view.kind === "github-repositories") {
+    return (
+      <section className="ci-view" aria-label="Connected repositories">
+        {view.repositories.length > 0 ? (
+          <ul className="ci-rows">
+            {view.repositories.map(
+              ({ id, owner, name, private: isPrivate }) => (
+                <li key={id}>
+                  <div className="ci-row-name">
+                    <strong>
+                      {owner}/{name}
+                    </strong>
+                    <span>{isPrivate ? "Private" : "Public"}</span>
+                  </div>
+                  <Button
+                    color="secondary"
+                    variant="soft"
+                    size="sm"
+                    aria-label={`View runs for ${owner}/${name}`}
+                    onClick={() =>
+                      void openTool("list_workflow_runs", { owner, repo: name })
+                    }
+                  >
+                    View runs
+                  </Button>
+                </li>
+              ),
+            )}
+          </ul>
+        ) : (
+          <p>
+            Install the Daggler GitHub App on a repository you can access, then
+            reopen this list.
+          </p>
+        )}
+      </section>
+    );
+  }
+
   const { owner, name } = view.repository;
   const repository = { owner, repo: name };
 
@@ -50,9 +102,38 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
         <header className="ci-section-title">
           <h2>Workflow runs</h2>
           <span>
-            {view.total} {view.total === 1 ? "run" : "runs"}
+            Showing {view.runs.length} of {view.total}
           </span>
         </header>
+        <div
+          className="ci-actions"
+          role="group"
+          aria-label="Filter workflow runs"
+        >
+          {runFilters.map(([label, status]) => {
+            const active = view.filters?.status === status;
+            return (
+              <Button
+                key={label}
+                color="secondary"
+                variant={active ? "soft" : "ghost"}
+                size="sm"
+                aria-pressed={active}
+                onClick={() => {
+                  if (!active) {
+                    void openTool("list_workflow_runs", {
+                      ...repository,
+                      branch: view.filters?.branch,
+                      ...(status && { status }),
+                    });
+                  }
+                }}
+              >
+                {label}
+              </Button>
+            );
+          })}
+        </div>
         {view.runs.length ? (
           <ul className="ci-rows">
             {view.runs.map((run) => (
@@ -82,6 +163,9 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
 
   const { run } = view;
   const runInput = { ...repository, runId: run.id, attempt: run.attempt };
+  function readLog(jobId: number, stepNumber?: number) {
+    void openTool("get_failed_job_log", { ...runInput, jobId, stepNumber });
+  }
 
   return (
     <section
@@ -120,33 +204,56 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
       {view.kind === "github-run" ? (
         <>
           <ul className="ci-rows">
-            {view.jobs.map((job) => (
-              <li key={job.id}>
-                <div className="ci-row-name">
-                  <strong>{job.name}</strong>
-                  <span>
-                    {job.steps.length}{" "}
-                    {job.steps.length === 1 ? "step" : "steps"}
-                  </span>
-                </div>
-                <Status {...job} />
-                {job.conclusion === "failure" && (
-                  <Button
-                    color="secondary"
-                    variant="soft"
-                    size="sm"
-                    onClick={() =>
-                      void openTool("get_failed_job_log", {
-                        ...runInput,
-                        jobId: job.id,
-                      })
-                    }
-                  >
-                    Read log
-                  </Button>
-                )}
-              </li>
-            ))}
+            {view.jobs.map((job) => {
+              const canReadLog =
+                job.status === "completed" &&
+                hasFailureConclusion(job.conclusion);
+              const failedSteps = job.steps.filter((step) =>
+                hasFailureConclusion(step.conclusion),
+              );
+              return (
+                <li key={job.id} className="ci-job">
+                  <div className="ci-job-heading">
+                    <div className="ci-row-name">
+                      <strong>{job.name}</strong>
+                      <span>
+                        {job.steps.length}{" "}
+                        {job.steps.length === 1 ? "step" : "steps"}
+                      </span>
+                    </div>
+                    <Status {...job} />
+                    {canReadLog && (
+                      <Button
+                        color="secondary"
+                        variant="soft"
+                        size="sm"
+                        onClick={() => readLog(job.id)}
+                      >
+                        Job log
+                      </Button>
+                    )}
+                  </div>
+                  {canReadLog && failedSteps.length > 0 && (
+                    <div className="ci-failed-steps">
+                      {failedSteps.map((step) => (
+                        <div className="ci-job-heading" key={step.number}>
+                          <span className="ci-row-name">{step.name}</span>
+                          <Button
+                            color="secondary"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Read log for ${step.name}`}
+                            onClick={() => readLog(job.id, step.number)}
+                          >
+                            Step log
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {view.jobs.length === 0 && (
             <p>GitHub has not returned any jobs for this attempt.</p>
@@ -158,7 +265,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
           <header className="ci-section-title">
             <h2>
               {view.log.scope === "step"
-                ? `Step ${view.log.stepNumber} log`
+                ? `Step ${view.log.stepNumber}: ${view.job.steps.find(({ number }) => number === view.log.stepNumber)?.name ?? "Log"}`
                 : "Job log"}
             </h2>
             <span>

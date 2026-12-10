@@ -14,9 +14,11 @@ import {
   jobLogSchema,
   liveRunSchema,
   repositoryInput,
+  repositoryListSchema,
   repositorySchema,
   runDetailsSchema,
   runInput,
+  runListFiltersSchema,
   runListSchema,
 } from "@daggler/ci-contracts";
 
@@ -107,25 +109,17 @@ export function registerGitHubTools(
       }),
   );
 
-  server.registerTool(
+  registerAppTool(
+    server,
     "list_repositories",
     {
       title: "List connected repositories",
       description:
         "Find GitHub repositories that are accessible to your user account and the Daggler GitHub App installation.",
       inputSchema: z.object({ limit: githubId.max(50).default(20) }),
-      outputSchema: z.object({
-        repositories: z.array(
-          repositorySchema.extend({
-            id: githubId,
-            private: z.boolean(),
-            defaultBranch: z.string(),
-            url: z.string(),
-          }),
-        ),
-      }),
+      outputSchema: repositoryListSchema,
       annotations: readOnly,
-      _meta: { securitySchemes },
+      _meta: cardMetadata,
     },
     ({ limit }, { authInfo }) =>
       withGitHub(authInfo, async (github) => {
@@ -134,7 +128,7 @@ export function registerGitHubTools(
           repositories.length
             ? `Found ${repositories.length} accessible GitHub repositories.`
             : "No accessible repositories. Install the GitHub App for a repository you can access.",
-          { repositories },
+          { kind: "github-repositories", repositories },
         );
       }),
   );
@@ -146,11 +140,9 @@ export function registerGitHubTools(
       title: "List GitHub Actions runs",
       description:
         "Show GitHub Actions runs for an accessible repository, optionally filtered by branch or status.",
-      inputSchema: repositoryInput.extend({
-        branch: z.string().trim().min(1).max(255).optional(),
-        status: z.enum(["failure", "in_progress", "completed"]).optional(),
-        page: githubId.max(50).default(1),
-      }),
+      inputSchema: repositoryInput
+        .extend(runListFiltersSchema.shape)
+        .extend({ page: githubId.max(50).default(1) }),
       outputSchema: runListSchema,
       annotations: readOnly,
       _meta: cardMetadata,
@@ -164,6 +156,7 @@ export function registerGitHubTools(
             kind: "github-runs",
             evidence: "github-actions",
             ...data,
+            filters: { branch: input.branch, status: input.status },
           },
         );
       }),

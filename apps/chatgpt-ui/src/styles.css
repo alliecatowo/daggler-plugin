@@ -204,6 +204,17 @@ body {
   pointer-events: none;
 }
 
+.job-tile .react-flow__handle.connectable {
+  width: 12px;
+  height: 12px;
+  pointer-events: auto;
+}
+
+.job-tile-add {
+  flex: none;
+  margin-inline-start: auto;
+}
+
 .inspector {
   min-width: 0;
   padding: 16px;
@@ -370,7 +381,8 @@ body {
 }
 
 .ci-section-title,
-.ci-rows li {
+.ci-rows li,
+.ci-job-heading {
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -404,6 +416,20 @@ body {
   min-height: 3.5rem;
   padding-block: 0.5rem;
   border-block-end: 1px solid var(--color-border);
+}
+
+.ci-rows .ci-job {
+  display: grid;
+  align-items: stretch;
+  gap: 0.25rem;
+}
+
+.ci-failed-steps {
+  display: grid;
+  gap: 0.25rem;
+  padding-inline-start: 0.75rem;
+  border-inline-start: 1px solid var(--color-border-subtle);
+  font-size: 0.8125rem;
 }
 
 .ci-row-name {
