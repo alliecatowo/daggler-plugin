@@ -459,6 +459,7 @@ try {
     await rows.first().getByRole("button", { name: /Edit/ }).count(),
     0,
   );
+  await closeInspector.click();
   await historicalGraph
     .getByRole("button", { name: "Review rerun", exact: true })
     .click();
