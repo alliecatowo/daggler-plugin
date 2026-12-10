@@ -283,6 +283,11 @@ if (import.meta.main) {
     auth?.close();
   });
   process.once("SIGTERM", () => server.close());
+  process.once("SIGINT", () => {
+    // The development watcher must restart even with an open MCP stream.
+    server.close();
+    server.closeAllConnections();
+  });
   server.listen(
     port,
     endpoint?.protocol === "https:" ? "0.0.0.0" : "127.0.0.1",

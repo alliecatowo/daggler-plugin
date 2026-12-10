@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
-import { createWorkflowDiff } from "../packages/workflow/dist/index.js";
+import {
+  applyWorkflowEdit,
+  createWorkflowDiff,
+} from "../packages/workflow/dist/index.js";
 import { WORKFLOW_EXAMPLE } from "../packages/workflow/dist/example.js";
 
 const widget = await readFile(
@@ -56,6 +59,30 @@ const draftResults = draftSources.map((source, revision) => ({
   },
   _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
 }));
+const addJobCommand = {
+  type: "job.add",
+  jobId: "pending_job",
+  name: "Deferred build",
+  runsOn: "ubuntu-latest",
+  needs: ["build"],
+  steps: [{ type: "run", run: "echo submitted command" }],
+};
+const addJobEdit = applyWorkflowEdit(
+  { source: draftSources[2], revision: 2 },
+  { expectedRevision: 2, commands: [addJobCommand] },
+);
+assert.ok(addJobEdit.ok);
+const addedJobDraft = {
+  ...draftResults[2],
+  structuredContent: {
+    ...draftResults[2].structuredContent,
+    revision: addJobEdit.revision,
+  },
+  _meta: {
+    source: addJobEdit.source,
+    diff: createWorkflowDiff(draftBase, addJobEdit.source, example.path),
+  },
+};
 const scalarDraftInitial = {
   ...draftResults[0],
   _meta: { source: example.source, diff: "" },
@@ -143,11 +170,34 @@ const publishReceipt = {
   },
 };
 
+const recoveryRun = {
+  id: 718,
+  name: "Recover after sign-in",
+  status: "completed",
+  conclusion: "success",
+  attempt: 3,
+  headSha: "d".repeat(40),
+  branch: "main",
+  startedAt: "2026-12-10T00:00:00.000Z",
+  updatedAt: "2026-12-10T00:01:00.000Z",
+  url: "https://github.com/Acme/pipeline/actions/runs/718/attempts/3",
+};
+const widgetWithState = widget.replace(
+  "<head>",
+  `<head><script>
+    window.openai = {
+      get widgetState() { return parent.testWidgetState; },
+      setWidgetState(state) { parent.testWidgetState = state; }
+    };
+  </script>`,
+);
+
 const hostHtml = `<!doctype html>
 <title>Local MCP Apps test host</title>
 <iframe src="/widget" title="Daggler widget" style="width:100%;height:720px;border:0"></iframe>
 <script>
-  const widget = document.querySelector("iframe").contentWindow;
+  const frame = document.querySelector("iframe");
+  const widget = frame.contentWindow;
   const send = (message) => widget.postMessage({jsonrpc: "2.0", ...message}, location.origin);
   const notify = (method, params) => send({method, params});
   const query = new URLSearchParams(location.search);
@@ -162,7 +212,15 @@ const hostHtml = `<!doctype html>
   let rejectDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   const github = query.has("github");
+  const recoverGitHub = query.has("recoverGitHub");
+  let authorized = false;
+  if (recoverGitHub) frame.src = "/widget?widgetState";
+  window.reloadAfterGitHubSignIn = () => {
+    authorized = true;
+    widget.location.reload();
+  };
   const failDefault = query.has("failDefault");
+  const lostDefault = query.has("lostDefault");
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
@@ -238,6 +296,20 @@ const hostHtml = `<!doctype html>
       const args = params.arguments;
       if (args.draftId !== currentDraft.structuredContent.draftId) return;
       if (params.name === "get_workflow_draft") send({id, result: currentDraft});
+      if (params.name === "apply_workflow_edit" && args.commands[0].type === "job.add") {
+        window.completeAddJob = () => {
+          if (args.expectedRevision !== currentDraft.structuredContent.revision) {
+            send({id, result: {
+              isError: true,
+              content: [{type: "text", text: "The workflow changed before this edit. Refresh it and try again."}],
+              _meta: {code: "REVISION_CONFLICT"},
+            }});
+            return;
+          }
+          currentDraft = ${JSON.stringify(addedJobDraft)};
+          send({id, result: currentDraft});
+        };
+      }
       if (params.name === "apply_workflow_edit" &&
           args.commands[0].type === "yaml.setScalar" &&
           args.expectedRevision === currentDraft.structuredContent.revision) {
@@ -287,12 +359,17 @@ const hostHtml = `<!doctype html>
       const repositories = ["pipeline", "other"].map((name, index) => ({
         id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
         url: "https://github.com/Acme/" + name
-      }));
-      const defaultRepository = params.arguments.includeDefault
+      })).filter(({name}) => !lostDefault || name !== "pipeline");
+      const defaultRepository = params.arguments.includeDefault && !lostDefault
         ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
         : undefined;
       send({id, result: {
-        content: [], structuredContent: {kind: "github-repositories", repositories, defaultRepository}
+        content: [], structuredContent: {
+          kind: "github-repositories",
+          repositories,
+          defaultRepository,
+          ...(params.arguments.includeDefault && lostDefault && {defaultRepositoryUnavailable: true})
+        }
       }});
     }
     if (github && method === "tools/call" && params.name === "list_workflow_runs") {
@@ -305,10 +382,26 @@ const hostHtml = `<!doctype html>
       const deliverRuns = () => send({id, result: {content: [], structuredContent: {
         kind: "github-runs", evidence: "github-actions",
         repository: {owner: params.arguments.owner, name: params.arguments.repo},
-        runs: [], total: 0, page: 1
+        runs: recoverGitHub ? [${JSON.stringify(recoveryRun)}] : [],
+        total: recoverGitHub ? 1 : 0, page: 1
       }}});
       if (query.has("delayRuns")) window.releaseRuns = deliverRuns;
       else deliverRuns();
+    }
+    if (recoverGitHub && method === "tools/call" && params.name === "get_workflow_run") {
+      if (!authorized) {
+        send({id, result: {
+          isError: true,
+          content: [{type: "text", text: "Connect GitHub to inspect this run."}],
+          _meta: {"mcp/www_authenticate": ['Bearer error="insufficient_scope", error_description="Connect GitHub"']}
+        }});
+        return;
+      }
+      send({id, result: {content: [], structuredContent: {
+        kind: "github-run", evidence: "github-actions",
+        repository: {owner: "Acme", name: "pipeline"},
+        run: ${JSON.stringify(recoveryRun)}, jobs: [], jobsTruncated: false
+      }}});
     }
   });
 </script>`;
@@ -319,9 +412,11 @@ const server = createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
+  const widgetSource =
+    request.url === "/widget?widgetState" ? widgetWithState : widget;
   response
     .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-    .end(path === "/widget" ? widget : hostHtml);
+    .end(path === "/widget" ? widgetSource : hostHtml);
 });
 
 server.listen(0, "127.0.0.1");
@@ -481,6 +576,55 @@ try {
   assert.equal(await card.count(), 0);
   assert.equal(await app.getByRole("button", { name: "Open YAML" }).count(), 0);
 
+  const build = app.getByRole("group", { name: "Inspect Build job" });
+  await build.click();
+  const graphRegion = app.locator(".react-flow");
+  await graphRegion.locator(".react-flow__edge").nth(2).waitFor();
+  const originalPosition = await build.evaluate((node) => node.style.transform);
+  const box = await build.boundingBox();
+  assert.ok(box);
+  await graphRegion.evaluate((graph) => {
+    window.dragVisibilityLost = false;
+    window.dragObserver = new MutationObserver(() => {
+      const jobs = [...graph.querySelectorAll(".react-flow__node")];
+      if (
+        jobs.length !== 4 ||
+        jobs.some((node) => getComputedStyle(node).visibility !== "visible") ||
+        graph.querySelectorAll(".react-flow__edge").length !== 3
+      ) {
+        window.dragVisibilityLost = true;
+      }
+    });
+    window.dragObserver.observe(graph, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+  });
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 24, { steps: 12 });
+  await page.mouse.up();
+  assert.equal(
+    await graphRegion.evaluate(() => {
+      window.dragObserver.disconnect();
+      return window.dragVisibilityLost;
+    }),
+    false,
+    "Dragging a job must keep the graph visible",
+  );
+  assert.notEqual(
+    await build.evaluate((node) => node.style.transform),
+    originalPosition,
+  );
+  assert.equal(
+    await workspace.getByRole("button", { name: "Diff", exact: true }).count(),
+    0,
+  );
+
   const buildJob = app.getByRole("group", { name: "Inspect Build job" });
   await buildJob.click();
   const removeJob = app.getByRole("button", {
@@ -558,12 +702,11 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&github&failDefault`);
   await browseGitHub.click();
-  await app
-    .getByRole("status")
-    .getByText(
+  const defaultUnavailable = app.getByRole("status").filter({
+    hasText:
       "Couldn’t open your default repository. Choose a connected repository.",
-    )
-    .waitFor();
+  });
+  await defaultUnavailable.waitFor();
   await chooseOther.click();
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [
@@ -571,6 +714,100 @@ try {
     openDefault,
     openOther,
   ]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&lostDefault`);
+  await browseGitHub.click();
+  await defaultUnavailable.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault]);
+  assert.equal(
+    await app
+      .getByRole("button", { name: "View runs for Acme/pipeline" })
+      .count(),
+    0,
+  );
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault, openOther]);
+
+  const exactRead = {
+    name: "get_workflow_run",
+    arguments: {
+      owner: "Acme",
+      repo: "pipeline",
+      runId: recoveryRun.id,
+      attempt: recoveryRun.attempt,
+    },
+  };
+  const pipelineLink = "/repositories/Acme/pipeline";
+  const openLinkedRuns = {
+    name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "pipeline" },
+  };
+  const inspectRun = app.getByRole("button", { name: "Inspect", exact: true });
+  const retryRead = app.getByRole("button", { name: "Retry GitHub read" });
+  for (const entrypoint of ["/", pipelineLink]) {
+    await page.goto(
+      `${url}/?mode=fullscreen&github&recoverGitHub&path=${encodeURIComponent(entrypoint)}`,
+    );
+    if (entrypoint === "/") await browseGitHub.click();
+    const initialCalls =
+      entrypoint === "/" ? [requestDefault, openDefault] : [openLinkedRuns];
+    await inspectRun.click();
+    await app
+      .getByRole("alert")
+      .filter({ hasText: "Connect GitHub to inspect this run." })
+      .waitFor();
+    assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+      privateContent: { pendingGitHubRead: { entrypoint, request: exactRead } },
+    });
+    await page.evaluate(() => window.reloadAfterGitHubSignIn());
+    await app
+      .getByRole("alert")
+      .filter({ hasText: "Retry your previous GitHub read" })
+      .waitFor();
+    assert.deepEqual(await githubToolCalls(), [...initialCalls, exactRead]);
+    await app
+      .getByRole("button", { name: "View example", exact: true })
+      .click();
+    await app.getByRole("heading", { name: "ci.yml" }).waitFor();
+    await app.getByRole("button", { name: "Back", exact: true }).click();
+    await retryRead.click();
+    await app
+      .getByRole("region", { name: "Run details" })
+      .getByText("Run 718 · Attempt 3", { exact: true })
+      .waitFor();
+    assert.deepEqual(await githubToolCalls(), [
+      ...initialCalls,
+      exactRead,
+      exactRead,
+    ]);
+    assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+      privateContent: {},
+    });
+  }
+  const allowedCalls = [openLinkedRuns, exactRead, exactRead];
+  for (const saved of [
+    {
+      entrypoint: pipelineLink,
+      request: { name: "confirm_run_action", arguments: {} },
+    },
+    { entrypoint: "/", request: exactRead },
+  ]) {
+    await page.evaluate((pendingGitHubRead) => {
+      window.testWidgetState = { privateContent: { pendingGitHubRead } };
+      window.reloadAfterGitHubSignIn();
+    }, saved);
+    allowedCalls.push(openLinkedRuns);
+    await page.waitForFunction(
+      (count) =>
+        window.requests.filter(({ method }) => method === "tools/call")
+          .length >= count,
+      allowedCalls.length,
+    );
+    await inspectRun.waitFor();
+    assert.equal(await retryRead.count(), 0);
+    assert.deepEqual(await githubToolCalls(), allowedCalls);
+  }
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
@@ -957,6 +1194,12 @@ try {
 
   const accept = draftReview.getByRole("button", { name: "Accept draft" });
   await page.evaluate(() => window.rejectNextDraftReview());
+  const warning = page.waitForEvent(
+    "console",
+    (message) =>
+      message.type() === "warning" &&
+      message.text().startsWith("Daggler draft review bridge rejected"),
+  );
   await accept.press("Enter");
   const bridgeError = app
     .getByRole("alert")
@@ -970,6 +1213,12 @@ try {
       )?.params._meta?.["daggler/reviewTrace"],
   );
   assert.match(traceId, /^[0-9a-f-]{36}$/);
+  const warningMessage = await warning;
+  assert.equal(warningMessage.args().length, 1);
+  assert.equal(
+    warningMessage.text(),
+    `Daggler draft review bridge rejected. Review reference ${traceId}. RPC code -32601.`,
+  );
   assert.ok((await bridgeError.innerText()).includes(traceId));
   assert.ok(
     !(await bridgeError.innerText()).includes("Internal host diagnostic"),
@@ -1009,11 +1258,98 @@ try {
     })),
   );
 
-  await page.goto(`${url}/?mode=fullscreen`);
-  await app.getByRole("group", { name: "Inspect Build job" }).click();
+  const openAddJobAfterBuild = async () => {
+    await app.getByRole("group", { name: "Inspect Build job" }).click();
+    await app
+      .getByRole("button", { name: "Add job after Build", exact: true })
+      .click();
+  };
+  await page.goto(`${url}/?mode=fullscreen&draft`);
+  await openAddJobAfterBuild();
+  const pendingForm = app.getByRole("complementary", { name: "Job details" });
+  const jobIdInput = pendingForm.getByLabel("Job ID");
+  const commandInput = pendingForm.getByRole("textbox", {
+    name: "Command",
+    exact: true,
+  });
+  const submitJob = pendingForm.getByRole("button", {
+    name: "Add job",
+    exact: true,
+  });
+  const pendingStatus = pendingForm
+    .getByRole("status")
+    .filter({ hasText: "Adding job…" });
+  await jobIdInput.fill(addJobCommand.jobId);
+  await pendingForm.getByLabel("Display name").fill(addJobCommand.name);
+  await commandInput.fill(addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  assert.equal(await commandInput.isDisabled(), true);
+  assert.equal(await jobIdInput.isDisabled(), true);
+  assert.equal(await pendingForm.getByLabel("Job template").isDisabled(), true);
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Add step", exact: true })
+      .isDisabled(),
+    true,
+  );
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Cancel", exact: true })
+      .isDisabled(),
+    true,
+  );
+  await commandInput.evaluate((input) => input.focus());
+  await page.keyboard.type("do not save this");
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+
+  await page.evaluate(() => {
+    window.applyChatDraftEdit();
+    window.completeAddJob();
+    delete window.completeAddJob;
+  });
   await app
-    .getByRole("button", { name: "Add job after Build", exact: true })
+    .getByRole("alert")
+    .filter({
+      hasText:
+        "The workflow changed before this edit. Refresh it and try again.",
+    })
+    .waitFor();
+  assert.equal(await commandInput.isEnabled(), true);
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  assert.equal(await jobIdInput.inputValue(), addJobCommand.jobId);
+  await app
+    .getByRole("button", { name: "Refresh revision", exact: true })
     .click();
+  await app.getByText("Draft revision 2", { exact: false }).waitFor();
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  await page.evaluate(() => window.completeAddJob());
+  await app
+    .getByRole("group", { name: "Inspect Deferred build job", exact: true })
+    .waitFor();
+  const addJobRequests = await page.evaluate(() =>
+    window.requests
+      .filter(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "apply_workflow_edit",
+      )
+      .map(({ params }) => params.arguments),
+  );
+  assert.deepEqual(
+    addJobRequests.map(({ expectedRevision }) => expectedRevision),
+    [0, 2],
+  );
+  for (const { commands } of addJobRequests)
+    assert.deepEqual(commands, [addJobCommand]);
+  await yaml.click();
+  assert.equal(await yamlSource.textContent(), addedJobDraft._meta.source);
+
+  await page.goto(`${url}/?mode=fullscreen`);
+  await openAddJobAfterBuild();
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
@@ -1240,6 +1576,33 @@ try {
   await page.reload();
   await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+
+  await page.setViewportSize({ width: 425, height: 820 });
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Open YAML", exact: true }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles({
+    name: "release.yml",
+    mimeType: "text/yaml",
+    buffer: Buffer.from(
+      example.source.replace("Pull request checks", "Release checks"),
+    ),
+  });
+  const title = page.getByRole("heading", {
+    name: "release.yml",
+    exact: true,
+  });
+  await title.waitFor();
+  assert.ok(
+    await title.evaluate((node) => node.clientWidth >= node.scrollWidth),
+  );
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+    425,
+  );
+  await page.getByRole("button", { name: "YAML", exact: true }).click();
+  await page.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+
   assert.deepEqual(errors, []);
   console.log(
     "Verified native entrypoints, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",

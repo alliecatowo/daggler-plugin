@@ -77,6 +77,28 @@ export const runListFiltersSchema = z.object({
   status: z.enum(["failure", "in_progress", "completed"]).optional(),
 });
 
+export const repositoryListInputSchema = z.object({
+  limit: githubId.max(50).optional(),
+  includeDefault: z.boolean().optional(),
+});
+
+export const workflowListInputSchema = repositoryInput.extend({
+  page: githubId.max(maxRunListPage).optional(),
+  expectedRepositoryId: githubId.optional(),
+  filters: runListFiltersSchema.optional(),
+});
+export const runListInputSchema = repositoryInput
+  .extend(runListFiltersSchema.shape)
+  .extend({
+    page: githubId.max(maxRunListPage).optional(),
+    expectedRepositoryId: githubId.optional(),
+  });
+
+export const jobLogInputSchema = runInput.extend({
+  jobId: githubId,
+  stepNumber: githubId.optional(),
+});
+
 const failedConclusions = new Set([
   "failure",
   "startup_failure",
@@ -228,6 +250,7 @@ export const jobLogSchema = z.object({
 
 export const repositoryListSchema = z.object({
   kind: z.literal("github-repositories"),
+  defaultRepositoryUnavailable: z.literal(true).optional(),
   defaultRepository: repositoryInput
     .extend({ repositoryId: githubId })
     .optional(),

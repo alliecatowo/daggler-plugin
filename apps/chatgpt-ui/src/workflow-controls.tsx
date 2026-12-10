@@ -77,9 +77,7 @@ export function AddJob({
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   const pendingFocus = useRef<string | null>(null);
-  const optionalNeeds = jobs.filter(
-    ({ id }) => id !== prerequisite && id !== insertBefore,
-  );
+  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite && id !== insertBefore);
   const [saving, setSaving] = useState(false);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
@@ -119,10 +117,7 @@ export function AddJob({
     name: name.trim() || undefined,
     runsOn: runner,
     needs: prerequisite ? [prerequisite, ...needs] : needs,
-    ...(prerequisite &&
-      insertBefore && {
-        insertOn: { source: prerequisite, target: insertBefore },
-      }),
+    ...(prerequisite && insertBefore && {insertOn: {source: prerequisite, target: insertBefore}}),
     steps: steps.map(({ kind, run, uses, inputs }) =>
       kind === "run"
         ? { type: "run", run }
@@ -140,6 +135,7 @@ export function AddJob({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "uses") continue;
       const names = step.inputs.map(({ name }) => name.toLowerCase());
@@ -175,271 +171,276 @@ export function AddJob({
             ? `Add job after ${prerequisite}`
             : "Add job"}
       </h2>
-      <label>
-        Job ID
-        <Input
-          value={jobId}
-          onChange={(event) => setJobId(event.currentTarget.value)}
-          name="jobId"
-          pattern="[A-Za-z_][A-Za-z0-9_\-]*"
-          maxLength={100}
-          required
-          autoFocus
-        />
-      </label>
-      <label>
-        Display name
-        <Input
-          name="name"
-          value={name}
-          onChange={(event) => setName(event.currentTarget.value)}
-          maxLength={256}
-        />
-      </label>
-      <label>
-        Runner
-        <select
-          name="runner"
-          value={runner}
-          onChange={(event) => setRunner(event.currentTarget.value)}
-        >
-          <option value="ubuntu-latest">Ubuntu</option>
-          <option value="macos-latest">macOS</option>
-          <option value="windows-latest">Windows</option>
-        </select>
-      </label>
-      {optionalNeeds.length > 0 && (
-        <details className="job-prerequisites">
-          <summary>Additional prerequisites</summary>
-          {optionalNeeds.map(({ id, name }) => (
-            <Checkbox
-              key={id}
-              checked={needs.includes(id)}
-              onCheckedChange={(checked) =>
-                setNeeds((prior) =>
-                  checked
-                    ? [...prior, id]
-                    : prior.filter((need) => need !== id),
-                )
-              }
-              name="need"
-              value={id}
-              label={name}
-              className="job-prerequisite"
-            />
-          ))}
-        </details>
-      )}
-      <div className="job-template-controls">
+      <fieldset className="job-add-fields" disabled={saving}>
         <label>
-          Job template
+          Job ID
+          <Input
+            value={jobId}
+            onChange={(event) => setJobId(event.currentTarget.value)}
+            name="jobId"
+            pattern="[A-Za-z_][A-Za-z0-9_\-]*"
+            maxLength={100}
+            required
+            autoFocus
+          />
+        </label>
+        <label>
+          Display name
+          <Input
+            name="name"
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            maxLength={256}
+          />
+        </label>
+        <label>
+          Runner
           <select
-            value={templateId}
-            onChange={(event) => setTemplateId(event.currentTarget.value)}
+            name="runner"
+            value={runner}
+            onChange={(event) => setRunner(event.currentTarget.value)}
           >
-            <option value="">Choose a template</option>
-            {jobTemplates.map(({ id, label }) => (
-              <option key={id} value={id}>
-                {label}
-              </option>
-            ))}
+            <option value="ubuntu-latest">Ubuntu</option>
+            <option value="macos-latest">macOS</option>
+            <option value="windows-latest">Windows</option>
           </select>
         </label>
-        <Button
-          type="button"
-          color="secondary"
-          variant="outline"
-          size="sm"
-          disabled={!canInsert || saving}
-          onClick={insertTemplate}
-        >
-          Insert template steps
-        </Button>
-      </div>
-      {steps.map(({ id, kind, run, uses, inputs }, index) => (
-        <fieldset className="new-job-step" key={id}>
-          <legend>Step {index + 1}</legend>
+        {optionalNeeds.length > 0 && (
+          <details className="job-prerequisites">
+            <summary>Additional prerequisites</summary>
+            {optionalNeeds.map(({ id, name }) => (
+              <Checkbox
+                key={id}
+                checked={needs.includes(id)}
+                onCheckedChange={(checked) =>
+                  setNeeds((prior) =>
+                    checked
+                      ? [...prior, id]
+                      : prior.filter((need) => need !== id),
+                  )
+                }
+                name="need"
+                value={id}
+                label={name}
+                className="job-prerequisite"
+              />
+            ))}
+          </details>
+        )}
+        <div className="job-template-controls">
           <label>
-            Step type
+            Job template
             <select
-              value={kind}
-              onChange={(event) =>
-                updateStep(id, {
-                  kind: event.currentTarget.value === "uses" ? "uses" : "run",
-                })
-              }
+              value={templateId}
+              onChange={(event) => setTemplateId(event.currentTarget.value)}
             >
-              <option value="run">Run a command</option>
-              <option value="uses">Use an action</option>
+              <option value="">Choose a template</option>
+              {jobTemplates.map(({ id, label }) => (
+                <option key={id} value={id}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
-          {kind === "run" ? (
+          <Button
+            type="button"
+            color="secondary"
+            variant="outline"
+            size="sm"
+            disabled={!canInsert}
+            onClick={insertTemplate}
+          >
+            Insert template steps
+          </Button>
+        </div>
+        {steps.map(({ id, kind, run, uses, inputs }, index) => (
+          <fieldset className="new-job-step" key={id}>
+            <legend>Step {index + 1}</legend>
             <label>
-              Command
-              <Textarea
-                data-job-focus={id}
-                required
-                maxLength={16384}
-                rows={2}
-                value={run}
+              Step type
+              <select
+                value={kind}
                 onChange={(event) =>
-                  updateStep(id, { run: event.currentTarget.value })
+                  updateStep(id, {
+                    kind: event.currentTarget.value === "uses" ? "uses" : "run",
+                  })
                 }
-              />
+              >
+                <option value="run">Run a command</option>
+                <option value="uses">Use an action</option>
+              </select>
             </label>
-          ) : (
-            <>
+            {kind === "run" ? (
               <label>
-                Action reference
-                <Input
+                Command
+                <Textarea
                   data-job-focus={id}
                   required
-                  maxLength={512}
-                  value={uses}
-                  placeholder="owner/action@version"
+                  maxLength={16384}
+                  rows={2}
+                  value={run}
                   onChange={(event) =>
-                    updateStep(id, { uses: event.currentTarget.value })
+                    updateStep(id, { run: event.currentTarget.value })
                   }
                 />
               </label>
-              {inputs.map((input, inputIndex) => (
-                <div className="job-action-input" key={input.id}>
-                  <label>
-                    Input name
-                    <Input
-                      data-job-focus={input.id}
-                      required
-                      pattern={String.raw`[A-Za-z_][A-Za-z0-9_\-]*`}
-                      maxLength={100}
-                      value={input.name}
-                      onChange={(event) =>
+            ) : (
+              <>
+                <label>
+                  Action reference
+                  <Input
+                    data-job-focus={id}
+                    required
+                    maxLength={512}
+                    value={uses}
+                    placeholder="owner/action@version"
+                    onChange={(event) =>
+                      updateStep(id, { uses: event.currentTarget.value })
+                    }
+                  />
+                </label>
+                {inputs.map((input, inputIndex) => (
+                  <div className="job-action-input" key={input.id}>
+                    <label>
+                      Input name
+                      <Input
+                        data-job-focus={input.id}
+                        required
+                        pattern={String.raw`[A-Za-z_][A-Za-z0-9_\-]*`}
+                        maxLength={100}
+                        value={input.name}
+                        onChange={(event) =>
+                          updateStep(id, {
+                            inputs: inputs.map((entry) =>
+                              entry.id === input.id
+                                ? { ...entry, name: event.currentTarget.value }
+                                : entry,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      Input value
+                      <Input
+                        maxLength={4096}
+                        value={String(input.value)}
+                        onChange={(event) =>
+                          updateStep(id, {
+                            inputs: inputs.map((entry) =>
+                              entry.id === input.id
+                                ? { ...entry, value: event.currentTarget.value }
+                                : entry,
+                            ),
+                          })
+                        }
+                      />
+                    </label>
+                    <Button
+                      type="button"
+                      color="secondary"
+                      variant="ghost"
+                      size="xs"
+                      aria-label={`Remove action input ${inputIndex + 1}`}
+                      onClick={() => {
+                        pendingFocus.current =
+                          (inputs[inputIndex + 1] ?? inputs[inputIndex - 1])
+                            ?.id ?? `add-${id}`;
                         updateStep(id, {
-                          inputs: inputs.map((entry) =>
-                            entry.id === input.id
-                              ? { ...entry, name: event.currentTarget.value }
-                              : entry,
+                          inputs: inputs.filter(
+                            (entry) => entry.id !== input.id,
                           ),
-                        })
-                      }
-                    />
-                  </label>
-                  <label>
-                    Input value
-                    <Input
-                      maxLength={4096}
-                      value={String(input.value)}
-                      onChange={(event) =>
-                        updateStep(id, {
-                          inputs: inputs.map((entry) =>
-                            entry.id === input.id
-                              ? { ...entry, value: event.currentTarget.value }
-                              : entry,
-                          ),
-                        })
-                      }
-                    />
-                  </label>
+                        });
+                      }}
+                    >
+                      Remove input
+                    </Button>
+                  </div>
+                ))}
+                <div>
                   <Button
                     type="button"
                     color="secondary"
                     variant="ghost"
                     size="xs"
-                    aria-label={`Remove action input ${inputIndex + 1}`}
+                    data-job-focus={`add-${id}`}
                     onClick={() => {
-                      pendingFocus.current =
-                        (inputs[inputIndex + 1] ?? inputs[inputIndex - 1])
-                          ?.id ?? `add-${id}`;
+                      const input = {
+                        id: crypto.randomUUID(),
+                        name: "",
+                        value: "",
+                      };
+                      pendingFocus.current = input.id;
                       updateStep(id, {
-                        inputs: inputs.filter((entry) => entry.id !== input.id),
+                        inputs: [...inputs, input],
                       });
                     }}
                   >
-                    Remove input
+                    Add action input
                   </Button>
                 </div>
-              ))}
-              <div>
-                <Button
-                  type="button"
-                  color="secondary"
-                  variant="ghost"
-                  size="xs"
-                  data-job-focus={`add-${id}`}
-                  onClick={() => {
-                    const input = {
-                      id: crypto.randomUUID(),
-                      name: "",
-                      value: "",
-                    };
-                    pendingFocus.current = input.id;
-                    updateStep(id, {
-                      inputs: [...inputs, input],
-                    });
-                  }}
-                >
-                  Add action input
-                </Button>
-              </div>
-            </>
-          )}
-          {steps.length > 1 && (
-            <Button
-              type="button"
-              color="secondary"
-              variant="ghost"
-              size="xs"
-              aria-label={`Remove step ${index + 1}`}
-              onClick={() =>
-                setSteps((prior) => prior.filter((step) => step.id !== id))
-              }
-            >
-              Remove
-            </Button>
-          )}
-        </fieldset>
-      ))}
-      <div>
-        <Button
-          type="button"
-          color="secondary"
-          variant="ghost"
-          size="sm"
-          disabled={steps.length >= 50}
-          onClick={() => setSteps((prior) => [...prior, newStep()])}
-        >
-          Add step
-        </Button>
-      </div>
-      {insertBefore && (
+              </>
+            )}
+            {steps.length > 1 && (
+              <Button
+                type="button"
+                color="secondary"
+                variant="ghost"
+                size="xs"
+                aria-label={`Remove step ${index + 1}`}
+                onClick={() =>
+                  setSteps((prior) => prior.filter((step) => step.id !== id))
+                }
+              >
+                Remove
+              </Button>
+            )}
+          </fieldset>
+        ))}
+        <div>
+          <Button
+            type="button"
+            color="secondary"
+            variant="ghost"
+            size="sm"
+            disabled={steps.length >= 50}
+            onClick={() => setSteps((prior) => [...prior, newStep()])}
+          >
+            Add step
+          </Button>
+        </div>
+        {insertBefore && (
         <p>
           <code>{insertBefore}.needs</code> will replace{" "}
           <code>{prerequisite}</code> with{" "}
           <code>{command.jobId || "the new job"}</code>.
         </p>
       )}
-      <details className="author-preview">
-        <summary>Preview job YAML</summary>
-        {command.jobId ? (
-          <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
-        ) : (
-          <p>Enter a job ID to preview its YAML.</p>
-        )}
-      </details>
-      {feedback && <p role="alert">{feedback}</p>}
-      <div className="edit-actions">
-        <Button type="submit" color="primary" size="sm" disabled={saving}>
-          {insertBefore ? "Insert job" : "Add job"}
-        </Button>
-        <Button
-          type="button"
-          color="secondary"
-          variant="ghost"
-          size="sm"
-          onClick={close}
-        >
-          Cancel
-        </Button>
-      </div>
+        <details className="author-preview">
+          <summary>Preview job YAML</summary>
+          {command.jobId ? (
+            <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
+          ) : (
+            <p>Enter a job ID to preview its YAML.</p>
+          )}
+        </details>
+        {feedback && <p role="alert">{feedback}</p>}
+        <div className="edit-actions">
+          <Button type="submit" color="primary" size="sm">
+            {insertBefore ? "Insert job" : "Add job"}
+          </Button>
+          <Button
+            type="button"
+            color="secondary"
+            variant="ghost"
+            size="sm"
+            onClick={close}
+          >
+            Cancel
+          </Button>
+        </div>
+      </fieldset>
+      {saving && <p role="status">Adding job…</p>}
     </form>
   );
 }

@@ -20,7 +20,6 @@ import "./investigation.css";
 
 type GitHubProps = {
   view: GitHubView;
-  defaultRepositoryUnavailable?: boolean;
   canChangeScope: boolean;
   openTool: (
     name: string,
@@ -39,7 +38,6 @@ const runFilters = [
 
 export function GitHubViewer({
   view,
-  defaultRepositoryUnavailable,
   canChangeScope,
   openTool,
   openLink,
@@ -65,7 +63,7 @@ export function GitHubViewer({
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
-        {defaultRepositoryUnavailable && (
+        {view.defaultRepositoryUnavailable && (
           <p role="status" className="text-sm text-secondary">
             Couldn’t open your default repository. Choose a connected
             repository.

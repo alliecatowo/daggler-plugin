@@ -1164,9 +1164,6 @@ export function WorkflowViewer() {
         <GitHubViewer
           canChangeScope={nativeWorkspace}
           view={github}
-          defaultRepositoryUnavailable={
-            state.kind === "github" && state.defaultRepositoryUnavailable
-          }
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />

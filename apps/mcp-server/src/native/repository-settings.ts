@@ -114,6 +114,7 @@ export function registerRepositorySettings(
       )
         throw error;
     }
+    return null;
   }
 
   server.registerTool(
