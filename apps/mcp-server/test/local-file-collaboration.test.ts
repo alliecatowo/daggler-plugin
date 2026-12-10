@@ -66,13 +66,38 @@ test("paired MCP files round-trip exact text and preserve a newer disk version",
     "app",
     "model",
   ]);
-  for (const name of ["read_local_workflow", "save_local_workflow"]) {
+  for (const name of [
+    "get_open_workflow_path",
+    "read_local_workflow",
+    "save_local_workflow",
+  ]) {
     const tool = tools.find((tool) => tool.name === name);
     assert.deepEqual((tool?._meta?.ui as { visibility: string[] }).visibility, [
       "app",
     ]);
   }
 
+  const locate = (filePath?: string) =>
+    client.callTool({
+      name: "get_open_workflow_path",
+      arguments: {},
+      ...(filePath && { _meta: { "openai/resource": { path: filePath } } }),
+    });
+  const located = await locate(file);
+  assert.deepEqual(located, { content: [], structuredContent: { path } });
+  assert.deepEqual((await locate()).structuredContent, {});
+  assert.deepEqual(
+    (await locate(join(root, "other", path))).structuredContent,
+    {},
+  );
+  assert.deepEqual(
+    (await locate(join(root, ".github/workflows/nope.yml"))).structuredContent,
+    {},
+  );
+  const alias = join(root, ".github/workflows/alias.yml");
+  await symlink(file, alias);
+  assert.deepEqual((await locate(alias)).structuredContent, {});
+  await rm(alias);
   const saveTool = tools.find((tool) => tool.name === "save_local_workflow");
   assert.equal(saveTool?.annotations?.destructiveHint, true);
 

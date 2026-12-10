@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getResourcePath } from "@openai/mcp-extensions";
 import { z } from "zod";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import {
@@ -181,6 +182,36 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
       } catch {
         return unavailable();
       }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "get_open_workflow_path",
+    {
+      ...options,
+      title: "Locate the host-selected workflow in the paired checkout",
+      inputSchema: z.strictObject({}),
+    },
+    async (_, { _meta }) => {
+      const opened = getResourcePath(_meta);
+      if (opened && isAbsolute(opened)) {
+        try {
+          const root = files.checkoutRoot();
+          for (const base of new Set([root, workspace])) {
+            const path = relative(base, opened).split(sep).join("/");
+            if (!localWorkflowPath.safeParse(path).success) continue;
+            const canonical = join(root, path);
+            if ((await realpath(opened)) === canonical) {
+              await files.read(path);
+              return { content: [], structuredContent: { path } };
+            }
+          }
+        } catch {
+          // The native resource can still be viewed without a paired workspace path.
+        }
+      }
+      return { content: [], structuredContent: {} };
     },
   );
 

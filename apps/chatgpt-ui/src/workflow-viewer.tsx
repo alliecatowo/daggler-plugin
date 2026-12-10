@@ -26,6 +26,10 @@ import {
   contextualPrompt,
   failureRepairPrompt,
   localWorkflowRepairPrompt,
+  selectedJobPrompt,
+  workflowDiagnosticContext,
+  workflowSelectionText,
+  workflowYamlSelectionContext,
 } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -68,7 +72,7 @@ import {
   WorkflowYamlEditor,
   type YamlEditorActions,
 } from "./workflow-yaml-editor";
-import type { SourceAnchor } from "./workflow-source-anchor";
+import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
 type View =
   | "graph"
@@ -92,7 +96,7 @@ type DocumentViewProps = {
   callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
-  shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
+  shareSelection: (text?: string, title?: string) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
@@ -166,6 +170,9 @@ function WorkflowContent({
   const anchor =
     sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
   const yamlActions = useRef<YamlEditorActions>(null);
+  const [yamlSelection, setYamlSelection] = useState<YamlTextSelection | null>(
+    null,
+  );
   const [reviewing, setReviewing] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
@@ -196,6 +203,9 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const jobPrompt = onAsk
+    ? selectedJobPrompt(document, selectedJob?.id ?? null)
+    : undefined;
   const selectedSource = useMemo(
     () =>
       view === "graph" && selectedJobId
@@ -271,9 +281,26 @@ function WorkflowContent({
     (view === "graph" || view === "fields") && !addingJob
       ? (selectedJob?.id ?? null)
       : null;
+  const diagnosticContext =
+    view === "source" || view === "validate"
+      ? workflowDiagnosticContext(diagnosed, anchor)
+      : undefined;
+  const highlighted =
+    view === "source" && yamlSelection
+      ? workflowYamlSelectionContext(diagnosed, yamlSelection)
+      : undefined;
+  const attachment =
+    highlighted?.text ??
+    diagnosticContext?.text ??
+    workflowSelectionText(document, contextJob);
+  const attachmentTitle = highlighted
+    ? "Daggler YAML selection"
+    : diagnosticContext
+      ? "Daggler workflow diagnostics"
+      : undefined;
   useEffect(() => {
-    shareSelection(document, contextJob);
-  }, [document, contextJob, shareSelection]);
+    shareSelection(attachment, attachmentTitle);
+  }, [attachment, attachmentTitle, shareSelection]);
 
   useLayoutEffect(() => {
     if (
@@ -568,6 +595,22 @@ function WorkflowContent({
               Add job
             </Button>
           )}
+          {onAsk && highlighted && (
+            <AskChatGPTAction
+              key={highlighted.prompt}
+              label="Ask about selection"
+              prompt={highlighted.prompt}
+              onAsk={onAsk}
+            />
+          )}
+          {onAsk && diagnosticContext && !highlighted && !localRepairPrompt && (
+            <AskChatGPTAction
+              key={diagnosticContext.prompt}
+              label="Ask about diagnostics"
+              prompt={diagnosticContext.prompt}
+              onAsk={onAsk}
+            />
+          )}
           <Button
             color="secondary"
             size="sm"
@@ -716,6 +759,7 @@ function WorkflowContent({
           visible={view === "source"}
           anchor={anchor}
           onEdit={onEditYaml}
+          onSelectionChange={setYamlSelection}
         />
       ) : (
         view === "source" && (
@@ -945,6 +989,14 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      {onAsk && jobPrompt && (
+                        <AskChatGPTAction
+                          key={jobPrompt}
+                          prompt={jobPrompt}
+                          onAsk={onAsk}
+                          label="Ask about this job"
+                        />
+                      )}
                       {selectedSource && (
                         <Button
                           size="xs"
@@ -1462,7 +1514,7 @@ export function WorkflowViewer() {
   }, [theme]);
 
   useEffect(() => {
-    if (!document) shareSelection(null, null);
+    if (!document) shareSelection();
   }, [document, shareSelection]);
 
   if (state.kind === "cancelled")
