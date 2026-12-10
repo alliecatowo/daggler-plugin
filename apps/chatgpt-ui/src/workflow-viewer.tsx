@@ -245,6 +245,7 @@ function WorkflowContent({
     !document.localOrigin?.ref &&
     document.sourceKind === "provided" &&
     !snapshot &&
+    !document.newFile &&
     document.path
       ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
         ? ".github/workflows/" + document.path
@@ -578,6 +579,11 @@ function WorkflowContent({
           </Button>
           <RunDestinations
             local={Boolean(localFile)}
+            localUnavailable={
+              document.newFile && environment?.localRun
+                ? "Create file before running locally"
+                : undefined
+            }
             cloud={Boolean(dispatch && cloudOrigin)}
             select={(destination) => {
               if (destination === "simulate") setSimulated(true);
@@ -1060,120 +1066,122 @@ function WorkflowContent({
                                     </div>
                                   )}
                                 </div>
-                                {sourceSpan && (
-                                  <Button
-                                    type="button"
-                                    size="xs"
-                                    color="secondary"
-                                    variant="ghost"
-                                    uniform
-                                    aria-label={`View YAML for step ${index + 1}: ${step.name}`}
-                                    onClick={() => openSourceAt(sourceSpan)}
-                                  >
-                                    <Code aria-hidden="true" />
-                                  </Button>
-                                )}
-                                {editable && selectedJob.steps.length > 1 && (
-                                  <div className="edit-actions">
+                                <div className="inspector-step-controls">
+                                  {sourceSpan && (
                                     <Button
+                                      type="button"
+                                      size="xs"
                                       color="secondary"
                                       variant="ghost"
-                                      size="xs"
                                       uniform
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        index === 0
-                                      }
-                                      data-step-move="up"
-                                      aria-label={`Move step ${index + 1} up: ${step.name}`}
-                                      onClick={(event) =>
-                                        void moveStep(
-                                          selectedJob.id,
-                                          index,
-                                          "up",
-                                          event.currentTarget,
-                                        )
-                                      }
+                                      aria-label={`View YAML for step ${index + 1}: ${step.name}`}
+                                      onClick={() => openSourceAt(sourceSpan)}
                                     >
-                                      <ArrowUpSm aria-hidden="true" />
+                                      <Code aria-hidden="true" />
                                     </Button>
-                                    <Button
-                                      color="secondary"
-                                      variant="ghost"
-                                      size="xs"
-                                      uniform
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        index === selectedJob.steps.length - 1
-                                      }
-                                      data-step-move="down"
-                                      aria-label={`Move step ${index + 1} down: ${step.name}`}
-                                      onClick={(event) =>
-                                        void moveStep(
-                                          selectedJob.id,
-                                          index,
-                                          "down",
-                                          event.currentTarget,
-                                        )
-                                      }
-                                    >
-                                      <ArrowDownSm aria-hidden="true" />
-                                    </Button>
-                                    <Button
-                                      color="secondary"
-                                      variant="ghost"
-                                      size="xs"
-                                      uniform
-                                      data-step-remove
-                                      aria-label={`Remove step ${index + 1}: ${step.name}`}
-                                      disabled={
-                                        movingStep ||
-                                        editingStep !== null ||
-                                        runnableSteps <=
-                                          Number(kind !== "unknown")
-                                      }
-                                      onClick={(event) =>
-                                        void updateSteps(
-                                          {
-                                            type: "step.remove",
-                                            jobId: selectedJob.id,
+                                  )}
+                                  {editable && selectedJob.steps.length > 1 && (
+                                    <div className="edit-actions">
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          index === 0
+                                        }
+                                        data-step-move="up"
+                                        aria-label={`Move step ${index + 1} up: ${step.name}`}
+                                        onClick={(event) =>
+                                          void moveStep(
+                                            selectedJob.id,
                                             index,
-                                          },
-                                          index,
-                                          Math.min(
+                                            "up",
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <ArrowUpSm aria-hidden="true" />
+                                      </Button>
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          index === selectedJob.steps.length - 1
+                                        }
+                                        data-step-move="down"
+                                        aria-label={`Move step ${index + 1} down: ${step.name}`}
+                                        onClick={(event) =>
+                                          void moveStep(
+                                            selectedJob.id,
                                             index,
-                                            selectedJob.steps.length - 2,
-                                          ),
-                                          event.currentTarget,
+                                            "down",
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <ArrowDownSm aria-hidden="true" />
+                                      </Button>
+                                      <Button
+                                        color="secondary"
+                                        variant="ghost"
+                                        size="xs"
+                                        uniform
+                                        data-step-remove
+                                        aria-label={`Remove step ${index + 1}: ${step.name}`}
+                                        disabled={
+                                          movingStep ||
+                                          editingStep !== null ||
+                                          runnableSteps <=
+                                            Number(kind !== "unknown")
+                                        }
+                                        onClick={(event) =>
+                                          void updateSteps(
+                                            {
+                                              type: "step.remove",
+                                              jobId: selectedJob.id,
+                                              index,
+                                            },
+                                            index,
+                                            Math.min(
+                                              index,
+                                              selectedJob.steps.length - 2,
+                                            ),
+                                            event.currentTarget,
+                                          )
+                                        }
+                                      >
+                                        <Trash aria-hidden="true" />
+                                      </Button>
+                                    </div>
+                                  )}
+                                  {editable && kind !== "unknown" ? (
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      aria-label={`Edit step ${index + 1}: ${step.name}`}
+                                      aria-expanded={editingStep === index}
+                                      data-step-edit
+                                      disabled={movingStep}
+                                      onClick={() =>
+                                        setEditingStep(
+                                          editingStep === index ? null : index,
                                         )
                                       }
                                     >
-                                      <Trash aria-hidden="true" />
+                                      Edit
                                     </Button>
-                                  </div>
-                                )}
-                                {editable && kind !== "unknown" ? (
-                                  <Button
-                                    color="secondary"
-                                    variant="ghost"
-                                    size="xs"
-                                    aria-label={`Edit step ${index + 1}: ${step.name}`}
-                                    aria-expanded={editingStep === index}
-                                    data-step-edit
-                                    disabled={movingStep}
-                                    onClick={() =>
-                                      setEditingStep(
-                                        editingStep === index ? null : index,
-                                      )
-                                    }
-                                  >
-                                    Edit
-                                  </Button>
-                                ) : (
-                                  <code>{kind}</code>
-                                )}
+                                  ) : (
+                                    <code>{kind}</code>
+                                  )}
+                                </div>
                               </div>
                               {advisories.map(
                                 (
