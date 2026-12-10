@@ -1323,6 +1323,12 @@ function WorkflowContent({
       <WorkflowDiagnostics
         document={diagnosed}
         reveal={view === "validate"}
+        runActionlint={
+          environment?.transport === "http" && environment.actionlint.available
+            ? lint.run
+            : undefined
+        }
+        lintPending={lint.pending}
         engineStatus={
           lint.pending
             ? "Checking with actionlint…"

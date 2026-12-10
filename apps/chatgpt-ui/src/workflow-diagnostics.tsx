@@ -136,12 +136,16 @@ export function WorkflowDiagnostics({
   onSourceLine,
   reveal,
   engineStatus,
+  runActionlint,
+  lintPending,
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
   onSourceLine: (anchor: SourceAnchor) => void;
   reveal: boolean;
   engineStatus?: string;
+  runActionlint?: () => void;
+  lintPending?: boolean;
 }) {
   const { diagnostics } = document.inspection;
   const counts = { error: 0, warning: 0, info: 0 };
@@ -168,6 +172,17 @@ export function WorkflowDiagnostics({
         )}
       </summary>
       <div className="diagnostic-tray-body">
+        {runActionlint && (
+          <Button
+            color="secondary"
+            variant="outline"
+            size="sm"
+            disabled={lintPending}
+            onClick={runActionlint}
+          >
+            Run actionlint
+          </Button>
+        )}
         {diagnostics.length ? (
           <ul>
             {diagnostics.map((diagnostic, index) => (
