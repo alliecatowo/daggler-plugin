@@ -790,7 +790,11 @@ export function useWorkflowHost() {
     void activeHost.current?.app.openLink({ url }).catch(() => {});
   }
 
-  function editYaml(documentId: string, source: string) {
+  const editYaml = useCallback(function (
+    documentId: string,
+    source: string,
+    fromChat?: { revision: number; source: string },
+  ) {
     setState((current) => {
       if (current.kind !== "ready") return current;
       const { document } = current;
@@ -799,7 +803,10 @@ export function useWorkflowHost() {
         document.sourceKind === "draft" ||
         isRepositorySnapshot(document) ||
         document.localOrigin?.ref ||
-        document.source === source
+        document.source === source ||
+        (fromChat &&
+          (document.revision !== fromChat.revision ||
+            document.source !== fromChat.source))
       )
         return current;
       return {
@@ -810,6 +817,7 @@ export function useWorkflowHost() {
           source,
           accepted: false,
           revision: document.revision + 1,
+          chatEditRevision: fromChat ? document.revision + 1 : undefined,
           inspection: inspectWorkflow(source),
           diff: createWorkflowDiff(
             document.base,
@@ -819,7 +827,7 @@ export function useWorkflowHost() {
         },
       };
     });
-  }
+  }, []);
 
   async function editWorkflow(
     document: WorkflowDocument,
@@ -1246,6 +1254,51 @@ export function useWorkflowHost() {
     return host.app.callServerTool({ name, arguments: args });
   }, []);
   const currentFile = state.kind === "ready" ? state.document : undefined;
+  const editor =
+    environment?.transport === "stdio" &&
+    currentFile?.sourceKind === "provided" &&
+    !currentFile.localOrigin?.ref &&
+    !isRepositorySnapshot(currentFile)
+      ? currentFile
+      : undefined;
+  const editorId = editor?.documentId;
+  const editorRevision = editor?.revision;
+  const editorSource = editor?.source;
+  useEffect(() => {
+    if (!editorId || editorRevision === undefined || editorSource === undefined)
+      return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function sync() {
+      try {
+        const result = await callWorkflowTool("sync_open_workflow", {
+          editorId,
+          revision: editorRevision,
+          source: editorSource,
+        });
+        const replacement = result._meta?.replacement;
+        if (
+          active &&
+          !editInFlight.current &&
+          typeof replacement === "string" &&
+          new TextEncoder().encode(replacement).byteLength <= maxWorkflowBytes
+        ) {
+          editYaml(editorId!, replacement, {
+            revision: editorRevision!,
+            source: editorSource!,
+          });
+        }
+      } catch {
+        // An older plugin may not offer chat edits to this editor.
+      }
+      if (active) timer = setTimeout(sync, 1250);
+    }
+    void sync();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [callWorkflowTool, editYaml, editorId, editorRevision, editorSource]);
   const pairedPath = currentFile?.hostFile?.uri.startsWith("paired:")
     ? currentFile.path
     : null;

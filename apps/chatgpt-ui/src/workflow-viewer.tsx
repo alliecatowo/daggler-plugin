@@ -863,6 +863,7 @@ function WorkflowContent({
             diagnostics={diagnostics}
             actions={yamlActions}
             revision={document.revision}
+            chatEditRevision={document.chatEditRevision}
             visible={view === "source"}
             anchor={anchor}
             onEdit={onEditYaml}

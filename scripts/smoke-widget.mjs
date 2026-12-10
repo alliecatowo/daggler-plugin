@@ -358,6 +358,16 @@ const hostHtml = `<!doctype html>
   let authorized = false;
   if (recoverGitHub) frame.src = "/widget?widgetState";
   if (query.has("diagnosticContext")) frame.src = "/widget?diagnosticContext";
+  if (query.has("chatBuffer")) frame.src = "/widget?chatBuffer";
+  let chatEdit;
+  window.queueChatBufferEdit = (before, after) => {
+    const sync = window.requests
+      .filter(({ method, params }) => method === "tools/call" && params.name === "sync_open_workflow")
+      .at(-1)?.params.arguments;
+    if (!sync || !sync.source.includes(before)) throw new Error("No matching editor");
+    chatEdit = { ...sync, replacement: sync.source.replace(before, after) };
+  };
+
   window.reloadAfterGitHubSignIn = () => {
     authorized = true;
     widget.location.reload();
@@ -511,6 +521,12 @@ const hostHtml = `<!doctype html>
         : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
       send({id, result: {content: [], structuredContent: result}});
     }
+    if (method === "tools/call" && params.name === "sync_open_workflow") {
+      const { source, revision, editorId } = params.arguments;
+      const matches = chatEdit && chatEdit.source === source &&
+        chatEdit.revision === revision && chatEdit.editorId === editorId;
+      send({id, result: {content: [], ...(matches && {_meta: {replacement: chatEdit.replacement}})}});
+    }
     if (method === "tools/call" && params.name === "get_workflow_environment") {
       send({id, result: {content: [], structuredContent: {
         transport: "http", localRun: false, githubAvailable: github,
@@ -600,7 +616,10 @@ const server = createServer((request, response) => {
   }
   let widgetSource =
     request.url === "/widget?widgetState" ? widgetWithState : widget;
-  if (request.url === "/widget?diagnosticContext") {
+  if (
+    request.url === "/widget?diagnosticContext" ||
+    request.url === "/widget?chatBuffer"
+  ) {
     widgetSource = widget.replace(
       "<head>",
       `<head><meta name="daggler-environment" content='{"transport":"stdio","localRun":true,"actionlint":{"available":true}}'>`,
@@ -1572,6 +1591,35 @@ try {
   );
   await lint.press("Escape");
   await noSelection();
+
+  await page.goto(`${url}/?mode=fullscreen&file&chatBuffer`);
+  await raw.waitFor();
+  await raw.fill(
+    example.source.replace("BUILD_LABEL: fixture", "BUILD_LABEL: unsaved"),
+  );
+  await page.waitForFunction(() =>
+    window.requests.some(
+      ({ method, params }) =>
+        method === "tools/call" &&
+        params.name === "sync_open_workflow" &&
+        params.arguments.source.includes("BUILD_LABEL: unsaved"),
+    ),
+  );
+  await page.evaluate(() =>
+    window.queueChatBufferEdit(
+      "BUILD_LABEL: unsaved",
+      "BUILD_LABEL: corrected",
+    ),
+  );
+  await raw.getByText("corrected", { exact: true }).waitFor();
+  assert.equal(
+    await page.evaluate(() =>
+      window.requests.some(({ method }) => method === "openai/resources/write"),
+    ),
+    false,
+  );
+  await raw.press("ControlOrMeta+z");
+  await raw.getByText("unsaved", { exact: true }).waitFor();
 
   // Lint the open host file's unsaved buffer. A quick fix is a single undoable
   // editor change and enters the same revision-guarded save path as typing.

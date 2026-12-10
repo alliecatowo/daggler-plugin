@@ -131,6 +131,7 @@ export function WorkflowYamlEditor({
   source,
   path,
   revision,
+  chatEditRevision,
   diagnostics,
   actions,
   visible,
@@ -141,6 +142,7 @@ export function WorkflowYamlEditor({
   source: string;
   path: string | null;
   revision: number;
+  chatEditRevision?: number;
   diagnostics: WorkflowDiagnostic[];
   actions: Ref<YamlEditorActions>;
   visible: boolean;
@@ -375,11 +377,22 @@ export function WorkflowYamlEditor({
     const view = editor.current;
     if (!view || text.current === source) return;
     text.current = source;
+    if (chatEditRevision === revision) {
+      view.dispatch({
+        changes: changedSpan(
+          view.state.doc.toString(),
+          view.state.toText(source).toString(),
+        ),
+        annotations: [fromWorkflow.of(true), isolateHistory.of("full")],
+      });
+      setFeedback("Chat edit applied to the open YAML.");
+      return;
+    }
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: source },
       annotations: [fromWorkflow.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [source]);
+  }, [source, revision, chatEditRevision]);
 
   useLayoutEffect(() => {
     const view = editor.current;

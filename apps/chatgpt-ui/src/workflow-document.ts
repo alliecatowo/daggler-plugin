@@ -21,6 +21,7 @@ export type WorkflowDocument = {
   path: string | null;
   base: string;
   baseRevision: number;
+  chatEditRevision?: number;
   accepted?: boolean;
   source: string;
   revision: number;
