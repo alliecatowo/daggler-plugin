@@ -275,6 +275,13 @@ export class WorkflowDraftStore {
           message: "This revision matches its base.",
         } as const;
       if (decision === "discard") {
+        if (row.accepted)
+          return {
+            ok: false,
+            code: "REVISION_CONFLICT",
+            message:
+              "This draft revision was already accepted. Refresh the diff to see its current review status.",
+          } as const;
         return {
           ok: true,
           row: this.appendRevision(row, row.revision + 1, row.base),
