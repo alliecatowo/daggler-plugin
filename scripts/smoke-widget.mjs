@@ -872,6 +872,12 @@ try {
 
   const accept = draftReview.getByRole("button", { name: "Accept draft" });
   await page.evaluate(() => window.rejectNextDraftReview());
+  const warning = page.waitForEvent(
+    "console",
+    (message) =>
+      message.type() === "warning" &&
+      message.text().startsWith("Daggler draft review bridge rejected"),
+  );
   await accept.press("Enter");
   const bridgeError = app
     .getByRole("alert")
@@ -885,6 +891,12 @@ try {
       )?.params._meta?.["daggler/reviewTrace"],
   );
   assert.match(traceId, /^[0-9a-f-]{36}$/);
+  const warningMessage = await warning;
+  assert.equal(warningMessage.args().length, 1);
+  assert.equal(
+    warningMessage.text(),
+    `Daggler draft review bridge rejected. Review reference ${traceId}. RPC code -32601.`,
+  );
   assert.ok((await bridgeError.innerText()).includes(traceId));
   assert.ok(
     !(await bridgeError.innerText()).includes("Internal host diagnostic"),
