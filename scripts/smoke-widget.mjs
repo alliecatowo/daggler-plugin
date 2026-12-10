@@ -143,11 +143,34 @@ const publishReceipt = {
   },
 };
 
+const recoveryRun = {
+  id: 718,
+  name: "Recover after sign-in",
+  status: "completed",
+  conclusion: "success",
+  attempt: 3,
+  headSha: "d".repeat(40),
+  branch: "main",
+  startedAt: "2026-12-10T00:00:00.000Z",
+  updatedAt: "2026-12-10T00:01:00.000Z",
+  url: "https://github.com/Acme/pipeline/actions/runs/718/attempts/3",
+};
+const widgetWithState = widget.replace(
+  "<head>",
+  `<head><script>
+    window.openai = {
+      get widgetState() { return parent.testWidgetState; },
+      setWidgetState(state) { parent.testWidgetState = state; }
+    };
+  </script>`,
+);
+
 const hostHtml = `<!doctype html>
 <title>Local MCP Apps test host</title>
 <iframe src="/widget" title="Daggler widget" style="width:100%;height:720px;border:0"></iframe>
 <script>
-  const widget = document.querySelector("iframe").contentWindow;
+  const frame = document.querySelector("iframe");
+  const widget = frame.contentWindow;
   const send = (message) => widget.postMessage({jsonrpc: "2.0", ...message}, location.origin);
   const notify = (method, params) => send({method, params});
   const query = new URLSearchParams(location.search);
@@ -162,6 +185,13 @@ const hostHtml = `<!doctype html>
   let rejectDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   const github = query.has("github");
+  const recoverGitHub = query.has("recoverGitHub");
+  let authorized = false;
+  if (recoverGitHub) frame.src = "/widget?widgetState";
+  window.reloadAfterGitHubSignIn = () => {
+    authorized = true;
+    widget.location.reload();
+  };
   const failDefault = query.has("failDefault");
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
@@ -305,7 +335,23 @@ const hostHtml = `<!doctype html>
       send({id, result: {content: [], structuredContent: {
         kind: "github-runs", evidence: "github-actions",
         repository: {owner: params.arguments.owner, name: params.arguments.repo},
-        runs: [], total: 0, page: 1
+        runs: recoverGitHub ? [${JSON.stringify(recoveryRun)}] : [],
+        total: recoverGitHub ? 1 : 0, page: 1
+      }}});
+    }
+    if (recoverGitHub && method === "tools/call" && params.name === "get_workflow_run") {
+      if (!authorized) {
+        send({id, result: {
+          isError: true,
+          content: [{type: "text", text: "Connect GitHub to inspect this run."}],
+          _meta: {"mcp/www_authenticate": ['Bearer error="insufficient_scope", error_description="Connect GitHub"']}
+        }});
+        return;
+      }
+      send({id, result: {content: [], structuredContent: {
+        kind: "github-run", evidence: "github-actions",
+        repository: {owner: "Acme", name: "pipeline"},
+        run: ${JSON.stringify(recoveryRun)}, jobs: [], jobsTruncated: false
       }}});
     }
   });
@@ -317,9 +363,11 @@ const server = createServer((request, response) => {
     response.writeHead(404).end();
     return;
   }
+  const widgetSource =
+    request.url === "/widget?widgetState" ? widgetWithState : widget;
   response
     .writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-    .end(path === "/widget" ? widget : hostHtml);
+    .end(path === "/widget" ? widgetSource : hostHtml);
 });
 
 server.listen(0, "127.0.0.1");
@@ -564,6 +612,72 @@ try {
     requestDefault,
     openDefault,
     openOther,
+  ]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&recoverGitHub`);
+  await browseGitHub.click();
+  await app.getByRole("button", { name: "Inspect", exact: true }).click();
+  const exactRead = {
+    name: "get_workflow_run",
+    arguments: {
+      owner: "Acme",
+      repo: "pipeline",
+      runId: recoveryRun.id,
+      attempt: recoveryRun.attempt,
+    },
+  };
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Connect GitHub to inspect this run." })
+    .waitFor();
+  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+    privateContent: { pendingGitHubRead: exactRead },
+  });
+  await page.evaluate(() => window.reloadAfterGitHubSignIn());
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Retry your previous GitHub read" })
+    .waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    openDefault,
+    exactRead,
+  ]);
+  await app.getByRole("button", { name: "View example", exact: true }).click();
+  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await app.getByRole("button", { name: "Retry GitHub read" }).click();
+  await app
+    .getByRole("region", { name: "Run details" })
+    .getByText("Run 718 · Attempt 3", { exact: true })
+    .waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    openDefault,
+    exactRead,
+    exactRead,
+  ]);
+  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+    privateContent: {},
+  });
+  await page.evaluate(() => {
+    window.testWidgetState = {
+      privateContent: {
+        pendingGitHubRead: { name: "confirm_run_action", arguments: {} },
+      },
+    };
+    window.reloadAfterGitHubSignIn();
+  });
+  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  assert.equal(
+    await app.getByRole("button", { name: "Retry GitHub read" }).count(),
+    0,
+  );
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    openDefault,
+    exactRead,
+    exactRead,
   ]);
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);

@@ -22,6 +22,12 @@ import {
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  githubReadRequestSchema,
+  readPendingGitHubRead,
+  savePendingGitHubRead,
+  type GitHubReadRequest,
+} from "./github-read-recovery";
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
@@ -49,28 +55,15 @@ function initialTheme(): Theme {
   return "dark";
 }
 
-type GitHubRequest = {
-  name: string;
-  arguments: Record<string, unknown>;
-};
-
-const retryableGitHubReads = new Set([
-  "list_repositories",
-  "list_workflow_runs",
-  "get_workflow_run",
-  "get_failed_job_log",
-  "open_run_workflow",
-]);
-
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView; defaultRepositoryUnavailable?: boolean }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "publish"; view: PublishView }
-  | { kind: "error"; message: string; retry?: GitHubRequest };
+  | { kind: "error"; message: string; retry?: GitHubReadRequest };
 
-function deepLinkTool(path: string): GitHubRequest | undefined {
+function deepLinkTool(path: string): GitHubReadRequest | undefined {
   const match =
     /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
       path,
@@ -102,15 +95,14 @@ function deepLinkTool(path: string): GitHubRequest | undefined {
 
 function toolView(
   result: CallToolResult,
-  request?: GitHubRequest,
+  retry?: GitHubReadRequest,
 ): ViewerState {
   if (result.isError) {
     const message = result.content.find((entry) => entry.type === "text");
     return {
       kind: "error",
       message: message?.text ?? "GitHub could not complete the request.",
-      retry:
-        request && retryableGitHubReads.has(request.name) ? request : undefined,
+      retry,
     };
   }
   const github = githubViewSchema.safeParse(result.structuredContent);
@@ -200,6 +192,7 @@ export function useWorkflowHost() {
     let disposed = false;
     let fileEntrypoint = false;
     let activeLink: string | undefined;
+    let interruptedRead = readPendingGitHubRead();
 
     const applyHostContext = (context?: McpUiHostContext) => {
       if (context?.theme) {
@@ -223,9 +216,10 @@ export function useWorkflowHost() {
       activeLink = home ? undefined : link;
       const id = ++requestId.current;
       history.current = [];
+      const linkedRead = home ? undefined : deepLinkTool(link);
       const tool = home
         ? { name: "open_example_workflow", arguments: {} }
-        : deepLinkTool(link);
+        : linkedRead;
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
         return;
@@ -234,7 +228,7 @@ export function useWorkflowHost() {
       try {
         const result = await app.callServerTool(tool);
         if (!disposed && id === requestId.current)
-          setState(toolView(result, tool));
+          setState(toolView(result, linkedRead));
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
@@ -242,7 +236,7 @@ export function useWorkflowHost() {
             message: home
               ? "The example workflow could not be loaded."
               : "The linked GitHub view could not be loaded.",
-            retry: home ? undefined : tool,
+            retry: linkedRead,
           });
         }
       }
@@ -316,7 +310,24 @@ export function useWorkflowHost() {
       try {
         history.current = [];
         setInlineDetails(false);
-        setState(toolView(result));
+        const next = toolView(result);
+        const retry = interruptedRead;
+        interruptedRead = undefined;
+        if (
+          retry &&
+          (next.kind === "error" ||
+            next.kind === "github" ||
+            (next.kind === "ready" && next.document.sourceKind === "example"))
+        ) {
+          setState({
+            kind: "error",
+            message:
+              "Retry your previous GitHub read to check the current connection.",
+            retry,
+          });
+        } else {
+          setState(next);
+        }
       } catch {
         setState({
           kind: "error",
@@ -429,13 +440,16 @@ export function useWorkflowHost() {
     const host = activeHost.current;
     if (!host) return;
     const tool = { name, arguments: args };
+    const parsed = githubReadRequestSchema.safeParse(tool);
+    const retry = parsed.success ? parsed.data : undefined;
     const id = ++requestId.current;
     if (retainPrevious) history.current.push(state);
+    savePendingGitHubRead(retry);
     setState({ kind: "loading" });
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;
-      let next = toolView(result, tool);
+      let next = toolView(result, retry);
       if (
         tool.name === "list_repositories" &&
         tool.arguments.includeDefault === true &&
@@ -457,13 +471,14 @@ export function useWorkflowHost() {
             ? runs
             : { ...next, defaultRepositoryUnavailable: true };
       }
+      if (retry && next.kind !== "error") savePendingGitHubRead(undefined);
       setState(next);
     } catch {
       if (id === requestId.current) {
         setState({
           kind: "error",
           message: "The GitHub request could not be completed.",
-          retry: retryableGitHubReads.has(tool.name) ? tool : undefined,
+          retry,
         });
       }
     }
