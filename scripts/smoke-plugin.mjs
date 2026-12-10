@@ -18,11 +18,19 @@ try {
   const { tools } = await client.listTools({}, options);
   const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
   assert.ok(workspace, "Workspace tool was not registered");
-  assert.ok(!tools.some(({ name }) => name === "open_example_workflow"));
+  const compatibility = tools.find(
+    ({ name }) => name === "open_example_workflow",
+  );
+  assert.ok(compatibility, "Workspace compatibility alias was not registered");
   assert.equal(workspace.annotations?.readOnlyHint, true);
 
   const uri = workspace._meta?.ui?.resourceUri;
   assert.equal(typeof uri, "string", "Workspace tool has no MCP Apps resource");
+  assert.deepEqual(compatibility._meta?.ui, {
+    resourceUri: uri,
+    visibility: ["app"],
+  });
+  assert.equal(compatibility._meta?.["openai/ui"], undefined);
   const { resources } = await client.listResources({}, options);
   assert.ok(resources.some((resource) => resource.uri === uri));
   const { contents } = await client.readResource({ uri }, options);
@@ -36,6 +44,12 @@ try {
   );
   assert.equal(result.isError, undefined);
   assert.deepEqual(result.structuredContent, { kind: "workspace-home" });
+  const legacyResult = await client.callTool(
+    { name: compatibility.name },
+    undefined,
+    options,
+  );
+  assert.deepEqual(legacyResult, result);
   console.log(
     "Packaged MCP server exposes the workspace tool and its HTML resource.",
   );
