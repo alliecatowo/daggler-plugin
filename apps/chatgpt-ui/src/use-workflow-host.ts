@@ -38,6 +38,7 @@ import {
 } from "./workflow-lint";
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
+import { validWorkflowPath } from "./chat-follow-up";
 import {
   inspectDocument,
   isRepositorySnapshot,
@@ -231,7 +232,7 @@ export function useWorkflowHost() {
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
     null,
   );
-  const previouslySharedSelection = useRef(false);
+  const previouslySharedSelection = useRef<string | undefined>(undefined);
   const history = useRef<ViewerState[]>([]);
   const editInFlight = useRef(false);
   const fileWrites = useRef(0);
@@ -397,7 +398,37 @@ export function useWorkflowHost() {
         const doc = inspectDocument("provided", name, version.source);
         doc.initialView = "source";
         doc.hostFile = writableFile(version);
+        const label = (name.split(/[\\/]/).at(-1) ?? "").slice(0, 255);
+        doc.hostWorkflow = { label };
         setState({ kind: "ready", document: doc });
+        if (resourceEnvironment.current?.transport !== "http") {
+          void app
+            .callServerTool({ name: "get_open_workflow_path", arguments: {} })
+            .then((result) => {
+              const path = result.structuredContent?.path;
+              if (
+                disposed ||
+                id !== requestId.current ||
+                result.isError ||
+                !validWorkflowPath(path) ||
+                path.split("/").at(-1) !== label
+              )
+                return;
+              setState((current) =>
+                current.kind === "ready" &&
+                current.document.documentId === doc.documentId
+                  ? {
+                      kind: "ready",
+                      document: {
+                        ...current.document,
+                        hostWorkflow: { label, workspacePath: path },
+                      },
+                    }
+                  : current,
+              );
+            })
+            .catch(() => {});
+        }
         let active = true;
         let sequence = 0;
         const remove = resources.addUpdateHandler(async (notification) => {
@@ -1151,30 +1182,27 @@ export function useWorkflowHost() {
   }
 
   const shareSelection = useCallback(function (
-    document: WorkflowDocument | null,
-    jobId: string | null,
+    text?: string,
+    title = "Daggler job selection",
   ) {
     const host = activeHost.current;
-    if (!host) return;
-    const job =
-      document?.sourceKind === "example" || document?.sourceKind === "draft"
-        ? document.inspection.jobs.find(({ id }) => id === jobId)
-        : undefined;
-    if (!job && !previouslySharedSelection.current) return;
-
-    previouslySharedSelection.current = Boolean(job);
-    const content =
-      job && document
-        ? [
-            {
-              type: "text" as const,
-              text:
-                document.sourceKind === "draft"
-                  ? `Daggler private draft ${document.documentId} at revision ${document.revision}. Selected job ID: ${job.id}.`
-                  : `Daggler selection in ${document.path ?? "the opened workflow"}: job "${job.id}" (${job.name}).`,
-            },
-          ]
-        : [];
+    if (
+      !host ||
+      (!host.extensions.modelContext &&
+        !host.app.getHostCapabilities()?.updateModelContext?.text)
+    )
+      return;
+    if (previouslySharedSelection.current === text) return;
+    previouslySharedSelection.current = text;
+    const content = text
+      ? [
+          {
+            type: "text" as const,
+            text,
+            _meta: { "openai/title": title },
+          },
+        ]
+      : [];
     const request = host.extensions.modelContext
       ? host.extensions.modelContext.update({ content })
       : host.app.updateModelContext({ content });

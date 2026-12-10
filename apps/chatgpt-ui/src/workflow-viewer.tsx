@@ -26,6 +26,9 @@ import {
   contextualPrompt,
   failureRepairPrompt,
   localWorkflowRepairPrompt,
+  selectedJobPrompt,
+  workflowDiagnosticContext,
+  workflowSelectionText,
 } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -92,7 +95,7 @@ type DocumentViewProps = {
   callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
-  shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
+  shareSelection: (text?: string, title?: string) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
@@ -196,6 +199,9 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const jobPrompt = onAsk
+    ? selectedJobPrompt(document, selectedJob?.id ?? null)
+    : undefined;
   const selectedSource = useMemo(
     () =>
       view === "graph" && selectedJobId
@@ -270,9 +276,18 @@ function WorkflowContent({
     (view === "graph" || view === "fields") && !addingJob
       ? (selectedJob?.id ?? null)
       : null;
+  const diagnosticContext =
+    view === "source" || view === "validate"
+      ? workflowDiagnosticContext(diagnosed, anchor)
+      : undefined;
+  const attachment =
+    diagnosticContext?.text ?? workflowSelectionText(document, contextJob);
+  const attachmentTitle = diagnosticContext
+    ? "Daggler workflow diagnostics"
+    : undefined;
   useEffect(() => {
-    shareSelection(document, contextJob);
-  }, [document, contextJob, shareSelection]);
+    shareSelection(attachment, attachmentTitle);
+  }, [attachment, attachmentTitle, shareSelection]);
 
   useLayoutEffect(() => {
     if (
@@ -566,6 +581,14 @@ function WorkflowContent({
             >
               Add job
             </Button>
+          )}
+          {onAsk && diagnosticContext && !localRepairPrompt && (
+            <AskChatGPTAction
+              key={diagnosticContext.prompt}
+              label="Ask about diagnostics"
+              prompt={diagnosticContext.prompt}
+              onAsk={onAsk}
+            />
           )}
           <Button
             color="secondary"
@@ -939,6 +962,14 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      {onAsk && jobPrompt && (
+                        <AskChatGPTAction
+                          key={jobPrompt}
+                          prompt={jobPrompt}
+                          onAsk={onAsk}
+                          label="Ask about this job"
+                        />
+                      )}
                       {selectedSource && (
                         <Button
                           size="xs"
@@ -1454,7 +1485,7 @@ export function WorkflowViewer() {
   }, [theme]);
 
   useEffect(() => {
-    if (!document) shareSelection(null, null);
+    if (!document) shareSelection();
   }, [document, shareSelection]);
 
   if (state.kind === "cancelled")
