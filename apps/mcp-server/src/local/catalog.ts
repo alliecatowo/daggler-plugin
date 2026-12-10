@@ -269,4 +269,5 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
       }
     },
   );
+  return files;
 }

@@ -429,13 +429,51 @@ try {
     exact: true,
   });
   assert.equal(await edge.count(), 0);
-  await writeFile(
-    workingFile,
-    broken.replace("needs: missing", "needs: check"),
-  );
+  const snapshot = await client.callTool({
+    name: "inspect_local_workflow",
+    arguments: { path },
+  });
+  assert.equal(snapshot.isError, undefined);
+  const edit = await client.callTool({
+    name: "edit_local_workflow",
+    arguments: {
+      path,
+      expectedVersion: snapshot.structuredContent.version,
+      commands: [
+        { type: "job.removeNeed", jobId: "report", need: "missing" },
+        { type: "job.addNeed", jobId: "report", need: "check" },
+      ],
+    },
+  });
+  assert.equal(edit.isError, undefined);
+  assert.equal(edit.structuredContent.changed, true);
   await fix.waitFor({ state: "hidden" });
   await edge.waitFor({ state: "visible" });
   assert.ok(calls.includes("read_local_workflow"));
+
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  await editor.waitFor();
+  const diskSource = await readFile(workingFile, "utf8");
+  const buffer = diskSource.replace("echo report", "echo unsaved browser edit");
+  await editor.fill(buffer);
+  const nextEdit = await client.callTool({
+    name: "edit_local_workflow",
+    arguments: {
+      path,
+      expectedVersion: edit.structuredContent.version,
+      commands: [
+        { type: "job.setRunner", jobId: "report", runsOn: "ubuntu-24.04" },
+      ],
+    },
+  });
+  assert.equal(nextEdit.isError, undefined);
+  const conflict = app.getByRole("region", { name: "External file change" });
+  await conflict.getByLabel("Latest file to current buffer").waitFor();
+  assert.match(await editor.textContent(), /unsaved browser edit/);
+  assert.doesNotMatch(await editor.textContent(), /ubuntu-24.04/);
+  assert.match(await readFile(workingFile, "utf8"), /ubuntu-24.04/);
+  await conflict.getByRole("button", { name: "Use latest file" }).click();
+  await conflict.waitFor({ state: "hidden" });
 
   const picker = app.locator(".local-file-picker");
   await picker.locator("summary").click();
