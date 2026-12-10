@@ -191,15 +191,20 @@ export function useWorkflowHost() {
 
     async function followDeepLink() {
       const link = extensions.deepLink.getCurrent()?.url;
-      if (!link || link === activeLink || disposed) return;
-      activeLink = link;
-      const tool = deepLinkTool(link);
+      if (disposed || fileEntrypoint || !link || link === activeLink) return;
+      const home = link === "/";
+      // A default entrypoint already receives its tool result from the host.
+      if (home && !activeLink) return;
+      activeLink = home ? undefined : link;
+      const id = ++requestId.current;
+      history.current = [];
+      const tool = home
+        ? { name: "open_example_workflow", arguments: {} }
+        : deepLinkTool(link);
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
         return;
       }
-      const id = ++requestId.current;
-      history.current = [];
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
@@ -209,8 +214,10 @@ export function useWorkflowHost() {
         if (!disposed && id === requestId.current) {
           setState({
             kind: "error",
-            message: "The linked GitHub view could not be loaded.",
-            retry: tool,
+            message: home
+              ? "The example workflow could not be loaded."
+              : "The linked GitHub view could not be loaded.",
+            retry: home ? undefined : tool,
           });
         }
       }

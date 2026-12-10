@@ -89,6 +89,7 @@ const hostHtml = `<!doctype html>
   const notify = (method, params) => send({method, params});
   const query = new URLSearchParams(location.search);
   const mode = query.get("mode") || "inline";
+  const appPath = query.get("path");
   const openFile = query.has("file");
   const openDraft = query.has("draft");
   const draftResults = ${JSON.stringify(draftResults)};
@@ -114,6 +115,9 @@ const hostHtml = `<!doctype html>
   window.setDisplayMode = (displayMode) => {
     notify("ui/notifications/host-context-changed", {displayMode});
   };
+  window.openAppPath = (url) => {
+    notify("ui/notifications/host-context-changed", {"openai/deepLink": {url}});
+  };
   window.addEventListener("message", (event) => {
     if (event.source !== widget || event.origin !== location.origin) return;
     const { id, method, params } = event.data;
@@ -130,6 +134,7 @@ const hostHtml = `<!doctype html>
         hostContext: {
           theme: openDraft ? "light" : "dark",
           displayMode: mode,
+          ...(appPath !== null && {"openai/deepLink": {url: appPath}}),
           availableDisplayModes: ["inline", "fullscreen"]
         }
       }});
@@ -185,6 +190,9 @@ const hostHtml = `<!doctype html>
     }
     if (method === "tools/call" && params.name === "confirm_run_action") {
       send({id, result: ${JSON.stringify(receipt)}});
+    }
+    if (method === "tools/call" && params.name === "open_example_workflow") {
+      send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -434,7 +442,36 @@ try {
     openOther,
   ]);
 
-  await page.goto(`${url}/?mode=fullscreen&file&crlf`);
+  await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
+  const exampleHeading = app.getByRole("heading", {
+    name: "Pull request checks",
+  });
+  await exampleHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), []);
+  await page.reload();
+  await exampleHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), []);
+
+  await page.evaluate(() => window.openAppPath("/unknown"));
+  await app
+    .getByRole("alert")
+    .getByText("This Daggler link is invalid.")
+    .waitFor();
+  await app.getByRole("button", { name: "View example" }).click();
+  await exampleHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), []);
+
+  await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [openOther]);
+  await page.evaluate(() => window.openAppPath("/"));
+  await exampleHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    openOther,
+    { name: "open_example_workflow", arguments: {} },
+  ]);
+
+  await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
@@ -674,7 +711,7 @@ try {
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views, repository navigation, workflow edits, dark mode preferences, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
+    "Verified native result views and entrypoints, repository navigation, workflow edits, dark mode preferences, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
