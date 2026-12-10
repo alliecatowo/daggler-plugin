@@ -582,7 +582,7 @@ export function useWorkflowHost() {
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,
     askChatGPT: canAsk ? askChatGPT : undefined,
-    openLocalFile,
+    openLocalFile: embedded ? undefined : openLocalFile,
     openExample,
     shareSelection,
     editWorkflow,
