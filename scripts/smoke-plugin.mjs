@@ -20,13 +20,41 @@ try {
   assert.ok(example, "Example tool was not registered");
   assert.equal(example.annotations?.readOnlyHint, true);
 
-  const uri = example._meta?.ui?.resourceUri;
-  assert.equal(typeof uri, "string", "Example tool has no MCP Apps resource");
+  assert.deepEqual(example._meta?.["openai/ui"]?.entrypoints ?? [], []);
+  const workspace = tools.find(
+    ({ name }) => name === "open_workflow_workspace",
+  );
+  assert.ok(workspace, "Workspace tool was not registered");
+  assert.equal(workspace.title, "Daggler");
+  const entry = workspace._meta?.["openai/ui"];
+  assert.equal(entry?.preferredModelDisplayMode, "fullscreen");
+  assert.deepEqual(
+    entry?.entrypoints?.map(({ type }) => type),
+    ["global", "thread"],
+  );
+  assert.equal(entry.entrypoints[0].quickAction?.title, "New workflow");
+  assert.deepEqual(entry.entrypoints[0].quickAction?.target, {
+    type: "tool",
+    name: "open_workflow_builder",
+    arguments: {},
+  });
+
+  const uri = workspace._meta?.ui?.resourceUri;
+  assert.equal(typeof uri, "string", "Workspace tool has no MCP Apps resource");
+  assert.equal(example._meta?.ui?.resourceUri, uri);
   const { resources } = await client.listResources({}, options);
   assert.ok(resources.some((resource) => resource.uri === uri));
   const { contents } = await client.readResource({ uri }, options);
   assert.match(contents[0]?.mimeType, /^text\/html/);
   assert.match(contents[0]?.text, /<html[ >]/);
+
+  const home = await client.callTool(
+    { name: workspace.name },
+    undefined,
+    options,
+  );
+  assert.equal(home.isError, undefined);
+  assert.equal(home.structuredContent?.kind, "workflow-workspace");
 
   const result = await client.callTool(
     { name: example.name },
@@ -36,7 +64,7 @@ try {
   assert.equal(result.isError, undefined);
   assert.ok(result.structuredContent, "Example returned no UI data");
   console.log(
-    "Packaged MCP server exposes the example tool and its HTML resource.",
+    "Packaged MCP server exposes Daggler workspace entrypoints, its New workflow shortcut, and the separate example.",
   );
 } finally {
   await client.close();

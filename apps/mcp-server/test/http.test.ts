@@ -22,7 +22,7 @@ async function serve(options?: Parameters<typeof createHttpServer>[0]) {
   return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
-test("MCP exposes the example throughout the tool and UI resource flow", async (t) => {
+test("MCP exposes the workspace entrypoints and a separate example tool and UI resource flow", async (t) => {
   const { server, baseUrl } = await serve();
   t.after(() => {
     server.close();
@@ -38,12 +38,30 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   assert(example);
   assert.equal(example.annotations?.readOnlyHint, true);
   assert.deepEqual(example._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
-  assert.deepEqual(example._meta?.["openai/ui"], {
+  const exampleMetadata = example._meta?.["openai/ui"] as
+    { entrypoints?: unknown[] } | undefined;
+  assert.deepEqual(exampleMetadata?.entrypoints ?? [], []);
+  const workspace = tools.find(
+    (tool) => tool.name === "open_workflow_workspace",
+  );
+  assert(workspace);
+  assert.equal(workspace.title, "Daggler");
+  assert.equal(workspace.annotations?.readOnlyHint, true);
+  assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
+  assert.deepEqual(workspace._meta?.["openai/ui"], {
+    preferredModelDisplayMode: "fullscreen",
     entrypoints: [
       { type: "global", quickAction: newWorkflowShortcut },
       { type: "thread" },
     ],
   });
+
+  const workspaceResult = await client.callTool({
+    name: workspace.name,
+    arguments: {},
+  });
+  assert.notEqual(workspaceResult.isError, true);
+  assert.equal(workspaceResult.structuredContent?.kind, "workflow-workspace");
 
   const exampleResult = await client.callTool({
     name: example.name,

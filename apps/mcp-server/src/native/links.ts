@@ -105,7 +105,7 @@ export function parseReference(uri: URL): ReferenceTarget | undefined {
 
 export function hostedApplication(
   pluginId?: string,
-  entrypointTool = "open_example_workflow",
+  entrypointTool = "open_workflow_workspace",
 ) {
   if (pluginId === undefined) return undefined;
   return z

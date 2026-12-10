@@ -491,6 +491,9 @@ const hostHtml = `<!doctype html>
         : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
       send({id, result: {content: [], structuredContent: result}});
     }
+    if (method === "tools/call" && params.name === "open_workflow_workspace") {
+      send({ id, result: { content: [], structuredContent: { kind: "workflow-workspace" }, _meta: { githubAvailable: true } } });
+    }
     if (method === "tools/call" && params.name === "open_example_workflow") {
       send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
     }
@@ -980,10 +983,10 @@ try {
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [linkedOther]);
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
+  await app.getByRole("heading", { name: "Daggler", exact: true }).waitFor();
   assert.deepEqual(await githubToolCalls(), [
     linkedOther,
-    { name: "open_example_workflow", arguments: {} },
+    { name: "open_workflow_workspace", arguments: {} },
   ]);
 
   // A delayed repository result must not overwrite a newer navigation.
@@ -992,7 +995,11 @@ try {
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await page.waitForFunction(() => typeof window.releaseRuns === "function");
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
+  const workspaceHeading = app.getByRole("heading", {
+    name: "Daggler",
+    exact: true,
+  });
+  await workspaceHeading.waitFor();
   await page.evaluate(() => window.releaseRuns());
   await app
     .locator("body")
@@ -1002,7 +1009,7 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         ),
     );
-  assert.ok(await exampleHeading.isVisible());
+  assert.ok(await workspaceHeading.isVisible());
   assert.equal(await otherRuns.count(), 0);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);

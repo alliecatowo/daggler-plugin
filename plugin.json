@@ -17,7 +17,7 @@
         "developerName": "Allie and Skye",
         "category": "Developer Tools",
         "capabilities": ["Interactive"],
-        "defaultPrompt": "Open the example workflow in Daggler."
+        "defaultPrompt": "Open Daggler to browse or create a workflow."
       }
     }
   }

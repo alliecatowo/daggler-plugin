@@ -133,6 +133,36 @@ export function createMcpServer({
 
   registerAppTool(
     server,
+    "open_workflow_workspace",
+    {
+      title: "Daggler",
+      description:
+        "Open Daggler to browse workflows, choose a local YAML file, or start a new workflow.",
+      inputSchema: z.object({}),
+      annotations: readOnly,
+      _meta: {
+        ui: { resourceUri: WORKFLOW_RESOURCE_URI },
+        "openai/ui": OpenAIUiToolMetadataSchema.parse({
+          preferredModelDisplayMode: "fullscreen",
+          entrypoints: [
+            { type: "global", quickAction: newWorkflowShortcut },
+            { type: "thread" },
+          ],
+        }),
+      },
+    },
+    async () => ({
+      content: [{ type: "text", text: "Opened Daggler." }],
+      structuredContent: { kind: "workflow-workspace" },
+      _meta: {
+        githubAvailable: Boolean(auth),
+        privateDraftsAvailable: Boolean(drafts),
+      },
+    }),
+  );
+
+  registerAppTool(
+    server,
     "open_example_workflow",
     {
       title: "Open example workflow",
@@ -148,12 +178,6 @@ export function createMcpServer({
       annotations: readOnly,
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
-        "openai/ui": OpenAIUiToolMetadataSchema.parse({
-          entrypoints: [
-            { type: "global", quickAction: newWorkflowShortcut },
-            { type: "thread" },
-          ],
-        }),
       },
     },
     async () => ({

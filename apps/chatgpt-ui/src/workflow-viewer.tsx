@@ -174,7 +174,8 @@ function WorkflowContent({
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
-  const snapshot = isRepositorySnapshot(document);
+  const snapshot =
+    isRepositorySnapshot(document) || Boolean(document.localOrigin?.ref);
   const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
@@ -1289,6 +1290,7 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
+  const workspace = state.kind === "workspace" ? state : undefined;
   const retry = state.kind === "error" ? state.retry : undefined;
   const origin =
     document?.githubSnapshot?.origin ??
@@ -1365,6 +1367,7 @@ export function WorkflowViewer() {
     );
   if (
     showInlineCard &&
+    state.kind !== "workspace" &&
     !document?.builder &&
     document?.initialView !== "source" &&
     state.kind !== "run-action" &&
@@ -1395,15 +1398,17 @@ export function WorkflowViewer() {
           </div>
           <div>
             <h1>
-              {github?.kind === "github-repositories"
-                ? "GitHub repositories"
-                : github
-                  ? `${github.repository.owner}/${github.repository.name}`
-                  : runAction
-                    ? `${runAction.target.owner}/${runAction.target.repo}`
-                    : document?.path?.split("/").pop() ||
-                      document?.inspection.name ||
-                      "Workflow"}
+              {workspace
+                ? "Daggler"
+                : github?.kind === "github-repositories"
+                  ? "GitHub repositories"
+                  : github
+                    ? `${github.repository.owner}/${github.repository.name}`
+                    : runAction
+                      ? `${runAction.target.owner}/${runAction.target.repo}`
+                      : document?.path?.split("/").pop() ||
+                        document?.inspection.name ||
+                        "Workflow"}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -1441,13 +1446,13 @@ export function WorkflowViewer() {
               openTool={openGitHubTool}
             />
           )}
-          {document &&
+          {(document || workspace) &&
             !origin &&
             environment?.transport === "stdio" &&
             environment.localRun && (
               <LocalWorkspaceSelectors
-                key={document.documentId}
-                document={document}
+                key={document?.documentId ?? "workspace"}
+                document={document ?? undefined}
                 readTool={callWorkflowTool}
                 openTool={openGitHubTool}
               />
@@ -1475,7 +1480,7 @@ export function WorkflowViewer() {
               </div>
             </details>
           )}
-          {(document || github) && (
+          {(workspace || document || github) && (
             <NewWorkflow
               launchKey={document?.builder ? document.documentId : undefined}
               onCreate={createWorkflow}
@@ -1537,7 +1542,7 @@ export function WorkflowViewer() {
                 Create private draft
               </Button>
             )}
-          {document?.githubAvailable && (
+          {(workspace?.githubAvailable || document?.githubAvailable) && (
             <Button
               color="secondary"
               variant="outline"
@@ -1585,6 +1590,15 @@ export function WorkflowViewer() {
         </div>
       </header>
 
+      {workspace && (
+        <div className="viewer-message">
+          <p>
+            {workspace.githubAvailable
+              ? "Choose a GitHub repository to browse its workflows and runs."
+              : "Open a workflow YAML file to edit it with live lint, or create a workflow."}
+          </p>
+        </div>
+      )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
           Opening workflow…

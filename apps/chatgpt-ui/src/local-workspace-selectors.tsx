@@ -15,12 +15,12 @@ export function LocalWorkspaceSelectors({
   readTool,
   openTool,
 }: {
-  document: WorkflowDocument;
+  document?: WorkflowDocument;
   readTool: WorkflowTool;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
-  const [ref, setRef] = useState(document.localOrigin?.ref ?? "");
+  const [ref, setRef] = useState(document?.localOrigin?.ref ?? "");
   const [catalog, setCatalog] = useState<z.infer<typeof catalogSchema>>();
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -48,13 +48,15 @@ export function LocalWorkspaceSelectors({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
-        Local
-        {document.localOrigin?.ref
+        {document ? "Local" : "Open workflow"}
+        {document?.localOrigin?.ref
           ? " · " +
-            document.localOrigin.ref.replace(/^refs\/(heads|remotes)\//, "")
-          : document.localOrigin?.branch
-            ? " · " + document.localOrigin.branch
-            : " checkout"}{" "}
+            document?.localOrigin.ref.replace(/^refs\/(heads|remotes)\//, "")
+          : document?.localOrigin?.branch
+            ? " · " + document?.localOrigin.branch
+            : document
+              ? " checkout"
+              : ""}{" "}
         <span aria-hidden="true">⌄</span>
       </summary>
       {open && (
