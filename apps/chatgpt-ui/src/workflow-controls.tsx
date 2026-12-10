@@ -2,7 +2,7 @@ import type { WorkflowEditCommand } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Input } from "@openai/apps-sdk-ui/components/Input";
 import { Textarea } from "@openai/apps-sdk-ui/components/Textarea";
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 
@@ -226,5 +226,79 @@ export function EditJob({
         </form>
       )}
     </div>
+  );
+}
+
+export function EditStep({
+  jobId,
+  index,
+  kind,
+  value,
+  commit,
+  close,
+}: {
+  jobId: string;
+  index: number;
+  kind: "run" | "uses";
+  value: string;
+  commit: Commit;
+  close: () => void;
+}) {
+  const fieldId = useId();
+  const [saving, setSaving] = useState(false);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get("value"));
+    setSaving(true);
+    const saved = await commit(
+      kind === "run"
+        ? { type: "step.setRun", jobId, index, run: value }
+        : { type: "step.setUses", jobId, index, uses: value.trim() },
+    );
+    setSaving(false);
+    if (saved) close();
+  }
+
+  return (
+    <form className="edit-form" onSubmit={(event) => void submit(event)}>
+      <label htmlFor={fieldId}>
+        {kind === "run" ? "Command" : "Action reference"}
+      </label>
+      {kind === "run" ? (
+        <Textarea
+          id={fieldId}
+          name="value"
+          defaultValue={value}
+          maxLength={16384}
+          rows={3}
+          required
+          autoFocus
+        />
+      ) : (
+        <Input
+          id={fieldId}
+          name="value"
+          defaultValue={value}
+          maxLength={512}
+          required
+          autoFocus
+        />
+      )}
+      <div className="edit-actions">
+        <Button type="submit" color="primary" size="sm" disabled={saving}>
+          Save step
+        </Button>
+        <Button
+          type="button"
+          color="secondary"
+          variant="ghost"
+          size="sm"
+          onClick={close}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }
