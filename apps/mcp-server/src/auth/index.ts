@@ -10,7 +10,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import express from "express";
 import { createGitHubOAuth } from "./github-oauth.ts";
 import { DAGGLER_CI_READ_SCOPE, DagglerOAuthProvider } from "./provider.ts";
-import { AuthStore } from "./storage.ts";
+import { AuthStore, type RepositoryPreference } from "./storage.ts";
 
 export { DAGGLER_CI_READ_SCOPE, type GitHubIdentity } from "./provider.ts";
 
@@ -176,6 +176,15 @@ export function createDagglerAuth({
     },
     githubIdentityForGrant(grantId: string) {
       return provider.githubIdentityForGrant(grantId);
+    },
+    getRepositoryPreference(grantId: string) {
+      return store.getRepositoryPreference(grantId);
+    },
+    setRepositoryPreference(
+      grantId: string,
+      value: RepositoryPreference | null,
+    ) {
+      return store.setRepositoryPreference(grantId, value);
     },
     async authenticate(header: string | undefined) {
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header ?? "")?.[1];
