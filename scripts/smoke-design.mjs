@@ -101,6 +101,13 @@ try {
   await shot("passed", app.locator(".inline-card:has(h1)"));
   await page.goto(url + "?scene=checks");
   await shot("checks", app.locator(".inline-card:has(h1)"));
+  const checks = app.getByRole("list", { name: "Check runs" });
+  await checks.getByRole("button", { name: /Typecheck/ }).waitFor();
+  const preview = checks
+    .getByRole("listitem")
+    .filter({ hasText: "Preview CI" });
+  assert.match(await preview.innerText(), /success/);
+  assert.equal(await preview.getByRole("button").count(), 0);
   await page.goto(url + "?scene=file");
   await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
   await app.getByRole("button", { name: "Graph", exact: true }).click();

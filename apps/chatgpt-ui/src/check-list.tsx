@@ -20,37 +20,45 @@ export function CheckList({
       <ul className="check-list" aria-label="Check runs">
         {checks.slice(0, limit).map((check) => {
           const state = check.conclusion ?? check.status;
+          const content = (
+            <>
+              <span
+                className="check-glyph"
+                data-status={
+                  hasFailureConclusion(check.conclusion) ? "failure" : state
+                }
+                aria-hidden="true"
+              >
+                {hasFailureConclusion(check.conclusion)
+                  ? "×"
+                  : state === "success"
+                    ? "✓"
+                    : "·"}
+              </span>
+              <span>
+                <strong>{check.name}</strong>
+                <small>{check.app}</small>
+              </span>
+              <span className="check-result">
+                {state.replaceAll("_", " ")}
+                {check.url ? " ↗" : ""}
+              </span>
+            </>
+          );
+          const url = check.url;
           return (
             <li key={check.id}>
-              <button
-                type="button"
-                onClick={() =>
-                  openLink(
-                    `https://github.com/${view.repository.owner}/${view.repository.name}/runs/${check.id}`,
-                  )
-                }
-              >
-                <span
-                  className="check-glyph"
-                  data-status={
-                    hasFailureConclusion(check.conclusion) ? "failure" : state
-                  }
-                  aria-hidden="true"
+              {url ? (
+                <button
+                  className="check-row"
+                  type="button"
+                  onClick={() => openLink(url)}
                 >
-                  {hasFailureConclusion(check.conclusion)
-                    ? "×"
-                    : state === "success"
-                      ? "✓"
-                      : "·"}
-                </span>
-                <span>
-                  <strong>{check.name}</strong>
-                  <small>{check.app}</small>
-                </span>
-                <span className="check-result">
-                  {state.replaceAll("_", " ")} ↗
-                </span>
-              </button>
+                  {content}
+                </button>
+              ) : (
+                <div className="check-row">{content}</div>
+              )}
             </li>
           );
         })}
