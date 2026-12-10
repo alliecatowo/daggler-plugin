@@ -115,10 +115,10 @@ async function verifyVariant(base, theme, narrow) {
     await shot("execution", execution);
     await activate(rerunJob);
     const jobApproval = app.getByRole("region", {
-      name: "Approve sandbox action",
+      name: "Review GitHub Actions rerun",
     });
     await jobApproval
-      .getByRole("heading", { name: "Rerun failed GitHub job" })
+      .getByRole("heading", { name: "Rerun failed GitHub Actions job" })
       .waitFor();
     assert.match(await jobApproval.innerText(), /Typecheck/);
     assert.match(await jobApproval.innerText(), /89 · attempt 2/);

@@ -442,9 +442,11 @@ try {
   await historicalGraph
     .getByRole("button", { name: "Review rerun", exact: true })
     .click();
-  const review = app.getByRole("region", { name: "Approve sandbox action" });
+  const review = app.getByRole("region", {
+    name: "Review GitHub Actions rerun",
+  });
   await review
-    .getByRole("heading", { name: "Rerun sandbox workflow" })
+    .getByRole("heading", { name: "Rerun GitHub Actions workflow" })
     .waitFor();
   assert.match(await review.innerText(), /89 · attempt 2/);
 

@@ -620,6 +620,18 @@ try {
     (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
   await yaml.click();
   await editableYaml.locator(".yaml-key").first().waitFor();
+  const yamlValue = editableYaml
+    .locator(".yaml-string")
+    .getByText("Pull request checks", { exact: true });
+  assert.ok(
+    await yamlValue.evaluate((value) => {
+      const editor = value.closest(".cm-content");
+      return (
+        editor &&
+        getComputedStyle(value).color !== getComputedStyle(editor).color
+      );
+    }),
+  );
   assert.match(await editorText(), /name: Pull request checks/);
 
   await blocks.press("Enter");
@@ -1631,10 +1643,10 @@ try {
 
   await page.goto(`${url}/?approval`);
   const approvalReview = app.getByRole("region", {
-    name: "Approve sandbox action",
+    name: "Review GitHub Actions rerun",
   });
   await approvalReview
-    .getByRole("heading", { name: "Rerun sandbox workflow" })
+    .getByRole("heading", { name: "Rerun GitHub Actions workflow" })
     .waitFor();
   await approvalReview.getByText("89 · attempt 2").waitFor();
   await approvalReview

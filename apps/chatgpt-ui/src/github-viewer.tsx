@@ -399,6 +399,10 @@ export function GitHubViewer({
                     const canReadLog =
                       job.status === "completed" &&
                       job.conclusion !== "skipped";
+                    const canRerun =
+                      view.sandboxControls?.rerun &&
+                      job.status === "completed" &&
+                      hasFailureConclusion(job.conclusion);
                     const failedSteps = job.steps.filter(({ conclusion }) =>
                       hasFailureConclusion(conclusion),
                     );
@@ -418,6 +422,23 @@ export function GitHubViewer({
                               onClick={() => readLog(job.id)}
                             >
                               Job log
+                            </Button>
+                          )}
+                          {canRerun && (
+                            <Button
+                              aria-label={`Review GitHub Actions rerun for ${job.name}`}
+                              color="secondary"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                void openTool("prepare_run_action", {
+                                  ...runInput,
+                                  action: "rerun",
+                                  jobId: job.id,
+                                })
+                              }
+                            >
+                              Review job rerun
                             </Button>
                           )}
                           {jobUrl && (

@@ -474,7 +474,8 @@ body {
   color: light-dark(#1d4ed8, #93c5fd);
 }
 
-.yaml-source .hljs-string {
+.yaml-source .hljs-string,
+.yaml-editor .yaml-string {
   color: light-dark(#166534, #86efac);
 }
 

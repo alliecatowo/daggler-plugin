@@ -49,15 +49,41 @@ try {
   );
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
   assert.equal(
-    await app.getByRole("button", { name: "Review rerun" }).count(),
+    await runDetails
+      .getByRole("button", { name: "Review workflow rerun" })
+      .count(),
     0,
   );
   await app.getByRole("button", { name: "Back", exact: true }).click();
-  await app.getByRole("button", { name: "Review rerun" }).click();
-  await shot(
-    "rerun",
-    app.getByRole("region", { name: "Approve sandbox action" }),
+  const rerun = app.getByRole("region", {
+    name: "Review GitHub Actions rerun",
+  });
+  const failedJob = runDetails
+    .locator(".ci-job")
+    .filter({ hasText: "Typecheck" });
+  const jobReview = runDetails.getByRole("button", {
+    name: "Review GitHub Actions rerun for Typecheck",
+  });
+  assert.equal(
+    await runDetails
+      .getByRole("button", { name: /^Review GitHub Actions rerun for / })
+      .count(),
+    1,
   );
+  await failedJob
+    .getByRole("button", { name: "Review GitHub Actions rerun for Typecheck" })
+    .waitFor();
+  await jobReview.click();
+  await rerun
+    .getByRole("heading", { name: "Rerun failed GitHub Actions job" })
+    .waitFor();
+  await rerun.getByText("Typecheck · 301", { exact: true }).waitFor();
+  await rerun.getByText("89 · attempt 2", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await runDetails
+    .getByRole("button", { name: "Review workflow rerun" })
+    .click();
+  await shot("rerun", rerun);
   await app.getByRole("button", { name: "Confirm rerun" }).click();
   await app.getByText(/Fixture receipt/).waitFor();
   await page.goto(url + "?scene=history");

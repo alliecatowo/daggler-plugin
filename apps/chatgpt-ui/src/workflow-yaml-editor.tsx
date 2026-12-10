@@ -74,7 +74,10 @@ function changedSpan(before: string, after: string) {
 
 const highlighter = HighlightStyle.define([
   { tag: tags.propertyName, class: "yaml-key" },
-  { tag: [tags.string, tags.special(tags.string)], class: "yaml-string" },
+  {
+    tag: [tags.content, tags.string, tags.special(tags.string)],
+    class: "yaml-string",
+  },
   { tag: [tags.number, tags.bool, tags.null], class: "yaml-literal" },
   { tag: [tags.squareBracket, tags.brace], class: "yaml-bracket" },
   { tag: tags.comment, class: "yaml-comment" },
