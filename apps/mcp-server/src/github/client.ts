@@ -16,6 +16,7 @@ type Repository =
 const apiVersion = "2026-03-10";
 const maxInstallations = 100;
 const maxRepoPages = 30;
+const maxRepositorySearchPages = 3;
 const maxJobPages = 3;
 const requestTimeout = 8_000;
 
@@ -138,7 +139,7 @@ export class GitHubActions {
     });
   }
 
-  async *#repositories(owner?: string) {
+  async *#repositories(owner?: string, pageLimit = maxRepoPages) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
         per_page: maxInstallations,
@@ -161,7 +162,7 @@ export class GitHubActions {
         { installation_id: installation.id, per_page: 100 },
       )) {
         yield* data;
-        if (++pages >= maxRepoPages) return;
+        if (++pages >= pageLimit) return;
       }
     }
   }
@@ -175,9 +176,22 @@ export class GitHubActions {
     };
   }
 
-  async listRepositories(limit: number) {
+  async listRepositories(
+    limit: number,
+    search?: { query: string; owner?: string },
+  ) {
     const repositories = [];
-    for await (const repository of this.#repositories()) {
+    for await (const repository of this.#repositories(
+      search?.owner,
+      search?.query ? maxRepositorySearchPages : maxRepoPages,
+    )) {
+      if (
+        search?.query &&
+        !`${repository.owner.login}/${repository.name}`
+          .toLowerCase()
+          .includes(search.query)
+      )
+        continue;
       repositories.push(summarizeRepo(repository));
       if (repositories.length === limit) break;
     }
