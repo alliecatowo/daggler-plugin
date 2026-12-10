@@ -139,6 +139,12 @@ test("reviews one private draft revision and discards by restoring the exact bas
     assert.equal(accepted.document.diff, changed.document.diff);
     assert.equal(store.get(11, draftId)?.accepted, true);
     assert.deepEqual(review(1, "accept"), accepted);
+    const discardAfterAcceptance = review(1, "discard");
+    assert.ok(
+      !discardAfterAcceptance.ok &&
+        discardAfterAcceptance.code === "REVISION_CONFLICT",
+    );
+    assert.deepEqual(store.get(11, draftId), accepted.document);
 
     const updated = edit(1, "windows-latest");
     assert.ok(updated.ok && !updated.document.accepted);
