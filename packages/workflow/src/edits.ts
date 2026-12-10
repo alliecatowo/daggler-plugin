@@ -446,13 +446,7 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
   }
 }
 
-function updateStepValue(
-  source: string,
-  job: YAMLMap,
-  index: number,
-  field: "run" | "uses",
-  value: string,
-) {
+function stepScalar(job: YAMLMap, index: number, field: "run" | "uses") {
   if (job.has("uses")) return unsupported();
   const steps = job.get("steps", true);
   if (!isSeq(steps)) return unsupported();
@@ -471,7 +465,40 @@ function updateStepValue(
   if (!isScalar(previous) || typeof previous.value !== "string")
     return unsupported();
   requireDirect(previous);
-  if (value === previous.value) return source;
+  return { node: previous, value: previous.value };
+}
+
+export function readWorkflowStep(
+  source: string,
+  jobId: string,
+  index: number,
+  field: "run" | "uses",
+): string | undefined {
+  const document = parseDocument(source, { schema: "core" });
+  const root = document.contents;
+  const jobs = document.get("jobs", true);
+  if (document.errors.length || !isMap(root) || !isMap(jobs)) return;
+  const job = jobs.get(jobId, true);
+  if (!isMap(job)) return;
+  try {
+    requireDirect(root);
+    requireDirect(jobs);
+    requireDirect(job);
+    return stepScalar(job, index, field).value;
+  } catch (error) {
+    if (!(error instanceof EditRejected)) throw error;
+  }
+}
+
+function updateStepValue(
+  source: string,
+  job: YAMLMap,
+  index: number,
+  field: "run" | "uses",
+  value: string,
+) {
+  const { node: previous, value: prior } = stepScalar(job, index, field);
+  if (value === prior) return source;
   const [start, end] = range(previous);
   const token = previous.srcToken;
   let replacement = encode(value, true);

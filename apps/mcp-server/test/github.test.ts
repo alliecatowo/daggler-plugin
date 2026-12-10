@@ -277,7 +277,22 @@ test("bounds both the downloaded body and returned excerpt", async () => {
 });
 
 test("MCP tool guards provider calls and keeps workflow source out of model content", async () => {
-  const { requests, fetch } = setup();
+  const scopedQueries: string[] = [];
+  const { requests, fetch } = setup((url) => {
+    if (url.pathname === `${prefix}/actions/runs`) {
+      scopedQueries.push(url.searchParams.get("branch") ?? "");
+      scopedQueries.push(url.searchParams.get("status") ?? "");
+      scopedQueries.push(url.searchParams.get("page") ?? "");
+      return Response.json(
+        { total_count: 60, workflow_runs: [run] },
+        {
+          headers: {
+            link: '<https://api.github.com/example?page=3>; rel="next"',
+          },
+        },
+      );
+    }
+  });
   const mcp = new McpServer({ name: "daggler-test", version: "1.0.0" });
   const resourceMetadataUrl =
     "https://daggler.example.test/.well-known/oauth-protected-resource/mcp";
@@ -324,6 +339,24 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     assert.deepEqual(requests, []);
 
     authInfo = { ...authInfo, scopes: ["ci:read"] };
+    const filtered = await client.callTool({
+      name: "list_workflow_runs",
+      arguments: {
+        owner: target.owner,
+        repo: target.repo,
+        branch: "main",
+        status: "failure",
+        page: 2,
+      },
+    });
+    assert.equal(filtered.isError, undefined);
+    assert.deepEqual(scopedQueries, ["main", "failure", "2"]);
+    assert.equal(filtered.structuredContent?.hasNextPage, true);
+    assert.deepEqual(filtered.structuredContent?.filters, {
+      branch: "main",
+      status: "failure",
+    });
+
     const result = await client.callTool(open);
     assert.equal(result.isError, undefined);
     assert.ok(requests.includes(`${prefix}/actions/runs/147/attempts/2`));

@@ -24,6 +24,12 @@ export const runInput = repositoryInput.extend({
   attempt: githubId.optional(),
 });
 
+export const runWorkflowOriginSchema = runInput.extend({
+  attempt: githubId,
+  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+});
+export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
+
 export const liveRunSchema = z.object({
   id: githubId,
   name: z.string(),
@@ -62,6 +68,24 @@ export const liveLogSchema = z.object({
   stepNumber: githubId.nullable(),
 });
 
+export const maxRunListPage = 50;
+
+export const runListFiltersSchema = z.object({
+  branch: z.string().trim().min(1).max(255).optional(),
+  status: z.enum(["failure", "in_progress", "completed"]).optional(),
+});
+
+const failedConclusions = new Set([
+  "failure",
+  "startup_failure",
+  "timed_out",
+  "action_required",
+]);
+
+export function hasFailureConclusion(conclusion: string | null) {
+  return conclusion !== null && failedConclusions.has(conclusion);
+}
+
 export const runListSchema = z.object({
   kind: z.literal("github-runs"),
   evidence: z.literal("github-actions"),
@@ -69,6 +93,8 @@ export const runListSchema = z.object({
   runs: z.array(liveRunSchema),
   total: z.number().int().nonnegative(),
   page: githubId,
+  filters: runListFiltersSchema.optional(),
+  hasNextPage: z.boolean().optional(),
 });
 
 export const runDetailsSchema = z.object({
@@ -89,7 +115,20 @@ export const jobLogSchema = z.object({
   log: liveLogSchema,
 });
 
+export const repositoryListSchema = z.object({
+  kind: z.literal("github-repositories"),
+  repositories: z.array(
+    repositorySchema.extend({
+      id: githubId,
+      private: z.boolean(),
+      defaultBranch: z.string(),
+      url: z.string(),
+    }),
+  ),
+});
+
 export const githubViewSchema = z.discriminatedUnion("kind", [
+  repositoryListSchema,
   runListSchema,
   runDetailsSchema,
   jobLogSchema,

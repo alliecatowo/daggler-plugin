@@ -15,7 +15,7 @@ import {
   OpenAIExtensions,
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   exampleDocument,
   inspectDocument,
@@ -29,13 +29,26 @@ import {
 const embedded = window.parent !== window;
 const preferredTheme = window.matchMedia("(prefers-color-scheme: dark)");
 
+type GitHubRequest = {
+  name: string;
+  arguments: Record<string, unknown>;
+};
+
+const retryableGitHubReads = new Set([
+  "list_repositories",
+  "list_workflow_runs",
+  "get_workflow_run",
+  "get_failed_job_log",
+  "open_run_workflow",
+]);
+
 type ViewerState =
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; retry?: GitHubRequest };
 
-function deepLinkTool(path: string) {
+function deepLinkTool(path: string): GitHubRequest | undefined {
   const match =
     /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
       path,
@@ -65,12 +78,17 @@ function deepLinkTool(path: string) {
   }
 }
 
-function toolView(result: CallToolResult): ViewerState {
+function toolView(
+  result: CallToolResult,
+  request?: GitHubRequest,
+): ViewerState {
   if (result.isError) {
     const message = result.content.find((entry) => entry.type === "text");
     return {
       kind: "error",
       message: message?.text ?? "GitHub could not complete the request.",
+      retry:
+        request && retryableGitHubReads.has(request.name) ? request : undefined,
     };
   }
   const github = githubViewSchema.safeParse(result.structuredContent);
@@ -85,7 +103,13 @@ function toolView(result: CallToolResult): ViewerState {
       : result.structuredContent,
   );
   return document
-    ? { kind: "ready", document }
+    ? {
+        kind: "ready",
+        document: {
+          ...document,
+          githubAvailable: result._meta?.githubAvailable === true,
+        },
+      }
     : {
         kind: "error",
         message: "The host did not return a readable workflow.",
@@ -145,12 +169,14 @@ export function useWorkflowHost() {
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
-        if (!disposed && id === requestId.current) setState(toolView(result));
+        if (!disposed && id === requestId.current)
+          setState(toolView(result, tool));
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
             kind: "error",
             message: "The linked GitHub view could not be loaded.",
+            retry: tool,
           });
         }
       }
@@ -282,23 +308,30 @@ export function useWorkflowHost() {
 
   function openExample() {
     ++requestId.current;
+    if (state.kind === "error" && state.retry) history.current.push(state);
     setState({ kind: "ready", document: exampleDocument() });
   }
 
-  async function openGitHubTool(name: string, args: Record<string, unknown>) {
+  async function openGitHubTool(
+    name: string,
+    args: Record<string, unknown>,
+    retainPrevious = true,
+  ) {
     const host = activeHost.current;
     if (!host) return;
+    const tool = { name, arguments: args };
     const id = ++requestId.current;
-    history.current.push(state);
+    if (retainPrevious) history.current.push(state);
     setState({ kind: "loading" });
     try {
-      const result = await host.app.callServerTool({ name, arguments: args });
-      if (id === requestId.current) setState(toolView(result));
+      const result = await host.app.callServerTool(tool);
+      if (id === requestId.current) setState(toolView(result, tool));
     } catch {
       if (id === requestId.current) {
         setState({
           kind: "error",
           message: "The GitHub request could not be completed.",
+          retry: retryableGitHubReads.has(tool.name) ? tool : undefined,
         });
       }
     }
@@ -374,6 +407,35 @@ export function useWorkflowHost() {
     }
   }
 
+  async function refreshDraft(document: WorkflowDocument) {
+    const host = activeHost.current;
+    if (!host) return "Open this private draft in the connected host.";
+    if (editInFlight.current)
+      return "A draft operation is already in progress.";
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const response = await host.app.callServerTool({
+        name: "get_workflow_draft",
+        arguments: { draftId: document.documentId },
+      });
+      const next = toolView(response);
+      if (next.kind === "error") return next.message;
+      if (
+        next.kind !== "ready" ||
+        next.document.sourceKind !== "draft" ||
+        next.document.documentId !== document.documentId
+      ) {
+        return "The host did not return this draft.";
+      }
+      if (id === requestId.current) setState(next);
+    } catch {
+      return "The draft could not be refreshed.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
   async function saveHostFile(document: WorkflowDocument) {
     const resources = activeHost.current?.extensions.resources;
     const file = document.hostFile;
@@ -409,7 +471,7 @@ export function useWorkflowHost() {
     }
   }
 
-  function shareSelection(
+  const shareSelection = useCallback(function (
     document: WorkflowDocument | null,
     jobId: string | null,
   ) {
@@ -438,7 +500,7 @@ export function useWorkflowHost() {
       ? host.extensions.modelContext.update({ content })
       : host.app.updateModelContext({ content });
     void request.catch(() => {});
-  }
+  }, []);
 
   return {
     state,
@@ -447,6 +509,7 @@ export function useWorkflowHost() {
     openExample,
     shareSelection,
     editWorkflow,
+    refreshDraft,
     saveHostFile,
     openGitHubTool,
     openGitHubLink,

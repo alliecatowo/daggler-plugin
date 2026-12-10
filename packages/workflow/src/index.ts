@@ -359,6 +359,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
 export {
   applyWorkflowEdit,
   createWorkflowDiff,
+  readWorkflowStep,
   workflowEditCommandSchema,
   workflowEditCommandsSchema,
   type WorkflowEditCommand,
