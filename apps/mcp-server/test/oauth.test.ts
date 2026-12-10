@@ -171,6 +171,7 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   const callbackUrl = new URL("/oauth/github/callback", local);
   callbackUrl.search = new URLSearchParams({
     code: "valid-upstream-code",
+    iss: "https://github.com/login/oauth",
     state: upstream.searchParams.get("state")!,
   }).toString();
   assert.equal((await fetch(callbackUrl, { redirect: "manual" })).status, 400);
