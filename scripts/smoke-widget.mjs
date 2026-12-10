@@ -22,7 +22,13 @@ const hostHtml = `<!doctype html>
   const widget = document.querySelector("iframe").contentWindow;
   const send = (message) => widget.postMessage({jsonrpc: "2.0", ...message}, location.origin);
   const notify = (method, params) => send({method, params});
-  const mode = new URLSearchParams(location.search).get("mode") || "inline";
+  const query = new URLSearchParams(location.search);
+  const mode = query.get("mode") || "inline";
+  const openFile = query.has("file");
+  const fileUri = "host-resource://workflow-fixture";
+  const fixture = ${JSON.stringify(example)};
+  let fileText = fixture.source;
+  let etag = "fixture-1";
   window.requests = [];
   window.setDisplayMode = (displayMode) => {
     notify("ui/notifications/host-context-changed", {displayMode});
@@ -35,7 +41,11 @@ const hostHtml = `<!doctype html>
       send({id, result: {
         protocolVersion: params.protocolVersion,
         hostInfo: {name: "Local MCP Apps test host", version: "1.0.0"},
-        hostCapabilities: {message: {text: {}}, experimental: {"openai/message": {}}},
+        hostCapabilities: {
+          message: {text: {}},
+          ...(openFile && {serverResources: {}}),
+          experimental: {"openai/message": {}, ...(openFile && {"openai/resource": {}})}
+        },
         hostContext: {
           theme: "dark",
           displayMode: mode,
@@ -44,10 +54,27 @@ const hostHtml = `<!doctype html>
       }});
     }
     if (method === "ui/notifications/initialized") {
-      notify("ui/notifications/tool-result", {
-        content: [],
-        structuredContent: ${JSON.stringify(example)}
-      });
+      if (openFile) {
+        notify("ui/notifications/tool-input", {
+          arguments: {file: {name: fixture.path, resourceUri: fileUri}}
+        });
+      } else {
+        notify("ui/notifications/tool-result", {content: [], structuredContent: fixture});
+      }
+    }
+    if (method === "resources/read" && params.uri === fileUri) {
+      send({id, result: {contents: [{
+        uri: fileUri, text: fileText, _meta: {"openai/resource": {etag, writable: true}}
+      }]}});
+    }
+    if (method === "openai/resources/write" && params.uri === fileUri) {
+      if (params.ifMatch !== etag || etag === "fixture-2") {
+        send({id, result: {outcome: "conflict", etag: "external-3"}});
+      } else {
+        fileText = params.text;
+        etag = "fixture-2";
+        send({id, result: {outcome: "saved", etag}});
+      }
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -114,9 +141,59 @@ try {
   await page.goto(`${url}/?mode=fullscreen`);
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
+
+  await page.goto(`${url}/?mode=fullscreen&file`);
+  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  const graph = workspace.getByRole("button", { name: "Graph", exact: true });
+  const diff = workspace.getByRole("button", { name: "Diff", exact: true });
+  const save = app.getByRole("button", { name: "Save file", exact: true });
+  await app.getByRole("button", { name: "Add job", exact: true }).click();
+  await app.getByLabel("Job ID").fill("save_fixture");
+  await app.getByLabel("Command", { exact: true }).fill("echo first save");
+  await app
+    .getByRole("button", { name: "Add job", exact: true })
+    .last()
+    .click();
+  await diff.click();
+  await save.click();
+  await app.getByText("This revision has no source changes.").waitFor();
+
+  await graph.click();
+  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
+  await app.getByLabel("Command", { exact: true }).fill("echo second save");
+  await app.getByRole("button", { name: "Save step" }).click();
+  await diff.click();
+  await save.click();
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "This file changed outside Daggler" })
+    .waitFor();
+  const localDiff = await app.getByLabel("Unified workflow diff").innerText();
+  assert.match(localDiff, /-.*echo first save/);
+  assert.match(localDiff, /[+].*echo second save/);
+  const writes = await page.evaluate(() =>
+    window.requests
+      .filter(({ method }) => method === "openai/resources/write")
+      .map(({ params }) => params),
+  );
+  assert.deepEqual(
+    writes.map(({ ifMatch }) => ifMatch),
+    ["fixture-1", "fixture-2"],
+  );
+  assert.ok(
+    writes.every(({ uri }) => uri === "host-resource://workflow-fixture"),
+  );
+  assert.equal(
+    await page.evaluate(() =>
+      window.requests.some(({ method }) =>
+        method.includes("update-model-context"),
+      ),
+    ),
+    false,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Verified inline cards, composer drafts, and the fullscreen workflow viewer.",
+    "Verified inline cards, composer drafts, fullscreen workflow, and revision-guarded YAML saves.",
   );
 } finally {
   await browser?.close();
