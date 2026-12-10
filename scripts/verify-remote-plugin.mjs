@@ -7,7 +7,10 @@ export function parseRemoteArgs(argv) {
   const { positionals, values } = parseArgs({
     args: argv,
     allowPositionals: true,
-    options: { anonymous: { type: "boolean", default: false } },
+    options: {
+      anonymous: { type: "boolean", default: false },
+      events: { type: "boolean", default: false },
+    },
   });
   assert.equal(positionals.length, 1, "Supply one HTTPS deployment origin.");
   const origin = new URL(positionals[0]);
@@ -17,7 +20,11 @@ export function parseRemoteArgs(argv) {
     `${origin.origin}/`,
     "Supply an origin, without credentials, path, fragment, or query.",
   );
-  return { origin, anonymous: values.anonymous };
+  assert.ok(
+    !(values.anonymous && values.events),
+    "Event verification requires OAuth.",
+  );
+  return { origin, anonymous: values.anonymous, events: values.events };
 }
 
 async function getJson(url) {
@@ -122,7 +129,68 @@ async function verifyOAuth(origin, endpoint, client, tools, options) {
   };
 }
 
-export async function verifyRemotePlugin({ origin, anonymous }) {
+async function verifyEvents(endpoint) {
+  const callEventMethod = (method) =>
+    fetch(endpoint, {
+      method: "POST",
+      redirect: "error",
+      signal: AbortSignal.timeout(60_000),
+      headers: {
+        Accept: "application/json, text/event-stream",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} }),
+    });
+  const discovery = await callEventMethod("events/list");
+  assert.equal(discovery.status, 200, "Event discovery must be public");
+  const { result } = await discovery.json();
+  const events = result?.events;
+  assert.ok(
+    Array.isArray(events),
+    "Event discovery did not return an event list",
+  );
+  for (const name of [
+    "ci.run.started",
+    "ci.run.completed",
+    "ci.job.completed",
+  ]) {
+    const event = events.find((candidate) => candidate.name === name);
+    assert.ok(
+      event?.delivery?.includes("webhook"),
+      `Missing webhook event: ${name}`,
+    );
+  }
+  const completed = events.find(({ name }) => name === "ci.run.completed");
+  for (const filter of ["pullRequestNumber", "conclusion"]) {
+    assert.ok(
+      completed.inputSchema?.properties?.[filter],
+      `Missing completed-run filter: ${filter}`,
+    );
+  }
+
+  const metadataUrl = new URL(
+    `/.well-known/oauth-protected-resource${endpoint.pathname}`,
+    endpoint,
+  );
+  for (const method of ["events/subscribe", "events/unsubscribe"]) {
+    const response = await callEventMethod(method);
+    const challenge = response.headers.get("www-authenticate") ?? "";
+    await response.body?.cancel();
+    assert.equal(
+      response.status,
+      401,
+      `${method} must challenge unauthenticated requests`,
+    );
+    assert.match(challenge, /^Bearer /i);
+    assert.ok(challenge.includes(`resource_metadata="${metadataUrl.href}"`));
+    assert.ok(challenge.includes('scope="ci:read"'));
+  }
+  console.log(
+    "Verified CI event discovery, scoped completion filters, and subscription OAuth challenges.",
+  );
+}
+
+export async function verifyRemotePlugin({ origin, anonymous, events }) {
   const health = await getJson(new URL("/healthz", origin));
   assert.equal(health.status, "ok", "Daggler health must be ok");
   const endpoint = new URL("/mcp", origin);
@@ -189,6 +257,7 @@ export async function verifyRemotePlugin({ origin, anonymous }) {
       console.log(
         "Verified OAuth discovery, DCR and PKCE advertisement, and the protected-tool sign-in challenge.",
       );
+    if (events) await verifyEvents(endpoint);
     return { endpoint: endpoint.href, auth };
   } finally {
     await client.close();
