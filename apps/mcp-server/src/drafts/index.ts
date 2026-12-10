@@ -1,4 +1,8 @@
 import {
+  runWorkflowOriginSchema,
+  type RunWorkflowOrigin,
+} from "@daggler/ci-contracts";
+import {
   MAX_WORKFLOW_SOURCE_LENGTH,
   WORKFLOW_EXAMPLE,
   workflowEditCommandsSchema,
@@ -9,6 +13,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { githubErrorMessage } from "../github/client.ts";
 import { WorkflowDraftStore, type DraftDocument } from "./store.ts";
 
 export { WorkflowDraftStore } from "./store.ts";
@@ -20,6 +25,10 @@ export interface DraftToolsOptions {
   resourceMetadataUrl: string;
   workflowResourceUri: string;
   store: WorkflowDraftStore;
+  githubRunSource?(
+    authInfo: AuthInfo | undefined,
+    origin: RunWorkflowOrigin,
+  ): Promise<{ path: string; source: string; headSha: string } | undefined>;
 }
 
 const scope = "ci:read";
@@ -44,6 +53,7 @@ const output = z.object({
   revision,
   inspection: workflowInspectionSchema,
   hasDiff: z.boolean(),
+  origin: runWorkflowOriginSchema.optional(),
   view: z.literal("diff").optional(),
   changed: z.boolean().optional(),
   replayed: z.boolean().optional(),
@@ -87,6 +97,7 @@ function draftResponse(
       path: document.path,
       inspection: document.inspection,
       hasDiff: Boolean(document.diff),
+      ...(document.origin && { origin: document.origin }),
       ...operation,
     },
     // Workflow source and diffs are display data. Existing YAML can contain
@@ -120,7 +131,7 @@ export function registerDraftTools(
 
   async function withOwner(
     authInfo: AuthInfo | undefined,
-    run: (owner: string | number) => CallToolResult,
+    run: (owner: string | number) => CallToolResult | Promise<CallToolResult>,
   ) {
     const owner = authInfo?.scopes.includes(scope)
       ? await options.authorize(authInfo)
@@ -196,6 +207,59 @@ export function registerDraftTools(
         );
       }),
   );
+
+  const { githubRunSource } = options;
+  if (githubRunSource) {
+    registerAppTool(
+      server,
+      "create_run_workflow_draft",
+      {
+        title: "Create a private draft from a GitHub run",
+        description:
+          "When the user requests it, copy the workflow from the exact GitHub run attempt and commit into a private, editable Daggler draft.",
+        inputSchema: runWorkflowOriginSchema,
+        outputSchema: output,
+        annotations: annotateCreate,
+        _meta,
+      },
+      (origin, { authInfo }) =>
+        withOwner(authInfo, async (owner) => {
+          try {
+            const workflow = await githubRunSource(authInfo, origin);
+            if (!workflow)
+              return failure(
+                "UNAUTHENTICATED",
+                "Reconnect GitHub to open this run.",
+              );
+            if (workflow.headSha !== origin.headSha.toLowerCase())
+              return failure(
+                "SOURCE_CHANGED",
+                "The run’s source commit did not match. Reopen its workflow and try again.",
+              );
+            if (!workflowPath.safeParse(workflow.path).success)
+              return failure(
+                "INVALID_WORKFLOW",
+                "The run’s workflow path is not supported.",
+              );
+            const draft = store.create(owner, workflow.path, workflow.source, {
+              ...origin,
+              headSha: workflow.headSha,
+            });
+            return draft
+              ? draftResponse(
+                  draft,
+                  "Created a private workflow draft at revision 0.",
+                )
+              : failure(
+                  "INVALID_WORKFLOW",
+                  "The run did not return editable GitHub Actions YAML.",
+                );
+          } catch (error) {
+            return failure("GITHUB_SOURCE", githubErrorMessage(error));
+          }
+        }),
+    );
+  }
 
   registerAppTool(
     server,
