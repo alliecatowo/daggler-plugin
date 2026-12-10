@@ -12,11 +12,14 @@ import {
 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const [deployment, credentialPath, appName = "Daggler CI"] =
-  process.argv.slice(2);
+const [deployment, ...options] = process.argv.slice(2);
+const actionsWrite = options.includes("--actions-write");
+const [credentialPath, appName = "Daggler CI"] = options.filter(
+  (option) => option !== "--actions-write",
+);
 if (!deployment || deployment === "--help") {
   console.log(
-    "Usage: node scripts/register-github-app.mjs <https-origin> [credentials-json] [app-name]",
+    "Usage: node scripts/register-github-app.mjs <https-origin> [credentials-json] [app-name] [--actions-write]",
   );
   process.exit(deployment ? 0 : 1);
 }
@@ -74,6 +77,10 @@ const server = createServer(async (request, response) => {
       "Set-Cookie",
       `daggler_manifest=${browserNonce}; Path=/; HttpOnly; SameSite=Lax`,
     );
+    const actionPermission = actionsWrite ? "write" : "read";
+    const actionPermissionNote = actionsWrite
+      ? "This requests Actions write so Daggler can offer separately approved reruns and manual runs. GitHub will ask the app owner to approve this permission."
+      : "Actions is read only. To request separately approved reruns and manual runs, pass --actions-write and review GitHub’s permission prompt.";
     const manifest = {
       name: appName,
       url: origin.href,
@@ -89,7 +96,7 @@ const server = createServer(async (request, response) => {
       // GitHub automatically sends installation and installation_repositories events.
       default_events: ["workflow_run", "workflow_job"],
       default_permissions: {
-        actions: "read",
+        actions: actionPermission,
         metadata: "read",
         contents: "read",
         checks: "read",
@@ -105,7 +112,7 @@ const server = createServer(async (request, response) => {
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Register Daggler on GitHub</title>
 <h1>Register Daggler on GitHub</h1>
-<p>GitHub will show a private app with read access to Actions, contents, metadata, and checks. Review the registration there. Install it on a single test repository first.</p>
+<p>GitHub will show a private app with Actions ${actionsWrite ? "write" : "read"} permission, plus read access to contents, metadata, and checks. ${actionPermissionNote} Review the registration there and install the app only on repositories that should use these capabilities.</p>
 <form action="https://github.com/settings/apps/new?state=${state}" method="post">
 <textarea name="manifest" hidden>${escapeHtml(JSON.stringify(manifest))}</textarea>
 <button type="submit">Review on GitHub</button>

@@ -27,6 +27,8 @@ For the anonymous preview, configure the origin and leave all four OAuth credent
 
 Run the [manifest registration helper](../scripts/register-github-app.mjs) and use the displayed loopback URL to review the private, read-only app in GitHub. The helper saves credentials to a local mode-0600 file. Install the app on a selected test repository before verifying authenticated tools. The app OAuth callback is `/oauth/github/callback` on the deployed origin, and the GitHub webhook destination is `/webhooks/github`. [GitHub App manifest guide](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
 
+The helper defaults to Actions read. To create a separate app that can request repository run actions, pass `--actions-write`; GitHub shows the permission change for the owner to review. Updating an existing app’s permission also requires its owner to approve the change in GitHub. This does not change the currently deployed Daggler app.
+
 ```sh
 mise exec -- node scripts/register-github-app.mjs https://daggler-mcp.onrender.com
 ```
@@ -81,7 +83,7 @@ Open the printed loopback URL and finish GitHub sign-in. The verifier reports th
 
 ## Optional sandbox run approvals
 
-The hosted plugin remains read-only when `DAGGLER_SANDBOX_RUN_ACTIONS` is unset. To allow sandbox writes, review the workflow commit and configure exact repository and workflow IDs, ref, commit SHA, and allowed input values. Keep this deployment limited to disposable repositories. GitHub also requires the installation and linked user to have Actions write access. The MCP client must register and request the separate `ci:run` scope.
+`DAGGLER_SANDBOX_RUN_ACTIONS` supplies an additional exact sandbox policy; leaving it unset no longer disables all repository run actions. Rerun and manual-dispatch controls are available only when the installed GitHub App has Actions write permission, the linked account can push to that repository, and the MCP client requests the separate `ci:run` scope. Each action still requires review of its exact repository, workflow, ref, commit and inputs, followed by a separate confirmation. The deployed Daggler app remains Actions read-only for this release.
 
 ```json
 [
