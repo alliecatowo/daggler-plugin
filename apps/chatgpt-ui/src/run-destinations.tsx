@@ -1,5 +1,7 @@
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { DotsHorizontal } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useId, useRef, useState } from "react";
+import { useAnchoredPopover } from "./use-anchored-popover";
 import "./run-destinations.css";
 
 type Destination = "local" | "cloud" | "simulate";
@@ -16,7 +18,9 @@ export function RunDestinations({
   const [open, setOpen] = useState(false);
   const node = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  useAnchoredPopover(open, trigger, panel);
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: PointerEvent) => {
@@ -56,11 +60,13 @@ export function RunDestinations({
         aria-controls={id}
         onClick={() => setOpen(!open)}
       >
-        Run <span aria-hidden="true">⌄</span>
+        Run <DotsHorizontal aria-hidden="true" />
       </Button>
       {open && (
         <div
-          className="destination-popover"
+          ref={panel}
+          popover="manual"
+          className="destination-popover anchored-popover"
           id={id}
           role="group"
           aria-label="Run destination"

@@ -113,7 +113,16 @@ async function verifyVariant(base, theme, narrow) {
       0,
     );
     await shot("execution", execution);
-    await activate(rerunJob);
+    await activate(
+      app.getByRole("button", { name: "Re-run jobs", exact: true }),
+    );
+    const rerunMenu = app.getByRole("group", {
+      name: "Re-run jobs",
+      exact: true,
+    });
+    await activate(
+      rerunMenu.getByRole("button", { name: /^Re-run Typecheck/ }),
+    );
     const jobApproval = app.getByRole("region", {
       name: "Approve sandbox action",
     });
@@ -160,7 +169,7 @@ async function verifyVariant(base, theme, narrow) {
     else await job.click();
     const node = job.locator(".atlas-job");
     assert.equal(await node.getAttribute("data-selected"), "true");
-    assert.match(await node.innerText(), /jobs\.build/);
+    assert.doesNotMatch(await node.innerText(), /jobs\.build/);
     if (!narrow) await job.hover();
     const stem = job.getByRole("button", { name: "Add job after Build" });
     await stem.waitFor();
@@ -196,6 +205,7 @@ async function verifyVariant(base, theme, narrow) {
     await shot("canvas", app.locator(narrow ? ".graph" : ".graph-workspace"));
     await activate(stem);
     await app.getByRole("heading", { name: "Add job after build" }).waitFor();
+    await app.locator(".atlas-job[data-pending=true]").waitFor();
     await activate(app.getByRole("button", { name: "Cancel", exact: true }));
     await app.locator(".graph").evaluate(async () => {
       for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);

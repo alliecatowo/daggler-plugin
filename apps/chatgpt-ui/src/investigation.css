@@ -139,9 +139,6 @@
 .job-tile:has(.job-tile-add) .node-heading {
   padding-right: 36px;
 }
-.viewer .graph-workspace:not(:has(.inspector)) {
-  grid-template-columns: minmax(0, 1fr);
-}
 .excerpt-line,
 .failed-step-row {
   border-inline-start: 2px solid light-dark(#bb4f3e, #d28c7c);

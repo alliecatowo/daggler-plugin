@@ -31,6 +31,53 @@
 .destination-popover small {
   font-size: 12px;
 }
+.workspace-job-selectors {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.workspace-job-selectors > button > span {
+  max-width: 8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-jobs-popover {
+  z-index: 32;
+  inset-inline-end: auto;
+  width: min(320px, calc(100% - 24px));
+  max-height: min(360px, 48vh);
+  overflow: auto;
+}
+.workspace-jobs-popover button[aria-pressed="true"] {
+  background: var(--color-surface-secondary);
+}
+.workspace-jobs-popover :is(small, p) {
+  color: var(--color-text-secondary);
+}
+.workspace-jobs-popover p {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
+}
+.workspace-jobs-popover small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.workspace-jobs-popover svg {
+  width: 13px;
+  height: 13px;
+}
+.workspace-jobs-popover [data-tone="success"] svg {
+  color: var(--color-text-success);
+}
+.workspace-jobs-popover [data-tone="failure"] svg {
+  color: var(--color-text-danger);
+}
+.workspace-jobs-popover [data-tone="warning"] svg {
+  color: var(--color-text-warning);
+}
 .local-file-picker {
   position: relative;
   font-size: 13px;

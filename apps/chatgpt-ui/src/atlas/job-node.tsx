@@ -46,6 +46,7 @@ export function JobNodeCard({
   evidence,
   selected,
   vertical,
+  pending,
   onAddDependent,
   onReviewJob,
   children,
@@ -54,6 +55,7 @@ export function JobNodeCard({
   evidence: JobEvidence;
   selected: boolean;
   vertical?: boolean;
+  pending?: boolean;
   onAddDependent?: () => void;
   onReviewJob?: () => void;
   children?: ReactNode;
@@ -71,6 +73,7 @@ export function JobNodeCard({
       data-selected={selected}
       data-vertical={vertical}
       data-rerun={Boolean(onReviewJob)}
+      data-pending={pending}
     >
       {children}
       <span
@@ -118,29 +121,28 @@ export function JobNodeCard({
         <Branch aria-hidden="true" />
         <strong title={job.name}>{job.name}</strong>
       </div>
-      <code className="atlas-node-path" title={"jobs." + job.id}>
-        jobs.{job.id}
-      </code>
-      <div className="atlas-node-outline">
-        {job.steps.slice(0, 2).map((step, index) => {
-          const Icon = step.kind === "run" ? Terminal : Code;
-          return (
-            <div key={index}>
-              <Icon aria-hidden="true" />
-              <span title={step.name}>{step.name}</span>
-            </div>
-          );
-        })}
-        {job.steps.length > 2 && (
-          <small>
-            +{job.steps.length - 2} more{" "}
-            {job.steps.length === 3 ? "step" : "steps"}
-          </small>
-        )}
-        {job.steps.length === 0 && (
-          <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
-        )}
-      </div>
+      {!pending && (
+        <div className="atlas-node-outline">
+          {job.steps.slice(0, 2).map((step, index) => {
+            const Icon = step.kind === "run" ? Terminal : Code;
+            return (
+              <div key={index}>
+                <Icon aria-hidden="true" />
+                <span title={step.name}>{step.name}</span>
+              </div>
+            );
+          })}
+          {job.steps.length > 2 && (
+            <small>
+              +{job.steps.length - 2} more{" "}
+              {job.steps.length === 3 ? "step" : "steps"}
+            </small>
+          )}
+          {job.steps.length === 0 && (
+            <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
+          )}
+        </div>
+      )}
       {evidence.steps.length > 0 && (
         <div
           className="atlas-step-progress"

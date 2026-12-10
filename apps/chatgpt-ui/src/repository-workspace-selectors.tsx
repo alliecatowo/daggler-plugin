@@ -1,13 +1,16 @@
 import {
   repositoryBranchesSchema,
+  repositoryTagsSchema,
   runListSchema,
   workflowListSchema,
   type GitHubView,
   type RepositoryBranches,
+  type RepositoryTags,
 } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useState } from "react";
 import { BrowsePages } from "./workflow-browser";
+import { BranchPicker, type RefKind } from "./branch-picker";
 import type { WorkflowTool } from "./workflow-lint";
 import "./repository-workspace-selectors.css";
 
@@ -27,6 +30,7 @@ export type RepositoryWorkspaceContext = {
 type Selector = "file" | "branch" | "run";
 type Catalog =
   | { kind: "branch"; data: RepositoryBranches }
+  | { kind: "tag"; data: RepositoryTags }
   | { kind: "file"; data: Extract<GitHubView, { kind: "github-workflows" }> }
   | { kind: "run"; data: Extract<GitHubView, { kind: "github-runs" }> };
 
@@ -40,6 +44,7 @@ const labels = { file: "Workflow", branch: "Branch", run: "Run" };
 const names = {
   file: "list_repository_workflows",
   branch: "list_repository_branches",
+  tag: "list_repository_tags",
   run: "list_workflow_runs",
 };
 
@@ -70,11 +75,15 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
       : context.ref,
   );
   const [menu, setMenu] = useState<Selector>();
+  const [refKind, setRefKind] = useState<RefKind>("branches");
   const [page, setPage] = useState(1);
   const [catalog, setCatalog] = useState<Catalog>();
   const [error, setError] = useState(false);
   const branch = ref?.startsWith("refs/heads/")
     ? ref.slice("refs/heads/".length)
+    : undefined;
+  const tag = ref?.startsWith("refs/tags/")
+    ? ref.slice("refs/tags/".length)
     : undefined;
 
   useEffect(() => {
@@ -87,7 +96,7 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
       page,
       ...(menu === "run" && { workflowId, branch, pullRequestNumber }),
     };
-    async function load(kind: Selector) {
+    async function load(kind: Selector | "tag") {
       const result = await readTool(names[kind], args);
       if (result.isError) throw new Error("Repository catalog unavailable");
       switch (kind) {
@@ -95,6 +104,11 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           return {
             kind,
             data: repositoryBranchesSchema.parse(result.structuredContent),
+          } as const;
+        case "tag":
+          return {
+            kind,
+            data: repositoryTagsSchema.parse(result.structuredContent),
           } as const;
         case "file":
           return {
@@ -108,7 +122,7 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           } as const;
       }
     }
-    void load(menu)
+    void load(menu === "branch" && refKind === "tags" ? "tag" : menu)
       .then((next) => {
         if (cancelled) return;
         const { repository, expectedRepositoryId: returnedId } = next.data;
@@ -138,6 +152,7 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
     page,
     pullRequestNumber,
     readTool,
+    refKind,
     repo,
     workflowId,
   ]);
@@ -175,9 +190,43 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
     });
   }
 
-  const menuLabel = menu && labels[menu];
+  const menuLabel = menu && menu !== "branch" && labels[menu];
   const fileLabel = context.path?.split("/").pop() ?? "Workflows";
-  const branchLabel = branch ?? ref ?? "Default branch";
+  const branchLabel = branch ?? tag ?? ref ?? "Default branch";
+  const branchCatalog = catalog?.kind === "branch" ? catalog.data : undefined;
+  const tagCatalog = catalog?.kind === "tag" ? catalog.data : undefined;
+  const refOptions = branchCatalog
+    ? [
+        ...(!branchCatalog.defaultBranch ||
+        !branchCatalog.branches.some(
+          ({ name }) => name === branchCatalog.defaultBranch,
+        )
+          ? [
+              {
+                value: "",
+                name: branchCatalog.defaultBranch ?? "Default branch",
+                default: true,
+              },
+            ]
+          : []),
+        ...branchCatalog.branches.map(({ name }) => ({
+          value: `refs/heads/${name}`,
+          name,
+          default: name === branchCatalog.defaultBranch,
+        })),
+      ]
+    : (tagCatalog?.tags ?? []).map(({ name }) => ({
+        value: `refs/tags/${name}`,
+        name,
+      }));
+  const selectedRef =
+    ref ??
+    (branchCatalog?.defaultBranch &&
+    branchCatalog.branches.some(
+      ({ name }) => name === branchCatalog.defaultBranch,
+    )
+      ? `refs/heads/${branchCatalog.defaultBranch}`
+      : "");
   const runLabel = context.runId
     ? `Run #${context.runNumber ?? context.runId}${context.attempt ? ` · Attempt ${context.attempt}` : ""}`
     : "Runs";
@@ -201,22 +250,55 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
         >
           {fileLabel}
         </Button>
-        <Button
-          size="sm"
-          color="secondary"
-          variant="outline"
-          aria-expanded={menu === "branch"}
-          aria-label={`Branch: ${branchLabel}`}
-          onClick={() => openMenu("branch")}
-        >
-          {branchLabel}
-        </Button>
+        <BranchPicker
+          accessibleName={`Branch: ${branchLabel}`}
+          label={branchLabel}
+          selected={selectedRef}
+          open={menu === "branch"}
+          setOpen={(open) => {
+            if (open) {
+              setRefKind(tag ? "tags" : "branches");
+              openMenu("branch");
+            } else setMenu(undefined);
+          }}
+          kind={refKind}
+          setKind={(kind) => {
+            if (kind === refKind) return;
+            reset();
+            setPage(1);
+            setRefKind(kind);
+          }}
+          options={refOptions}
+          status={
+            error
+              ? "GitHub could not load this selection."
+              : !branchCatalog && !tagCatalog
+                ? "Loading from GitHub…"
+                : undefined
+          }
+          select={(value) => setRef(value || undefined)}
+          footer={
+            catalog && (page > 1 || catalog.data.hasNextPage) ? (
+              <BrowsePages
+                page={page}
+                next={Boolean(catalog.data.hasNextPage)}
+                label={`${refKind} pages`}
+                onPage={(next) => {
+                  reset();
+                  setPage(next);
+                }}
+              />
+            ) : undefined
+          }
+        />
         <Button
           size="sm"
           color="secondary"
           variant="outline"
           aria-expanded={menu === "run"}
           aria-label={`Run: ${runLabel}`}
+          disabled={Boolean(tag)}
+          title={tag ? "Choose a branch to browse runs" : undefined}
           onClick={() => openMenu("run")}
         >
           {runLabel}
@@ -254,35 +336,6 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
                 ) : (
                   <p>No workflows on this page.</p>
                 ))}
-              {catalog.kind === "branch" && (
-                <ul>
-                  <li>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRef(undefined);
-                        setMenu(undefined);
-                      }}
-                    >
-                      Default branch
-                    </button>
-                  </li>
-                  {catalog.data.branches.map(({ name, headSha }) => (
-                    <li key={name}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRef(`refs/heads/${name}`);
-                          setMenu(undefined);
-                        }}
-                      >
-                        <strong>{name}</strong>
-                        <code>{headSha.slice(0, 8)}</code>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
               {catalog.kind === "run" &&
                 (catalog.data.runs.length ? (
                   <ul>

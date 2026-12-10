@@ -44,7 +44,7 @@ The packaged stdio plugin checks the unsaved editor buffer with the pinned `acti
 
 For a paired local checkout, set `DAGGLER_LOCAL_WORKSPACE` to its absolute path in the local stdio server environment. Start that server with `act` 0.2.99 on its executable path and Docker running. Pull the runner image once with `docker pull node:24-bookworm-slim`, or provide a preloaded image in `DAGGLER_ACT_IMAGE`. **Create file** writes new workflows exclusively under the paired checkout’s `.github/workflows` directory. **Run locally** reviews the selected file, source digest, Git commit, event, jobs and image before executing a supported Ubuntu workflow. Review the actual output in the widget. `mise run local:smoke` exercises the packaged plugin against a disposable checkout and Docker.
 
-For a new workflow in chat, ask Daggler to open the workflow builder, or use **New workflow** in the global sidebar on supported hosts. Choose the file name, trigger, runner and steps. You can keep editing the draft, use **Download YAML** on a host with downloads, or create a private revision for collaborative editing.
+For a new workflow in chat, ask Daggler to open the workflow builder, or use **New workflow** in the global sidebar on supported hosts. Choose the file name, trigger, runner and steps. You can keep editing the draft or create a private revision for collaborative editing.
 
 ## Open the plugin
 
@@ -60,7 +60,7 @@ Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `op
 
 ## Inspect a local workflow
 
-When a host opens YAML in its regular file viewer, start the Daggler browser preview with `mise run dev:ui`. Choose **Open YAML** and select the file to use the workflow editor and its line diagnostics. After editing, review **Diff** and select **Copy YAML** to use the updated source.
+When a host opens YAML in its regular file viewer, start the Daggler browser preview with `mise run dev:ui`. Open the filename menu, choose **Open local file…**, and select the file to use the workflow editor and its line diagnostics. After editing, review **Diff** and use **YAML** to view the updated source.
 
 For terminal-only inspection, run either command from a bootstrapped Daggler checkout. Use an absolute path for a workflow in a different checkout.
 

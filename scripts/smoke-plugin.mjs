@@ -18,6 +18,7 @@ try {
   const { tools } = await client.listTools({}, options);
   const example = tools.find(({ name }) => name === "open_example_workflow");
   assert.ok(example, "Example tool was not registered");
+  assert.equal(example.title, "Daggler");
   assert.equal(example.annotations?.readOnlyHint, true);
 
   const uri = example._meta?.ui?.resourceUri;

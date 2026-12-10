@@ -236,7 +236,17 @@ async function readTool(name, args, meta) {
     (scene === "scoped" ? scopedFixtures : fixtures).find(
       (row) => row.run.id === args.runId,
     )?.run ?? run;
-  const selected = { ...recorded, attempt: args.attempt ?? recorded.attempt };
+  const attemptHistory =
+    query.get("attempts") === "3" && recorded.id === run.id;
+  const attempt = args.attempt ?? (attemptHistory ? 3 : recorded.attempt);
+  const selected = {
+    ...recorded,
+    attempt,
+    ...(attemptHistory &&
+      attempt !== recorded.attempt && {
+        conclusion: attempt === 3 ? "cancelled" : "success",
+      }),
+  };
   switch (name) {
     case "list_repositories":
       return result({
@@ -255,10 +265,19 @@ async function readTool(name, args, meta) {
       return result({
         repository,
         expectedRepositoryId: 21,
+        defaultBranch: "main",
         branches: [
           { name: "main", headSha: repositoryWorkflowOrigin.headSha },
           { name: "release/next", headSha: "5".repeat(40) },
         ],
+        page: 1,
+        hasNextPage: false,
+      });
+    case "list_repository_tags":
+      return result({
+        repository,
+        expectedRepositoryId: 21,
+        tags: [{ name: "v1.1.0", headSha: "5".repeat(40) }],
         page: 1,
         hasNextPage: false,
       });

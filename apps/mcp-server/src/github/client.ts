@@ -759,7 +759,9 @@ export class GitHubActions {
   async #browseRepository(
     request: RepositoryTarget & { expectedRepositoryId?: number },
   ) {
-    const { repositoryId, ...target } = await this.resolveRepository(request);
+    const found = await this.#findRepository(request);
+    const repositoryId = found.id;
+    const target = { owner: found.owner.login, repo: found.name };
     if (
       request.expectedRepositoryId !== undefined &&
       request.expectedRepositoryId !== repositoryId
@@ -772,6 +774,7 @@ export class GitHubActions {
       target,
       repositoryId,
       repository: { owner: target.owner, name: target.repo },
+      defaultBranch: found.default_branch,
     };
   }
 
@@ -1139,7 +1142,7 @@ export class GitHubActions {
   async listBranches(
     request: RepositoryTarget & { page: number; expectedRepositoryId?: number },
   ) {
-    const { target, repositoryId, repository } =
+    const { target, repositoryId, repository, defaultBranch } =
       await this.#browseRepository(request);
     const { data, headers } = await this.#api.rest.repos.listBranches({
       ...target,
@@ -1150,7 +1153,29 @@ export class GitHubActions {
       repository,
       expectedRepositoryId: repositoryId,
       branches: data.map(({ name, commit }) => ({ name, headSha: commit.sha })),
+      defaultBranch,
       page: request.page,
+      hasNextPage:
+        request.page < maxRunListPage &&
+        (headers.link?.includes('rel="next"') ?? false),
+    };
+  }
+
+  async listTags(
+    request: RepositoryTarget & { page: number; expectedRepositoryId?: number },
+  ) {
+    const { target, repositoryId, repository } =
+      await this.#browseRepository(request);
+    const { data, headers } = await this.#api.rest.repos.listTags({
+      ...target,
+      page: request.page,
+      per_page: 20,
+    });
+    return {
+      repository,
+      expectedRepositoryId: repositoryId,
+      page: request.page,
+      tags: data.map(({ name, commit }) => ({ name, headSha: commit.sha })),
       hasNextPage:
         request.page < maxRunListPage &&
         (headers.link?.includes('rel="next"') ?? false),

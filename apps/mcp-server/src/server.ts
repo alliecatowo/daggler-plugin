@@ -135,7 +135,7 @@ export function createMcpServer({
     server,
     "open_example_workflow",
     {
-      title: "Open example workflow",
+      title: "Daggler",
       description:
         "Open the workflow graph with a labeled example and static diagnostics. Useful for exploring Daggler without GitHub access.",
       inputSchema: z.object({}),

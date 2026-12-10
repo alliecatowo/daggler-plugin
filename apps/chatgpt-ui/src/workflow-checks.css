@@ -143,9 +143,6 @@
     gap: 16px;
   }
 }
-.graph-workspace[data-inspector="false"]:not([hidden]) {
-  grid-template-columns: minmax(0, 1fr);
-}
 .workflow-commands {
   display: flex;
   flex-wrap: wrap;
@@ -229,4 +226,45 @@
 }
 .file-conflict .review-diff {
   max-height: 220px;
+}
+.lint-status > button[data-lint-status="error"] {
+  color: var(--color-text-danger);
+}
+
+.lint-status > button[data-lint-status="warning"] {
+  color: var(--color-text-warning);
+}
+
+.lint-status > button:hover {
+  background: var(--color-surface-secondary);
+}
+
+.lint-popover {
+  position: absolute;
+  z-index: 31;
+  inset-inline-start: 12px;
+  top: 100%;
+  width: 304px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 16px;
+  --anchored-max-height: min(440px, 55vh);
+  overflow: auto;
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px #0003;
+}
+
+.lint-popover :is(.workflow-check, .lint-engine) {
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.lint-popover .check-head h2 {
+  font-size: 14px;
+}
+
+.lint-popover .validation-facts {
+  margin-block: 8px;
 }

@@ -289,14 +289,9 @@
     font-size: 22px;
   }
 }
-.atlas-node-path {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-top: 3px;
-  font: 11px/1.4 var(--atlas-mono);
-  color: var(--atlas-muted);
+.graph .atlas-job[data-pending="true"] {
+  min-height: 82px;
+  border-style: dashed;
 }
 .atlas-node-outline {
   border-top: 1px solid var(--atlas-line);
@@ -327,38 +322,15 @@
   position: absolute;
   left: 100%;
   top: 50%;
-  width: 39px;
+  width: max-content;
   height: 32px;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   transform: translateY(-50%);
 }
-.atlas-outlet::before {
-  content: "";
-  position: absolute;
-  left: 2px;
-  right: 16px;
-  top: 50%;
-  border-top: 1px solid var(--atlas-accent);
-  pointer-events: none;
-}
-.atlas-outlet[data-vertical="true"] {
-  top: 100%;
-  left: 50%;
-  width: 32px;
-  height: 34px;
-  transform: translateX(-50%);
-  align-items: flex-end;
-  justify-content: center;
-}
-.atlas-outlet[data-vertical="true"]::before {
-  left: 50%;
-  top: 2px;
-  bottom: 14px;
-  right: auto;
-  border: 0;
-  border-left: 1px solid var(--atlas-accent);
+.atlas-outlet .atlas-stem-action {
+  padding: 0;
 }
 .atlas-stem-action {
   width: 28px;
@@ -474,9 +446,11 @@
 .atlas-job-status {
   position: absolute;
   inset-block-start: 3px;
-  inset-inline-end: 9px;
+  inset-inline-end: 3px;
+  margin: 1px;
   width: 16px;
   height: 16px;
+  border-radius: 50%;
   display: grid;
   place-items: center;
   color: var(--atlas-muted);
@@ -534,12 +508,9 @@
 .graph .job-tile.atlas-job[data-rerun="true"] {
   padding-block-start: 27px;
 }
-.atlas-job[data-rerun="true"] .atlas-job-status {
-  inset-inline-end: 35px;
-}
 .atlas-job-rerun {
   position: absolute;
-  inset-inline-end: 4px;
+  inset-inline-end: 21px;
   inset-block-start: 0;
   width: 28px;
   height: 26px;
@@ -565,8 +536,5 @@
   .atlas-job-rerun {
     width: 32px;
     height: 30px;
-  }
-  .atlas-job[data-rerun="true"] .atlas-job-status {
-    inset-inline-end: 39px;
   }
 }

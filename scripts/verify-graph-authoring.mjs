@@ -241,6 +241,8 @@ try {
   assert.equal(await app.locator(".atlas-job").count(), 3);
   assert.equal(await app.locator(".react-flow__edge").count(), 2);
 
+  const closeInspector = app.getByRole("button", { name: "Close job details" });
+  if (await closeInspector.isVisible()) await closeInspector.click();
   await settled();
   await drag(
     node("typecheck").locator(".react-flow__handle.source"),
@@ -488,12 +490,15 @@ try {
     return { x: point.x - bounds.x, y: point.y - bounds.y };
   });
   await hitArea.tap({ position: midpoint });
-  await touchEdge
-    .getByRole("button", { name: "Insert job between build and test" })
-    .tap();
-  await touch
-    .getByRole("heading", { name: "Insert job between build and test" })
-    .waitFor();
+  const insertForm = touch.getByRole("heading", {
+    name: "Insert job between build and test",
+  });
+  if (!(await insertForm.isVisible())) {
+    await touchEdge
+      .getByRole("button", { name: "Insert job between build and test" })
+      .tap();
+  }
+  await insertForm.waitFor();
   await touchPage.goto(url + "/live/?scene=file");
   await touchPage.setViewportSize({ width: 320, height: 844 });
   await touch.getByRole("button", { name: "Graph", exact: true }).tap();

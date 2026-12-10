@@ -65,7 +65,6 @@ export function WorkflowBlocks({
               <thead>
                 <tr>
                   <th scope="col">Key</th>
-                  <th scope="col">Type</th>
                   <th scope="col">Value</th>
                 </tr>
               </thead>
@@ -126,7 +125,6 @@ export function WorkflowBlocks({
                             </Button>
                           </div>
                         </td>
-                        <td>{node.type}</td>
                         <td>
                           <div className="yaml-outline-value">
                             <code title={node.value}>{node.value}</code>
@@ -151,7 +149,7 @@ export function WorkflowBlocks({
                       </tr>
                       {editing?.id === node.id && onEdit && node.scalarEdit && (
                         <tr>
-                          <td colSpan={3}>
+                          <td colSpan={2}>
                             <ScalarFields
                               node={node}
                               scalar={node.scalarEdit}

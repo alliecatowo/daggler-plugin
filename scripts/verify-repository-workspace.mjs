@@ -26,6 +26,16 @@ try {
   });
   await selectors.getByRole("button", { name: "Branch: main" }).click();
   await selectors.getByRole("button", { name: /release\/next/ }).waitFor();
+  const refs = selectors.getByRole("region", {
+    name: "Switch branches or tags",
+  });
+  await refs.getByRole("button", { name: "Tags", exact: true }).click();
+  await refs.getByRole("button", { name: "v1.1.0", exact: true }).click();
+  assert.ok(
+    await selectors.getByRole("button", { name: "Run: Runs" }).isDisabled(),
+  );
+  await selectors.getByRole("button", { name: "Branch: v1.1.0" }).click();
+  await refs.getByRole("button", { name: "Branches", exact: true }).click();
   await selectors.getByRole("button", { name: /^main/ }).click();
   await selectors.getByRole("button", { name: "Run: Runs" }).click();
   const selectedRun = selectors

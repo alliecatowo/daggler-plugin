@@ -678,7 +678,6 @@ try {
     outline.getByRole("button", { name: `Go to ${key},`, exact: false });
   assert.deepEqual(await outline.getByRole("columnheader").allTextContents(), [
     "Key",
-    "Type",
     "Value",
   ]);
   assert.equal(await jump("pull_request").count(), 0);
@@ -688,7 +687,7 @@ try {
   const mainBranch = jump("[0]");
   assert.match(
     await mainBranch.locator("xpath=ancestor::tr").textContent(),
-    /String.*main/,
+    /main/,
   );
   await mainBranch.press("Enter");
   const focusedLine = source.locator(".source-anchor:focus");
@@ -718,7 +717,7 @@ try {
   const firstNodeVersion = jump("[0]");
   assert.match(
     await firstNodeVersion.locator("xpath=ancestor::tr").textContent(),
-    /Number.*22/,
+    /22/,
   );
   await firstNodeVersion.press("Enter");
   assert.equal(await focusedLine.textContent(), "        node: [22, 24]");
@@ -1050,6 +1049,10 @@ try {
     outline.getByRole("button", { name: `Edit value of ${key}`, exact: true });
   await editValue("BUILD_LABEL").press("Enter");
   const stringEditor = outline.getByRole("form", { name: "Edit BUILD_LABEL" });
+  assert.equal(
+    await stringEditor.getByText("Type", { exact: true }).count(),
+    1,
+  );
   await stringEditor.getByLabel("Value", { exact: true }).fill("true");
   await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
   await stringEditor.waitFor({ state: "detached" });
@@ -1090,6 +1093,22 @@ try {
   await yaml.click();
   assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
+  await blocks.click();
+  await field("jobs").click();
+  await field("build").click();
+  await editValue("runs-on").first().click();
+  const runnerEditor = outline.getByRole("form", { name: "Edit runs-on" });
+  assert.equal(
+    await runnerEditor.getByText("Type", { exact: true }).count(),
+    0,
+  );
+  await runnerEditor
+    .getByRole("combobox", { name: "Runner" })
+    .selectOption("ubuntu-22.04");
+  await runnerEditor.getByRole("button", { name: "Apply to draft" }).click();
+  await runnerEditor.waitFor({ state: "detached" });
+  assert.match(await source.textContent(), /runs-on: ubuntu-22\.04/);
+
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
@@ -1097,6 +1116,8 @@ try {
   await graph.click();
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
+  await app.getByLabel("Runner", { exact: true }).selectOption("ubuntu-latest");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
   await app.getByLabel("Command", { exact: true }).fill("echo first save");
   await app.getByRole("button", { name: "Add step", exact: true }).click();
   await app
@@ -1468,6 +1489,16 @@ try {
     .filter({ hasText: "Adding job…" });
   await jobIdInput.fill(addJobCommand.jobId);
   await pendingForm.getByLabel("Display name").fill(addJobCommand.name);
+  assert.equal(
+    await pendingForm.getByLabel("Runner", { exact: true }).inputValue(),
+    "",
+  );
+  await pendingForm
+    .getByLabel("Runner", { exact: true })
+    .selectOption(addJobCommand.runsOn);
+  await pendingForm
+    .getByRole("button", { name: "Add step", exact: true })
+    .click();
   await commandInput.fill(addJobCommand.steps[0].run);
   await submitJob.press("Enter");
   await pendingStatus.waitFor();
@@ -1539,6 +1570,9 @@ try {
   await openAddJobAfterBuild();
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
+  await templateForm
+    .getByLabel("Runner", { exact: true })
+    .selectOption("ubuntu-latest");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
   await page.setViewportSize({ width: 1_200, height: 640 });
   assert.equal(
@@ -1848,16 +1882,192 @@ try {
 
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
-  await page.getByRole("button", { name: "Open YAML" }).waitFor();
+  const repositoryPicker = page.getByRole("button", {
+    name: "Repos",
+  });
+  await repositoryPicker.waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
-  await page.reload();
-  await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
-  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.ok(
+    await page
+      .locator(".graph")
+      .evaluate(
+        (element) =>
+          Math.abs(
+            element.getBoundingClientRect().bottom - window.innerHeight,
+          ) <= 2,
+      ),
+  );
+  const lintButton = page.getByRole("button", { name: "Lint", exact: true });
+  assert.equal(
+    await page
+      .locator(".workspace-view-controls")
+      .getByRole("button", { name: "Lint", exact: true })
+      .count(),
+    1,
+  );
+  await lintButton.hover();
+  const lintResults = page.getByRole("region", { name: "Lint results" });
+  await lintResults.waitFor();
+  const lintBounds = await lintButton.boundingBox();
+  const lintPanelBounds = await page.locator(".lint-popover").boundingBox();
+  assert.ok(Math.abs(lintPanelBounds.y - lintBounds.y - lintBounds.height) < 2);
+  await page.mouse.move(
+    lintBounds.x + lintBounds.width / 2,
+    lintPanelBounds.y + 16,
+  );
+  assert.ok(await lintResults.isVisible());
+  assert.ok(await page.locator(".graph").isVisible());
+  await page.getByRole("heading", { name: "ci.yml", exact: true }).hover();
+  await page
+    .getByRole("region", { name: "Lint results" })
+    .waitFor({ state: "hidden" });
+  assert.equal(
+    await page.getByRole("button", { name: "Switch to light mode" }).count(),
+    0,
+  );
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
+  const jobsPopover = page.getByRole("group", { name: "Workflow run history" });
+  await jobsPopover.getByText("No recorded runs for this workflow.").waitFor();
+  assert.equal(await jobsPopover.getByRole("button").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("group", { name: "Inspect Lint job" }).click();
+  const focusedJob = page.getByRole("complementary", { name: "Job details" });
+  await focusedJob
+    .getByRole("heading", { name: "Lint", exact: true })
+    .waitFor();
+  await focusedJob.getByRole("button", { name: "Close job details" }).click();
+  await page
+    .getByRole("group", { name: "Inspect Lint job" })
+    .and(page.locator(":focus"))
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Re-run jobs", exact: true })
+    .press("Enter");
+  await page
+    .getByText("Open an eligible GitHub Actions run to re-run jobs.")
+    .waitFor();
+  await page.keyboard.press("Escape");
+  const branchButton = page.getByRole("button", {
+    name: "Branch",
+    exact: true,
+  });
+  const workflowTitle = page.getByRole("button", {
+    name: "ci.yml",
+    exact: true,
+  });
+  const backButton = page.getByRole("button", { name: "Back", exact: true });
+  assert.equal(await backButton.count(), 0);
+  const titleBefore = await workflowTitle.boundingBox();
+  const branchBefore = await branchButton.boundingBox();
+  const headerBefore = await page.locator(".viewer-header").boundingBox();
+  assert.ok(branchBefore.height <= 22);
+  assert.ok(Math.abs(branchBefore.x - titleBefore.x) < 1);
+  assert.ok(branchBefore.y - titleBefore.y - titleBefore.height >= 4);
+  assert.ok(
+    await workflowTitle.evaluate((button) => {
+      const text = button.querySelector("span").getBoundingClientRect();
+      return [...button.querySelectorAll("svg")].every((element) => {
+        const icon = element.getBoundingClientRect();
+        return (
+          Math.abs(icon.y + icon.height / 2 - (text.y + text.height / 2)) < 1
+        );
+      });
+    }),
+  );
+  await branchButton.click();
+  const branchPicker = page.getByRole("region", {
+    name: "Switch branches or tags",
+  });
+  await branchPicker
+    .getByRole("button", { name: "main default", pressed: true })
+    .waitFor();
+  await branchPicker.getByRole("button", { name: "Tags", exact: true }).click();
+  await branchPicker
+    .getByRole("button", { name: "v1.1.0", exact: true })
+    .click();
+  assert.match(await branchButton.innerText(), /v1\.1\.0/);
+  await page
+    .locator(".workflow-identity")
+    .getByRole("button", { name: "Back", exact: true })
+    .waitFor();
+  assert.equal(await backButton.count(), 1);
+  assert.deepEqual(await workflowTitle.boundingBox(), titleBefore);
+  assert.deepEqual(
+    await page.locator(".viewer-header").boundingBox(),
+    headerBefore,
+  );
+  await branchButton.click();
+  await branchPicker
+    .getByRole("button", { name: "Branches", exact: true })
+    .click();
+  const branchSearch = branchPicker.getByRole("searchbox", {
+    name: "Find a branch",
+  });
+  await branchSearch.fill("dev");
+  assert.equal(await branchPicker.getByRole("listitem").count(), 1);
+  await branchSearch.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.match(await branchButton.innerText(), /develop/);
+  await page.getByRole("button", { name: "ci.yml", exact: true }).click();
+  assert.equal(
+    await page
+      .getByRole("group", { name: "Workflow files" })
+      .locator("svg")
+      .count(),
+    0,
+  );
+  await page
+    .getByRole("button", { name: ".github/workflows/lint.yml", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "lint.yml", exact: true }).waitFor();
+  assert.match(await branchButton.innerText(), /develop/);
 
   await page.setViewportSize({ width: 425, height: 820 });
+  await repositoryPicker.click();
+  const repoDialog = page.getByRole("dialog", { name: "Choose a repository" });
+  const repositorySearch = repoDialog.getByRole("searchbox", {
+    name: "Repository name",
+  });
+  await repositorySearch.fill("__no_match__");
+  const emptyRepositories = repoDialog
+    .getByRole("status")
+    .filter({ hasText: "No repositories match your search." });
+  await emptyRepositories.waitFor();
+  assert.ok(
+    await emptyRepositories.evaluate((card) => {
+      const { textAlign, paddingInlineStart, paddingInlineEnd } =
+        getComputedStyle(card);
+      const dialog = card.closest("dialog").getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      return (
+        textAlign === "center" &&
+        parseFloat(paddingInlineStart) >= 16 &&
+        paddingInlineStart === paddingInlineEnd &&
+        Math.abs(bounds.left - dialog.left - (dialog.right - bounds.right)) < 2
+      );
+    }),
+  );
+  assert.equal(
+    await repoDialog.getByRole("button", { name: "Open YAML" }).count(),
+    0,
+  );
+  const dialogBounds = await repoDialog.boundingBox();
+  await page.mouse.click(dialogBounds.x + 8, dialogBounds.y + 32);
+  assert.ok(await repoDialog.isVisible());
+  await page.mouse.click(4, 4);
+  await repoDialog.waitFor({ state: "hidden" });
+  await repositoryPicker.click();
+  await repositorySearch.fill("release");
+  assert.equal(await repoDialog.getByRole("listitem").count(), 1);
+  await repoDialog
+    .getByRole("button", { name: "Open release-playground" })
+    .click();
+  await page.getByRole("heading", { name: "ci.yml", exact: true }).waitFor();
+  await page.getByRole("button", { name: "ci.yml", exact: true }).click();
   const chooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Open YAML", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Open local file…", exact: true })
+    .click();
   const chooser = await chooserPromise;
   await chooser.setFiles({
     name: "release.yml",
@@ -1880,6 +2090,10 @@ try {
   );
   await page.getByRole("button", { name: "YAML", exact: true }).click();
   await page.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: /^(Download|Copy) YAML$/ }).count(),
+    0,
+  );
   const runMenuButton = page.getByRole("button", { name: "Run", exact: true });
   await runMenuButton.press("Enter");
   const runMenu = page.getByRole("group", { name: "Run destination" });

@@ -49,6 +49,7 @@ import {
   type DraftDecision,
   type WorkflowDocument,
 } from "./workflow-document";
+import { fixtureSource, type WorkspaceFixture } from "./workspace-fixtures";
 
 import {
   readFileVersion,
@@ -203,7 +204,6 @@ export function useWorkflowHost() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [displayMode, setDisplayMode] =
     useState<McpUiHostContext["displayMode"]>();
-  const [canExport, setCanExport] = useState(!embedded);
   const [canPin, setCanPin] = useState(false);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [canAsk, setCanAsk] = useState(false);
@@ -405,7 +405,6 @@ export function useWorkflowHost() {
     const connected = app.connect().then(() => {
       if (disposed) return;
       activeHost.current = { app, extensions };
-      setCanExport(Boolean(app.getHostCapabilities()?.downloadFile));
       applyHostContext(app.getHostContext());
       setCanAsk(
         Boolean(extensions.message || app.getHostCapabilities()?.message?.text),
@@ -428,15 +427,6 @@ export function useWorkflowHost() {
       void app.close().catch(() => {});
     };
   }, []);
-
-  function changeTheme(next: Theme) {
-    setTheme(next);
-    try {
-      localStorage.setItem(themePreferenceKey, next);
-    } catch {
-      // The setting applies for the current page without storage.
-    }
-  }
 
   async function openWorkspace() {
     const host = activeHost.current;
@@ -515,6 +505,28 @@ export function useWorkflowHost() {
     ++requestId.current;
     history.current.push(state);
     setState({ kind: "ready", document: { ...document, newFile: true } });
+  }
+
+  function openFixture(fixture: WorkspaceFixture) {
+    if (
+      state.kind === "ready" &&
+      state.document.fixture &&
+      state.document.fixture.path === fixture.path &&
+      state.document.fixture.ref.kind === fixture.ref.kind &&
+      state.document.fixture.ref.name === fixture.ref.name &&
+      state.document.fixture.repository === fixture.repository
+    )
+      return;
+    ++requestId.current;
+    history.current.push(state);
+    setInlineDetails(true);
+    setState({
+      kind: "ready",
+      document: {
+        ...inspectDocument("provided", fixture.path, fixtureSource(fixture)),
+        fixture,
+      },
+    });
   }
 
   function openExample() {
@@ -861,41 +873,6 @@ export function useWorkflowHost() {
     }
   }
 
-  async function exportYaml(doc: WorkflowDocument) {
-    const name = doc.path?.split("/").at(-1) || "workflow.yml";
-    const host = activeHost.current;
-    try {
-      if (host) {
-        const result = await host.app.downloadFile({
-          contents: [
-            {
-              type: "resource",
-              resource: {
-                uri: "file:///" + encodeURIComponent(name),
-                mimeType: "application/yaml",
-                text: doc.source,
-              },
-            },
-          ],
-        });
-        return result.isError
-          ? "The host declined the download."
-          : "Exported " + name + ".";
-      }
-      const url = URL.createObjectURL(
-        new Blob([doc.source], { type: "application/yaml" }),
-      );
-      const anchor = window.document.createElement("a");
-      anchor.href = url;
-      anchor.download = name;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return "Exported " + name + ".";
-    } catch {
-      return "Could not download the YAML. Use Copy YAML.";
-    }
-  }
-
   async function saveNewFile(doc: WorkflowDocument) {
     const host = activeHost.current;
     if (!doc.newFile || !doc.path || !host || editInFlight.current)
@@ -1077,7 +1054,7 @@ export function useWorkflowHost() {
     pinRun,
     isPinned: displayMode === "pip",
     theme,
-    changeTheme: embedded ? undefined : changeTheme,
+    openFixture,
     showInlineCard: displayMode === "inline" && !inlineDetails,
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,
@@ -1094,7 +1071,6 @@ export function useWorkflowHost() {
     resolveFile,
     saveHostFile,
     saveNewFile,
-    exportYaml: canExport ? exportYaml : undefined,
     openGitHubTool,
     openGitHubLink,
     goBack,

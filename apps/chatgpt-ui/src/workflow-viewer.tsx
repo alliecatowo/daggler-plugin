@@ -7,17 +7,16 @@ import {
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ArrowDownSm,
+  ArrowLeftSm,
   ArrowUpSm,
   Branch,
   Code,
   DotsVertical,
-  FileCode,
-  FolderOpen,
-  ShieldCheck,
+  File as FileIcon,
   Trash,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -34,7 +33,7 @@ import { RunDestinations } from "./run-destinations";
 import { SandboxDispatchControl } from "./sandbox-controls";
 import { LocalRun } from "./local-run";
 import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
-import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
+import { LintStatus, WorkflowSimulation } from "./workflow-checks";
 import { WorkflowBlocks } from "./workflow-blocks";
 import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
@@ -57,6 +56,14 @@ import {
   type WorkflowTool,
 } from "./workflow-lint";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
+import {
+  FixtureBranchPicker,
+  FixtureFilePicker,
+  FixtureRepositoryPicker,
+} from "./workspace-fixture-selectors";
+import { defaultFixture } from "./workspace-fixtures";
+import { WorkspaceJobSelectors } from "./workspace-job-selectors";
+import { projectJobEvidence } from "./workflow-graph-evidence";
 
 type View =
   | "graph"
@@ -64,7 +71,6 @@ type View =
   | "blocks"
   | "source"
   | "diff"
-  | "validate"
   | "simulate"
   | "local"
   | "cloud";
@@ -86,7 +92,6 @@ type DocumentViewProps = {
   onSave: () => Promise<string>;
   onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
-  onExport?: () => Promise<string>;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
@@ -110,12 +115,12 @@ function WorkflowContent({
   onSave,
   onResolveFile,
   onCreateFile,
-  onExport,
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
   const [view, setView] = useState<View>(document.initialView ?? "graph");
   const [addingJob, setAddingJob] = useState<{
+    placeholder?: boolean;
     prerequisite?: string;
     insertBefore?: string;
     position?: JobPlacement["position"];
@@ -128,6 +133,7 @@ function WorkflowContent({
       origin instanceof HTMLElement && origin !== window.document.body
         ? origin
         : null;
+    if (options.placeholder) setSelectedJobId(null);
     setAddingJob(options);
   }
   const [placement, setPlacement] = useState<JobPlacement | null>(null);
@@ -156,6 +162,7 @@ function WorkflowContent({
   const focusJob = useRef<string | null>(null);
   const addJobButton = useRef<HTMLButtonElement>(null);
   const [localOpened, setLocalOpened] = useState(false);
+  const [lintOpen, setLintOpen] = useState(false);
   const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs } = document.inspection;
@@ -172,6 +179,16 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const selectorEvidence = useMemo(
+    () =>
+      projectJobEvidence(
+        document.source,
+        diagnosed.inspection,
+        execution,
+        Boolean(document.githubSnapshot),
+      ),
+    [document.source, diagnosed.inspection, execution, document.githubSnapshot],
+  );
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
   const snapshot = isRepositorySnapshot(document);
@@ -372,62 +389,136 @@ function WorkflowContent({
     }
   }
 
+  const diagnosticsInPopover =
+    (view === "graph" && jobs.length > 0) ||
+    view === "fields" ||
+    (view === "source" && yamlEditable);
+  const diagnosticPanel =
+    diagnostics.length > 0 ? (
+      <WorkflowDiagnostics
+        document={diagnosed}
+        onSourceLine={(line) => {
+          setLintOpen(false);
+          setAnchor({ line });
+          setView("source");
+        }}
+        apply={async (command, expectedRevision) => {
+          if (document.revision !== expectedRevision) {
+            setFeedback("The workflow changed. Open the fix again.");
+            return;
+          }
+          if (await commit(command)) setView("diff");
+        }}
+      />
+    ) : null;
+
   return (
     <>
       <div className="viewer-toolbar">
-        <div className="view-switch" role="group" aria-label="Workflow view">
-          <Button
-            color="secondary"
-            variant={view === "graph" ? "soft" : "ghost"}
-            size="sm"
-            aria-pressed={view === "graph"}
-            onClick={() => setView("graph")}
-          >
-            <Branch aria-hidden="true" /> Graph
-          </Button>
-          {kind === "workflow" && (
+        <div className="workspace-view-controls">
+          <div className="view-switch" role="group" aria-label="Workflow view">
             <Button
               color="secondary"
-              variant={view === "fields" ? "soft" : "ghost"}
+              variant={view === "graph" ? "soft" : "ghost"}
               size="sm"
-              aria-pressed={view === "fields"}
-              onClick={() => setView("fields")}
+              aria-pressed={view === "graph"}
+              onClick={() => setView("graph")}
             >
-              Fields
+              <Branch aria-hidden="true" /> Graph
             </Button>
-          )}
-          <Button
-            color="secondary"
-            variant={view === "blocks" ? "soft" : "ghost"}
-            size="sm"
-            aria-pressed={view === "blocks"}
-            onClick={() => setView("blocks")}
-          >
-            Blocks
-          </Button>
-          <Button
-            color="secondary"
-            variant={view === "source" ? "soft" : "ghost"}
-            size="sm"
-            aria-pressed={view === "source"}
-            onClick={() => {
-              setAnchor(null);
-              setView("source");
-            }}
-          >
-            <Code aria-hidden="true" /> YAML
-          </Button>
-          {(document.diff || view === "diff") && (
+            {kind === "workflow" && (
+              <Button
+                color="secondary"
+                variant={view === "fields" ? "soft" : "ghost"}
+                size="sm"
+                aria-pressed={view === "fields"}
+                onClick={() => setView("fields")}
+              >
+                Fields
+              </Button>
+            )}
             <Button
               color="secondary"
-              variant={view === "diff" ? "soft" : "ghost"}
+              variant={view === "blocks" ? "soft" : "ghost"}
               size="sm"
-              aria-pressed={view === "diff"}
-              onClick={() => setView("diff")}
+              aria-pressed={view === "blocks"}
+              onClick={() => setView("blocks")}
             >
-              Diff
+              Blocks
             </Button>
-          )}
+            <Button
+              color="secondary"
+              variant={view === "source" ? "soft" : "ghost"}
+              size="sm"
+              aria-pressed={view === "source"}
+              onClick={() => {
+                setAnchor(null);
+                setView("source");
+              }}
+            >
+              <Code aria-hidden="true" /> YAML
+            </Button>
+            {(document.diff || view === "diff") && (
+              <Button
+                color="secondary"
+                variant={view === "diff" ? "soft" : "ghost"}
+                size="sm"
+                aria-pressed={view === "diff"}
+                onClick={() => setView("diff")}
+              >
+                Diff
+              </Button>
+            )}
+          </div>
+          <LintStatus
+            document={diagnosed}
+            pending={lint.pending}
+            open={lintOpen}
+            setOpen={setLintOpen}
+          >
+            {environment && (
+              <section className="lint-engine" aria-label="actionlint">
+                <div>
+                  <strong>
+                    actionlint
+                    {environment.actionlint.version
+                      ? " " + environment.actionlint.version
+                      : ""}
+                  </strong>
+                  <p role="status">
+                    {lint.pending
+                      ? "Checking this revision…"
+                      : (lint.report?.message ??
+                        (lint.report?.result
+                          ? "Checked revision " +
+                            document.revision +
+                            " · " +
+                            lint.report.result.diagnostics.length +
+                            " findings"
+                          : environment.actionlint.available
+                            ? environment.transport === "http"
+                              ? "Check this YAML on the connected server."
+                              : "Check this YAML locally."
+                            : environment.transport === "stdio"
+                              ? "Install with mise install actionlint@1.7.12."
+                              : "Unavailable on this server."))}
+                  </p>
+                </div>
+                {environment.actionlint.available && (
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    variant="outline"
+                    disabled={lint.pending}
+                    onClick={lint.run}
+                  >
+                    Run actionlint
+                  </Button>
+                )}
+              </section>
+            )}
+            {diagnosticsInPopover && diagnosticPanel}
+          </LintStatus>
         </div>
         <div
           className="workflow-commands"
@@ -456,54 +547,18 @@ function WorkflowContent({
                 Save file
               </Button>
             )}
-          {(view === "source" || view === "diff") && (
-            <>
-              {document.newFile &&
-                environment?.transport === "stdio" &&
-                environment.localRun && (
-                  <Button
-                    color="primary"
-                    size="sm"
-                    onClick={() => void onCreateFile().then(setFeedback)}
-                  >
-                    Create file
-                  </Button>
-                )}
-              {onExport && (
-                <Button
-                  color="secondary"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void onExport().then(setFeedback)}
-                >
-                  Download YAML
-                </Button>
-              )}
-            </>
-          )}
-          {((view === "diff" && document.diff && !document.hostFile) ||
-            (view === "source" && document.newFile)) && (
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                void Promise.resolve()
-                  .then(() => navigator.clipboard.writeText(document.source))
-                  .then(
-                    () => setFeedback("Copied YAML."),
-                    () => {
-                      setView("source");
-                      setFeedback(
-                        "Clipboard unavailable. Select the YAML to copy it.",
-                      );
-                    },
-                  );
-              }}
-            >
-              Copy YAML
-            </Button>
-          )}
+          {(view === "source" || view === "diff") &&
+            document.newFile &&
+            environment?.transport === "stdio" &&
+            environment.localRun && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() => void onCreateFile().then(setFeedback)}
+              >
+                Create file
+              </Button>
+            )}
           {editable && view === "graph" && (
             <Button
               color="secondary"
@@ -515,20 +570,32 @@ function WorkflowContent({
                 event.dataTransfer.setData(JOB_DRAG_TYPE, "job");
                 event.dataTransfer.effectAllowed = "copy";
               }}
-              onClick={() => beginAdd({ revision: document.revision })}
+              onClick={() =>
+                beginAdd({ revision: document.revision, placeholder: true })
+              }
             >
               Add job
             </Button>
           )}
-          <Button
-            color="secondary"
-            size="sm"
-            variant={view === "validate" ? "soft" : "ghost"}
-            aria-pressed={view === "validate"}
-            onClick={() => setView("validate")}
-          >
-            <ShieldCheck aria-hidden="true" /> Lint
-          </Button>
+          <WorkspaceJobSelectors
+            jobs={jobs}
+            evidence={selectorEvidence}
+            scope={
+              document.githubSnapshot?.origin ??
+              document.origin ??
+              document.fileOrigin
+            }
+            run={execution?.run}
+            readTool={callWorkflowTool}
+            openTool={openTool}
+            reviewRun={
+              execution?.sandboxControls?.rerun &&
+              execution.run.status === "completed"
+                ? onReviewExecution
+                : undefined
+            }
+            reviewJob={onReviewJob}
+          />
           <RunDestinations
             local={Boolean(localFile)}
             cloud={Boolean(dispatch && cloudOrigin)}
@@ -587,52 +654,6 @@ function WorkflowContent({
           </div>
         </section>
       )}
-      {view === "validate" && (
-        <>
-          <ValidationSummary document={diagnosed} />
-          {environment && (
-            <section className="lint-engine" aria-label="actionlint">
-              <div>
-                <strong>
-                  actionlint
-                  {environment.actionlint.version
-                    ? " " + environment.actionlint.version
-                    : ""}
-                </strong>
-                <p role="status">
-                  {lint.pending
-                    ? "Checking this revision…"
-                    : (lint.report?.message ??
-                      (lint.report?.result
-                        ? "Checked revision " +
-                          document.revision +
-                          " · " +
-                          lint.report.result.diagnostics.length +
-                          " findings"
-                        : environment.actionlint.available
-                          ? environment.transport === "http"
-                            ? "Check this YAML on the connected server."
-                            : "Check this YAML locally."
-                          : environment.transport === "stdio"
-                            ? "Install with mise install actionlint@1.7.12."
-                            : "Unavailable on this server."))}
-                </p>
-              </div>
-              {environment.actionlint.available && (
-                <Button
-                  size="sm"
-                  color="secondary"
-                  variant="outline"
-                  disabled={lint.pending}
-                  onClick={lint.run}
-                >
-                  Run actionlint
-                </Button>
-              )}
-            </section>
-          )}
-        </>
-      )}
       {view === "cloud" && dispatch && cloudOrigin && (
         <section className="workflow-check" aria-label="Cloud run">
           <h2>Run on GitHub</h2>
@@ -673,7 +694,7 @@ function WorkflowContent({
           <WorkflowSimulation
             active={view === "simulate"}
             document={document}
-            onValidate={() => setView("validate")}
+            onValidate={() => setLintOpen(true)}
             onJob={(id) => {
               focusJob.current = id;
               select(id);
@@ -819,11 +840,7 @@ function WorkflowContent({
         </section>
       )}
 
-      <div
-        hidden={view !== "graph"}
-        className="graph-workspace"
-        data-inspector={Boolean(addingJob || selectedJob)}
-      >
+      <div hidden={view !== "graph"} className="graph-workspace">
         {jobs.length > 0 && (
           <>
             <WorkflowGraph
@@ -839,6 +856,7 @@ function WorkflowContent({
                   : undefined
               }
               selectedJobId={selectedJobId}
+              pendingJob={addingJob?.placeholder ? addingJob : undefined}
               theme={theme}
               onSelect={select}
               onCreateAt={
@@ -858,6 +876,7 @@ function WorkflowContent({
                   ? (prerequisite) =>
                       beginAdd({
                         prerequisite,
+                        placeholder: true,
                         revision: document.revision,
                       })
                   : undefined
@@ -898,6 +917,7 @@ function WorkflowContent({
                       addingJob.insertBefore,
                     ])}
                     prerequisite={addingJob.prerequisite}
+                    blank={addingJob.placeholder}
                     insertBefore={addingJob.insertBefore}
                     document={document}
                     expectedRevision={addingJob.revision}
@@ -1131,15 +1151,15 @@ function WorkflowContent({
                     ) : (
                       <p>No steps listed.</p>
                     )}
-                    {editable && selectedJob.runsOn && (
-                      <AddStepBlock
-                        key={selectedJob.id}
-                        jobId={selectedJob.id}
-                        commit={commit}
-                      />
-                    )}
                     {editable && (
-                      <div className="edit-actions">
+                      <div className="inspector-actions">
+                        {selectedJob.runsOn && (
+                          <AddStepBlock
+                            key={selectedJob.id}
+                            jobId={selectedJob.id}
+                            commit={commit}
+                          />
+                        )}
                         <Button
                           color="secondary"
                           variant="soft"
@@ -1233,24 +1253,7 @@ function WorkflowContent({
         )}
       </div>
 
-      {view !== "fields" &&
-        (view !== "source" || !yamlEditable) &&
-        (diagnostics.length > 0 || view === "validate") && (
-          <WorkflowDiagnostics
-            document={diagnosed}
-            onSourceLine={(line) => {
-              setAnchor({ line });
-              setView("source");
-            }}
-            apply={async (command, expectedRevision) => {
-              if (document.revision !== expectedRevision) {
-                setFeedback("The workflow changed. Open the fix again.");
-                return;
-              }
-              if (await commit(command)) setView("diff");
-            }}
-          />
-        )}
+      {!diagnosticsInPopover && diagnosticPanel}
     </>
   );
 }
@@ -1259,7 +1262,6 @@ export function WorkflowViewer() {
   const {
     state,
     theme,
-    changeTheme,
     environment,
     callWorkflowTool,
     showInlineCard,
@@ -1270,6 +1272,7 @@ export function WorkflowViewer() {
     openWorkspace,
     askChatGPT,
     openLocalFile,
+    openFixture,
     openExample,
     createWorkflow,
     privateDraftsAvailable,
@@ -1281,7 +1284,6 @@ export function WorkflowViewer() {
     resolveFile,
     saveHostFile,
     saveNewFile,
-    exportYaml,
     openGitHubTool,
     openGitHubLink,
     goBack,
@@ -1289,6 +1291,9 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
+  const fixture =
+    document?.fixture ??
+    (document?.sourceKind === "example" ? defaultFixture : undefined);
   const retry = state.kind === "error" ? state.retry : undefined;
   const origin =
     document?.githubSnapshot?.origin ??
@@ -1335,6 +1340,8 @@ export function WorkflowViewer() {
       pullRequestNumber: filters?.pullRequestNumber,
     };
   }
+  const fixtureContext =
+    document && !pickerContext ? (fixture ?? defaultFixture) : undefined;
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt = nativeWorkspace
@@ -1386,46 +1393,82 @@ export function WorkflowViewer() {
       <header className="viewer-header">
         <div className="workflow-identity">
           <div className="workflow-icon">
-            <FileCode aria-hidden="true" />
+            {canGoBack ? (
+              <Button
+                className="workflow-back"
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                uniform
+                aria-label="Back"
+                title="Back"
+                onClick={goBack}
+              >
+                <ArrowLeftSm aria-hidden="true" />
+              </Button>
+            ) : (
+              <FileIcon aria-hidden="true" />
+            )}
           </div>
           <div>
-            <h1>
-              {github?.kind === "github-repositories"
-                ? "GitHub repositories"
-                : github
-                  ? `${github.repository.owner}/${github.repository.name}`
-                  : runAction
-                    ? `${runAction.target.owner}/${runAction.target.repo}`
-                    : document?.path?.split("/").pop() ||
-                      document?.inspection.name ||
-                      "Workflow"}
-            </h1>
-            <p>
-              {document?.sourceKind === "example" && (
-                <span>
-                  Example workflow<span aria-hidden="true"> · </span>
-                </span>
+            {fixtureContext ? (
+              <FixtureFilePicker
+                name={document?.path?.split("/").pop() ?? "ci.yml"}
+                fixture={fixtureContext}
+                select={openFixture}
+                openLocal={
+                  openLocalFile ? () => picker.current?.click() : undefined
+                }
+              />
+            ) : (
+              <h1>
+                {github?.kind === "github-repositories"
+                  ? "GitHub repositories"
+                  : github
+                    ? `${github.repository.owner}/${github.repository.name}`
+                    : runAction
+                      ? `${runAction.target.owner}/${runAction.target.repo}`
+                      : document?.path?.split("/").pop() ||
+                        document?.inspection.name ||
+                        "Workflow"}
+              </h1>
+            )}
+            <div className="fixture-workflow-meta">
+              {fixtureContext && (
+                <FixtureBranchPicker
+                  fixture={fixtureContext}
+                  local={!fixture}
+                  select={openFixture}
+                />
               )}
-              {document?.sourceKind === "draft" && (
-                <>Draft revision {document.revision} · </>
-              )}
-              {document?.sourceKind !== "draft" &&
-                Boolean(document?.diff || document?.newFile) && (
-                  <>Local draft · </>
+              <p>
+                {document?.sourceKind === "example" && (
+                  <span>
+                    Example workflow<span aria-hidden="true"> · </span>
+                  </span>
                 )}
-              {document?.path?.includes("/")
-                ? document.path.slice(0, document.path.lastIndexOf("/"))
-                : "GitHub Actions"}
-              {origin && (
-                <>
-                  {" "}
-                  · GitHub commit{" "}
-                  <code title={origin.headSha}>
-                    {origin.headSha.slice(0, 8)}
-                  </code>
-                </>
-              )}
-            </p>
+                {document?.sourceKind === "draft" && (
+                  <>Draft revision {document.revision} · </>
+                )}
+                {!fixtureContext &&
+                  document?.sourceKind !== "draft" &&
+                  Boolean(document?.diff || document?.newFile) && (
+                    <>Local draft · </>
+                  )}
+                {document?.path?.includes("/")
+                  ? document.path.slice(0, document.path.lastIndexOf("/"))
+                  : "GitHub Actions"}
+                {origin && (
+                  <>
+                    {" "}
+                    · GitHub commit{" "}
+                    <code title={origin.headSha}>
+                      {origin.headSha.slice(0, 8)}
+                    </code>
+                  </>
+                )}
+              </p>
+            </div>
           </div>
         </div>
         <div className="header-actions">
@@ -1476,31 +1519,6 @@ export function WorkflowViewer() {
               onCreate={createWorkflow}
             />
           )}
-          {changeTheme && (
-            <Button
-              color="secondary"
-              variant="ghost"
-              size="sm"
-              aria-label={
-                theme === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode"
-              }
-              onClick={() => changeTheme(theme === "dark" ? "light" : "dark")}
-            >
-              {theme === "dark" ? "Light mode" : "Dark mode"}
-            </Button>
-          )}
-          {canGoBack && (
-            <Button
-              color="secondary"
-              variant="ghost"
-              size="sm"
-              onClick={goBack}
-            >
-              Back
-            </Button>
-          )}
           {state.kind === "error" ? (
             <Button
               color="secondary"
@@ -1546,16 +1564,10 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {openLocalFile && !github && !runAction && !publish && (
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              onClick={() => picker.current?.click()}
-            >
-              <FolderOpen aria-hidden="true" /> Open YAML
-            </Button>
-          )}
+          {(fixtureContext || openLocalFile) &&
+            !github &&
+            !runAction &&
+            !publish && <FixtureRepositoryPicker select={openFixture} />}
           {workspacePrompt && askChatGPT && (
             <AskChatGPTAction
               key={workspacePrompt}
@@ -1712,7 +1724,6 @@ export function WorkflowViewer() {
           onSave={() => saveHostFile(document)}
           onResolveFile={(choice) => resolveFile(document, choice)}
           onCreateFile={() => saveNewFile(document)}
-          onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={(onCurrent) => refreshDraft(document, onCurrent)}
         />

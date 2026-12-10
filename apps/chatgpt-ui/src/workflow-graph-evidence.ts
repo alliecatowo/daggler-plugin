@@ -38,7 +38,7 @@ export function matchingGraphExecution(
     return execution;
 }
 
-function runBadge(
+export function runBadge(
   observation: RunObservation,
 ): Pick<JobEvidence, "label" | "tone" | "source"> {
   const source = "run";
