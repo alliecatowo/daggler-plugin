@@ -204,6 +204,17 @@ body {
   pointer-events: none;
 }
 
+.job-tile .react-flow__handle.connectable {
+  width: 12px;
+  height: 12px;
+  pointer-events: auto;
+}
+
+.job-tile-add {
+  flex: none;
+  margin-inline-start: auto;
+}
+
 .inspector {
   min-width: 0;
   padding: 16px;

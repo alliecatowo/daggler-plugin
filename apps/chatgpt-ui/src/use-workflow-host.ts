@@ -15,7 +15,7 @@ import {
   OpenAIExtensions,
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   exampleDocument,
   inspectDocument,
@@ -409,7 +409,7 @@ export function useWorkflowHost() {
     }
   }
 
-  function shareSelection(
+  const shareSelection = useCallback(function (
     document: WorkflowDocument | null,
     jobId: string | null,
   ) {
@@ -438,7 +438,7 @@ export function useWorkflowHost() {
       ? host.extensions.modelContext.update({ content })
       : host.app.updateModelContext({ content });
     void request.catch(() => {});
-  }
+  }, []);
 
   return {
     state,
