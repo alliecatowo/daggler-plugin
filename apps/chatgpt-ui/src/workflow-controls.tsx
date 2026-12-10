@@ -1,40 +1,55 @@
-import type { WorkflowEditCommand } from "@daggler/workflow";
+import type {
+  WorkflowEditCommand,
+  WorkflowEditStep,
+  WorkflowJob,
+} from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { Checkbox } from "@openai/apps-sdk-ui/components/Checkbox";
 import { Input } from "@openai/apps-sdk-ui/components/Input";
 import { Textarea } from "@openai/apps-sdk-ui/components/Textarea";
 import { useId, useState, type FormEvent } from "react";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
+type StepKind = WorkflowEditStep["type"];
+
+function newStep() {
+  return { id: crypto.randomUUID(), kind: "run" as StepKind };
+}
 
 export function AddJob({
   prerequisite,
+  jobs,
   commit,
   close,
 }: {
   prerequisite?: string;
+  jobs: WorkflowJob[];
   commit: Commit;
   close: () => void;
 }) {
-  const [stepType, setStepType] = useState<"run" | "uses">("run");
+  const [steps, setSteps] = useState(() => [newStep()]);
+  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
   const [saving, setSaving] = useState(false);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name")).trim();
-    const body = String(data.get("step")).trim();
+    const needs = data.getAll("need").map(String);
+    if (prerequisite) needs.unshift(prerequisite);
     setSaving(true);
     const saved = await commit({
       type: "job.add",
       jobId: String(data.get("jobId")).trim(),
       name: name || undefined,
       runsOn: String(data.get("runner")),
-      needs: prerequisite ? [prerequisite] : undefined,
-      steps: [
-        stepType === "run"
+      needs,
+      steps: steps.map(({ id, kind }) => {
+        const body = String(data.get(id));
+        return kind === "run"
           ? { type: "run", run: body }
-          : { type: "uses", uses: body },
-      ],
+          : { type: "uses", uses: body.trim() };
+      }),
     });
     setSaving(false);
     if (saved) close();
@@ -65,35 +80,92 @@ export function AddJob({
           <option value="windows-latest">Windows</option>
         </select>
       </label>
-      <label>
-        Step type
-        <select
-          value={stepType}
-          onChange={(event) =>
-            setStepType(event.currentTarget.value === "uses" ? "uses" : "run")
-          }
-        >
-          <option value="run">Run a command</option>
-          <option value="uses">Use an action</option>
-        </select>
-      </label>
-      {stepType === "run" ? (
-        <label>
-          Command
-          <Textarea key="run" name="step" required maxLength={16384} rows={2} />
-        </label>
-      ) : (
-        <label>
-          Action reference
-          <Input
-            key="uses"
-            name="step"
-            required
-            maxLength={512}
-            placeholder="owner/action@version"
-          />
-        </label>
+      {optionalNeeds.length > 0 && (
+        <details className="job-prerequisites">
+          <summary>Additional prerequisites</summary>
+          {optionalNeeds.map(({ id, name }) => (
+            <Checkbox
+              key={id}
+              name="need"
+              value={id}
+              label={name}
+              className="job-prerequisite"
+            />
+          ))}
+        </details>
       )}
+      {steps.map(({ id, kind }, index) => (
+        <fieldset className="new-job-step" key={id}>
+          <legend>Step {index + 1}</legend>
+          <label>
+            Step type
+            <select
+              value={kind}
+              onChange={(event) => {
+                const nextKind =
+                  event.currentTarget.value === "uses" ? "uses" : "run";
+                setSteps((prior) =>
+                  prior.map((step) =>
+                    step.id === id ? { ...step, kind: nextKind } : step,
+                  ),
+                );
+              }}
+            >
+              <option value="run">Run a command</option>
+              <option value="uses">Use an action</option>
+            </select>
+          </label>
+          {kind === "run" ? (
+            <label>
+              Command
+              <Textarea
+                key="run"
+                name={id}
+                required
+                maxLength={16384}
+                rows={2}
+              />
+            </label>
+          ) : (
+            <label>
+              Action reference
+              <Input
+                key="uses"
+                name={id}
+                required
+                maxLength={512}
+                placeholder="owner/action@version"
+              />
+            </label>
+          )}
+          {steps.length > 1 && (
+            <Button
+              type="button"
+              color="secondary"
+              variant="ghost"
+              size="xs"
+              aria-label={`Remove step ${index + 1}`}
+              onClick={() =>
+                setSteps((prior) => prior.filter((step) => step.id !== id))
+              }
+            >
+              Remove
+            </Button>
+          )}
+        </fieldset>
+      ))}
+      <div>
+        <Button
+          type="button"
+          color="secondary"
+          variant="ghost"
+          size="sm"
+          disabled={steps.length >= 50}
+          onClick={() => setSteps((prior) => [...prior, newStep()])}
+        >
+          Add step
+        </Button>
+      </div>
       <div className="edit-actions">
         <Button type="submit" color="primary" size="sm" disabled={saving}>
           Add job

@@ -528,6 +528,27 @@ body {
   border: 1px solid var(--color-border-default);
   border-radius: 0.5rem;
 }
+.new-job-step {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.5rem;
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 0.5rem;
+}
+
+.new-job-step legend {
+  padding-inline: 0.25rem;
+}
+
+.job-prerequisites summary {
+  cursor: pointer;
+}
+
+.job-prerequisite {
+  padding-block: 0.2rem;
+}
+
 .edit-actions {
   display: flex;
   flex-wrap: wrap;
