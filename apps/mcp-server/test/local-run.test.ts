@@ -82,6 +82,13 @@ test("local workflow plan requires a supported runner and execution shape", () =
     labels: ["ubuntu-latest"],
     jobs: ["check"],
   });
+  assert.throws(
+    () =>
+      localWorkflow(
+        source.replace("actions/checkout@v7", "actions/setup-node@v7"),
+      ),
+    /Docker image already includes Node.js.*run this workflow on GitHub/,
+  );
   for (const unsupported of [
     source.replace("ubuntu-latest", "self-hosted"),
     source.replace("ubuntu-latest", "ubuntu-latest\n    container: node:24"),
@@ -124,6 +131,16 @@ test("paired tools are app-only and verify the local path and displayed bytes", 
     (await call("prepare_local_run", { path, source: source + "# draft" }))
       .isError,
     true,
+  );
+  const invalidDraft = await call("prepare_local_run", {
+    path: ".github/workflows/unsaved.yml",
+    source: source.replace("ubuntu-latest", "self-hosted"),
+    draft: true,
+  });
+  assert.equal(invalidDraft.isError, true);
+  assert.match(
+    JSON.stringify(invalidDraft.content),
+    /supported literal Ubuntu runner/,
   );
   assert.equal(
     (await call("execute_local_run", { approvalToken: "a".repeat(43) }))
