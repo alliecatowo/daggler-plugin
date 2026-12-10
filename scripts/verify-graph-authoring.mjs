@@ -570,6 +570,62 @@ try {
     fontSize * (await zoomFactor(touch.locator(".graph"))) >= 15,
     "Test must remain readable at 320px with the inspector open",
   );
+
+  const releaseJobs = {
+    plan: [],
+    lint: ["plan"],
+    unit: ["plan"],
+    package: ["lint", "unit"],
+    browser: ["package"],
+    sbom: ["package"],
+    review: ["browser", "sbom"],
+    stage: ["review"],
+    report: ["stage"],
+  };
+  await page.setViewportSize({ width: 420, height: 844 });
+  await page.goto(url + "/live/?scene=file");
+  await app
+    .getByRole("textbox", { name: "Workflow YAML" })
+    .fill(
+      [
+        "name: Release",
+        "on: push",
+        "jobs:",
+        ...Object.entries(releaseJobs).flatMap(([id, needs]) => [
+          `  ${id}:`,
+          `    name: Release ${id}`,
+          "    runs-on: ubuntu-latest",
+          ...(needs.length ? [`    needs: [${needs.join(", ")}]`] : []),
+          "    steps:",
+          `      - name: Check ${id}`,
+          "        run: echo ready",
+        ]),
+        "",
+      ].join("\n"),
+    );
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  await app.getByRole("button", { name: "Fit graph", exact: true }).click();
+  const picker = app.getByRole("combobox", { name: "Inspect a graph job" });
+  await picker.focus();
+  assert.ok(
+    await picker.evaluate((control) => control === document.activeElement),
+  );
+  assert.equal(await picker.locator("option").count(), 10);
+  const inspector = app.getByRole("complementary", { name: "Job details" });
+  for (const [id, needs] of Object.entries(releaseJobs)) {
+    await picker.selectOption(id);
+    await inspector
+      .getByRole("heading", { name: `Release ${id}`, exact: true })
+      .waitFor();
+    await inspector.getByText(`Check ${id}`, { exact: true }).waitFor();
+    assert.equal(
+      await inspector.locator("dt:text-is('Needs') + dd").innerText(),
+      needs.join(", ") || "None",
+    );
+  }
+  assert.equal(await app.locator(".react-flow__node").count(), 9);
+  await closeInspector.click();
+  await picker.and(app.locator(":focus")).waitFor();
   console.log(
     "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, step drag/keyboard/removal, YAML and immutable commit graphs.",
   );

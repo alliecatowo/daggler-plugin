@@ -183,6 +183,7 @@ function WorkflowContent({
   const discardButton = useRef<HTMLButtonElement>(null);
   const jobHeading = useRef<HTMLHeadingElement>(null);
   const focusJob = useRef<string | null>(null);
+  const graphJobPicker = useRef<HTMLSelectElement | null>(null);
   const addJobButton = useRef<HTMLButtonElement>(null);
   const [lintOpen, setLintOpen] = useState(false);
   const localRunner = useRef<LocalRunActions>(null);
@@ -355,7 +356,8 @@ function WorkflowContent({
     (button || jobHeading.current)?.focus({ preventScroll: true });
   }, [movingStep, document.revision, selectedJobId, view]);
 
-  function select(id: string | null) {
+  function select(id: string | null, picker?: HTMLSelectElement) {
+    graphJobPicker.current = picker ?? null;
     setSelectedJobId(id);
     setAddingJob(null);
     setEditingJob(false);
@@ -1079,14 +1081,19 @@ function WorkflowContent({
                           uniform
                           aria-label="Close job details"
                           onClick={() => {
+                            const picker = graphJobPicker.current;
                             select(null);
-                            window.requestAnimationFrame(() =>
+                            window.requestAnimationFrame(() => {
+                              if (picker?.getClientRects().length) {
+                                picker.focus();
+                                return;
+                              }
                               window.document
                                 .querySelector<HTMLElement>(
                                   `.react-flow__node[data-id="${CSS.escape(selectedJob.id)}"]`,
                                 )
-                                ?.focus(),
-                            );
+                                ?.focus();
+                            });
                           }}
                         >
                           <X aria-hidden="true" />
