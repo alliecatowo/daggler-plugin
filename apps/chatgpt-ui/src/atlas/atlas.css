@@ -1,14 +1,18 @@
 /* Shared field, source, graph and evidence surfaces from the Daggler atlas. */
 .viewer,
 .inline-card {
-  --atlas-ink: light-dark(#242b27, #ebefe9);
-  --atlas-muted: light-dark(#57615b, #aeb9ad);
-  --atlas-line: light-dark(#dce0d8, #404940);
+  --atlas-ink: var(--color-text);
+  --atlas-muted: var(--color-text-secondary);
+  --atlas-line: var(--color-border-subtle);
   --atlas-tint: light-dark(#e7f1e7, #24382b);
   --atlas-accent: light-dark(#295d46, #afddbf);
-  --atlas-wash: light-dark(#f3f5f0, #252c26);
-  --atlas-canvas: light-dark(#eef1ea, #191f1b);
-  --atlas-panel: light-dark(#fff, #202622);
+  --atlas-wash: var(--color-surface-secondary);
+  --atlas-canvas: color-mix(
+    in srgb,
+    var(--color-surface-secondary) 82%,
+    var(--atlas-tint)
+  );
+  --atlas-panel: var(--color-surface);
   --atlas-mono: var(--font-mono, ui-monospace, monospace);
 }
 .atlas-field-panel {
@@ -246,7 +250,7 @@
   padding: 11px 12px 9px;
   background: var(--atlas-panel);
   color: var(--atlas-ink);
-  border: 1px solid light-dark(#cfd4cd, #465247);
+  border: 1px solid var(--color-border-default);
   border-radius: 12px;
   outline: 0;
   box-shadow: 0 3px 12px -6px #24372b33;
@@ -272,8 +276,8 @@
   flex: none;
   color: var(--atlas-accent);
 }
-.atlas-node-heading strong {
-  font: 650 14px/1.35 var(--font-sans, system-ui);
+.graph .atlas-node-heading strong {
+  font: 650 20px/1.18 var(--font-sans, system-ui);
   letter-spacing: -0.025em;
 }
 .atlas-node-path {
@@ -282,7 +286,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   margin-top: 3px;
-  font: 10px/1.4 var(--atlas-mono);
+  font: 11px/1.4 var(--atlas-mono);
   color: var(--atlas-muted);
 }
 .atlas-node-outline {
@@ -302,7 +306,7 @@
 .atlas-node-outline small {
   margin: 0;
   color: var(--atlas-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.5;
 }
 .atlas-outlet {
@@ -446,4 +450,14 @@
 }
 .atlas-diagnostic-actions .diagnostic-repair:not([hidden]) {
   flex-basis: 100%;
+}
+
+.atlas-graph-controls {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  background: var(--atlas-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 999px;
 }

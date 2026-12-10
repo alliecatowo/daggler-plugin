@@ -1,6 +1,11 @@
 import { JobNodeCard, StemAction } from "./atlas/job-node";
 import type { WorkflowInspection } from "@daggler/workflow";
-import { Branch, Expand } from "@openai/apps-sdk-ui/components/Icon";
+import {
+  Branch,
+  Expand,
+  Minus,
+  Plus,
+} from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -8,6 +13,8 @@ import {
   BaseEdge,
   getSmoothStepPath,
   type EdgeProps,
+  type OnConnectEnd,
+  type ReactFlowInstance,
   Handle,
   MarkerType,
   Panel,
@@ -68,6 +75,11 @@ function JobTile({
       {(hasOutgoing || editable) && (
         <Handle
           type="source"
+          title={
+            editable
+              ? "Drag to connect a job or create one on the canvas"
+              : undefined
+          }
           position={vertical ? Position.Bottom : Position.Right}
           isConnectable={editable}
         />
@@ -111,6 +123,18 @@ function DependencyEdge(props: EdgeProps<Dependency>) {
   );
 }
 
+export const JOB_DRAG_TYPE = "application/x-daggler-job";
+export type JobPlacement = { jobId: string; position: XYPosition };
+
+function layoutCoordinates(position: XYPosition, vertical: boolean) {
+  return vertical ? { x: position.y / 0.54, y: position.x / 0.88 } : position;
+}
+
+function clientPoint(event: MouseEvent | TouchEvent) {
+  const pointer = "changedTouches" in event ? event.changedTouches[0] : event;
+  return pointer ? { x: pointer.clientX, y: pointer.clientY } : null;
+}
+
 const edgeTypes = { dependency: DependencyEdge };
 const nodeTypes = { job: JobTile };
 const fitOptions = { padding: 0.18, maxZoom: 1.15 };
@@ -122,32 +146,59 @@ const edgeOptions = {
   },
 };
 
-function FitButton() {
+function GraphControls({ dragging }: { dragging: boolean }) {
   const flow = useReactFlow();
   const initialized = useNodesInitialized();
-  const canvasReady = useStore(({ width, height }) => width > 1 && height > 1);
-  const fitted = useRef(false);
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const lastSize = useRef({ width: 0, height: 0 });
   useEffect(() => {
-    if (!initialized || !canvasReady || fitted.current) return;
+    if (!initialized || dragging || width < 2 || height < 2) return;
+    if (width === lastSize.current.width && height === lastSize.current.height)
+      return;
     // Hosts can mount the graph while its enclosing sheet is still collapsed.
     const frame = requestAnimationFrame(() => {
-      fitted.current = true;
+      lastSize.current = { width, height };
       void flow.fitView(fitOptions);
     });
     return () => cancelAnimationFrame(frame);
-  }, [canvasReady, initialized, flow]);
+  }, [width, height, initialized, dragging, flow]);
   return (
-    <Button
-      size="md"
-      color="secondary"
-      variant="outline"
-      uniform
-      title="Fit graph"
-      aria-label="Fit graph"
-      onClick={() => void flow.fitView(fitOptions)}
-    >
-      <Expand aria-hidden="true" />
-    </Button>
+    <div className="atlas-graph-controls" role="group" aria-label="Graph zoom">
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        aria-label="Zoom out"
+        title="Zoom out"
+        onClick={() => void flow.zoomOut()}
+      >
+        <Minus aria-hidden="true" />
+      </Button>
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        aria-label="Zoom in"
+        title="Zoom in"
+        onClick={() => void flow.zoomIn()}
+      >
+        <Plus aria-hidden="true" />
+      </Button>
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        title="Fit graph"
+        aria-label="Fit graph"
+        onClick={() => void flow.fitView(fitOptions)}
+      >
+        <Expand aria-hidden="true" />
+      </Button>
+    </div>
   );
 }
 
@@ -260,6 +311,9 @@ type WorkflowGraphProps = {
   onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
   onInsertBetween?: (source: string, target: string) => void;
+  onCreateAt?: (position: XYPosition, prerequisite?: string) => void;
+  placement?: JobPlacement | null;
+  onPlacementApplied?: () => void;
 };
 
 export function WorkflowGraph({
@@ -272,6 +326,9 @@ export function WorkflowGraph({
   onDisconnect,
   onAddDependent,
   onInsertBetween,
+  onCreateAt,
+  placement,
+  onPlacementApplied,
 }: WorkflowGraphProps) {
   const [vertical, setVertical] = useState(
     () => window.matchMedia("(max-width: 600px)").matches,
@@ -302,6 +359,70 @@ export function WorkflowGraph({
     }
   }, [dragging, layoutKey, positions]);
   const nodes = useMemo(() => initialNodes(inspection), [inspection]);
+  const flow = useRef<ReactFlowInstance<JobNode, Dependency> | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const connectionStart = useRef<XYPosition | null>(null);
+  const [placedNode, setPlacedNode] = useState<string | null>(null);
+  useEffect(() => {
+    if (!placement || !nodes.some((node) => node.id === placement.jobId))
+      return;
+    setPositions((prior) =>
+      new Map(prior).set(placement.jobId, placement.position),
+    );
+    setPlacedNode(placement.jobId);
+    onPlacementApplied?.();
+  }, [placement, nodes, onPlacementApplied]);
+  useEffect(() => {
+    if (!placedNode || !measurements.get(placedNode)?.width) return;
+    const frame = requestAnimationFrame(() => {
+      void flow.current?.fitView(fitOptions);
+      setPlacedNode(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [measurements, placedNode]);
+
+  function createAt(point: XYPosition, prerequisite?: string) {
+    const pane = container.current?.querySelector(".react-flow__pane");
+    const hit = document.elementFromPoint(point.x, point.y);
+    if (
+      !pane ||
+      !hit ||
+      !(
+        hit === pane ||
+        (pane.contains(hit) &&
+          !hit.closest(
+            ".react-flow__node, .react-flow__edge, .react-flow__panel",
+          ))
+      ) ||
+      !flow.current
+    )
+      return;
+    const { x, y } = flow.current.screenToFlowPosition(point);
+    // Place the dependency's input port at the drop. Center an independent job.
+    const topLeft = {
+      x: x - (vertical ? 74 : prerequisite ? 0 : 93),
+      y: y - (vertical && prerequisite ? 0 : 45),
+    };
+    onCreateAt?.(layoutCoordinates(topLeft, vertical), prerequisite);
+  }
+
+  const endConnection: OnConnectEnd = (event, connection) => {
+    const start = connectionStart.current;
+    connectionStart.current = null;
+    const point = clientPoint(event);
+    if (
+      !onCreateAt ||
+      !point ||
+      !start ||
+      connection.toNode ||
+      connection.isValid ||
+      connection.fromHandle?.type !== "source" ||
+      !connection.fromNode
+    )
+      return;
+    if (Math.hypot(point.x - start.x, point.y - start.y) < 6) return;
+    createAt(point, connection.fromNode.id);
+  };
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
@@ -377,13 +498,7 @@ export function WorkflowGraph({
       setPositions((prior) => {
         const next = new Map(prior);
         for (const { id, position } of moved) {
-          if (position)
-            next.set(
-              id,
-              vertical
-                ? { x: position.y / 0.54, y: position.x / 0.88 }
-                : position,
-            );
+          if (position) next.set(id, layoutCoordinates(position, vertical));
         }
         return next;
       });
@@ -392,11 +507,24 @@ export function WorkflowGraph({
 
   return (
     <div
+      ref={container}
       className="graph"
+      onDragOver={(event) => {
+        if (!onCreateAt || !event.dataTransfer.types.includes(JOB_DRAG_TYPE))
+          return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        if (!onCreateAt || event.dataTransfer.getData(JOB_DRAG_TYPE) !== "job")
+          return;
+        event.preventDefault();
+        createAt({ x: event.clientX, y: event.clientY });
+      }}
       data-vertical={vertical}
       aria-label="GitHub Actions job dependencies"
     >
-      <ReactFlow
+      <ReactFlow<JobNode, Dependency>
         key={vertical ? "vertical" : "horizontal"}
         nodes={nodes.map((node) => ({
           ...node,
@@ -429,6 +557,13 @@ export function WorkflowGraph({
             (edge) => edge.source === source && edge.target === target,
           )
         }
+        onInit={(instance) => {
+          flow.current = instance;
+        }}
+        onConnectStart={(event) => {
+          connectionStart.current = clientPoint(event);
+        }}
+        onConnectEnd={endConnection}
         onConnect={({ source, target }) => onConnect?.(source, target)}
         zoomOnScroll={false}
         zoomOnDoubleClick={false}
@@ -461,7 +596,7 @@ export function WorkflowGraph({
           </Panel>
         )}
         <Panel position="bottom-right">
-          <FitButton />
+          <GraphControls dragging={dragging} />
         </Panel>
       </ReactFlow>
     </div>

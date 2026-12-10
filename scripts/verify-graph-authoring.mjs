@@ -30,6 +30,11 @@ try {
   assert.equal(await app.locator(".atlas-job").count(), 3);
 
   const original = edge(app, "build", "test");
+  await app
+    .getByRole("button", { name: "Add job", exact: true })
+    .evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+    });
   await original.focus();
   assert.equal(await opacity(original.locator(".atlas-edge-outlet")), "1");
   await original
@@ -52,6 +57,141 @@ try {
     .allTextContents();
   assert.match(yaml.join("\n"), /\brun: echo gate\b/);
 
+  // Start a fresh fixture so each native gesture can be checked against its YAML graph.
+  await page.goto(url + "/live/?scene=file");
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  const pane = app.locator(".react-flow__pane");
+  const node = (id) => app.getByTestId("rf__node-" + id);
+  const center = async (locator) => {
+    const rect = await locator.boundingBox();
+    assert.ok(rect);
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+  };
+  async function drag(source, to) {
+    const from = await center(source);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 16 });
+    await page.mouse.up();
+  }
+  async function settled() {
+    // React Flow measures nodes and applies fit on the next frame after the inspector resizes.
+    await pane.evaluate(async () => {
+      for (let i = 0; i < 4; i++)
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  }
+  const layout = (id) =>
+    node(id).evaluate((el) => {
+      const { e: x, f: y } = new DOMMatrixReadOnly(
+        getComputedStyle(el).transform,
+      );
+      return { x, y };
+    });
+  await node("test").hover();
+  const before = await layout("test");
+  const tile = node("test").locator(".atlas-node-heading");
+  const from = await center(tile);
+  await drag(tile, { x: from.x - 35, y: from.y + 20 });
+  const after = await layout("test");
+  assert.ok(
+    Math.abs(after.x - before.x) > 10,
+    "Dragging the tile should move its layout",
+  );
+  assert.equal(await app.locator(".atlas-job").count(), 3);
+  assert.equal(await app.locator(".react-flow__edge").count(), 2);
+
+  await settled();
+  await drag(
+    node("typecheck").locator(".react-flow__handle.source"),
+    await center(node("test").locator(".react-flow__handle.target")),
+  );
+  await edge(app, "typecheck", "test").waitFor();
+  assert.equal(await app.getByRole("textbox", { name: "Job ID" }).count(), 0);
+
+  const graph = app.locator(".graph");
+  async function spot(xFraction, yFraction) {
+    await settled();
+    const bounds = await pane.boundingBox();
+    assert.ok(bounds);
+    const local = await pane.evaluate(
+      (el, [xFraction, yFraction]) => {
+        const r = el.getBoundingClientRect();
+        for (const [x, y] of [
+          [xFraction, yFraction],
+          [0.7, 0.25],
+          [0.7, 0.8],
+          [0.2, 0.7],
+          [0.2, 0.35],
+          [0.4, 0.2],
+          [0.4, 0.8],
+        ]) {
+          if (
+            document.elementFromPoint(r.x + r.width * x, r.y + r.height * y) ===
+            el
+          )
+            return { x: r.width * x, y: r.height * y };
+        }
+        throw new Error("No empty drop target on the canvas");
+      },
+      [xFraction, yFraction],
+    );
+    const point = { x: bounds.x + local.x, y: bounds.y + local.y };
+    const world = await graph
+      .locator(".react-flow__viewport")
+      .evaluate((el, local) => {
+        const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+        return {
+          x: (local.x - matrix.e) / matrix.a,
+          y: (local.y - matrix.f) / matrix.d,
+        };
+      }, local);
+    return { point, world, local };
+  }
+  const dependentDrop = await spot(0.84, 0.76);
+  await drag(
+    node("build").locator(".react-flow__handle.source"),
+    dependentDrop.point,
+  );
+  await app.getByRole("heading", { name: "Add job after build" }).waitFor();
+  const submitJob = async (id) => {
+    const form = app
+      .locator("form")
+      .filter({ has: app.getByRole("textbox", { name: "Job ID" }) });
+    await form.getByRole("textbox", { name: "Job ID" }).fill(id);
+    await form
+      .getByRole("textbox", { name: "Command", exact: true })
+      .fill("echo ready");
+    await form.getByRole("button", { name: "Add job", exact: true }).click();
+    await node(id).waitFor();
+  };
+  await submitJob("placed");
+  await edge(app, "build", "placed").waitFor();
+  const placed = await layout("placed");
+  assert.ok(
+    Math.abs(placed.x - dependentDrop.world.x) < 4 &&
+      Math.abs(placed.y - (dependentDrop.world.y - 45)) < 4,
+    "Dependent job input should land at the drop",
+  );
+
+  const independentDrop = await spot(0.15, 0.17);
+  await app
+    .getByRole("button", { name: "Add job", exact: true })
+    .dragTo(pane, { targetPosition: independentDrop.local });
+  await app.getByRole("heading", { name: "Add job", exact: true }).waitFor();
+  await submitJob("independent");
+  assert.equal(
+    await app
+      .locator('.react-flow__edge[aria-label$=" to independent"]')
+      .count(),
+    0,
+  );
+  const independent = await layout("independent");
+  assert.ok(
+    Math.abs(independent.x - (independentDrop.world.x - 93)) < 4 &&
+      Math.abs(independent.y - (independentDrop.world.y - 45)) < 4,
+    "Independent job should be centered at the drop",
+  );
   await page.goto(url + "/live/?scene=failure");
   await app.getByRole("button", { name: "Read failed step" }).click();
   await app.getByRole("button", { name: "Workflow at this commit" }).click();
@@ -82,6 +222,17 @@ try {
     ),
     "1",
   );
+  await addAfter.tap({ trial: true });
+  const legibility = await touch
+    .getByLabel("Inspect Build job", { exact: true })
+    .locator(".atlas-node-heading strong")
+    .evaluate((title) => {
+      const zoom = new DOMMatrixReadOnly(
+        getComputedStyle(title.closest(".react-flow__viewport")).transform,
+      ).a;
+      return parseFloat(getComputedStyle(title).fontSize) * zoom;
+    });
+  assert.ok(legibility >= 15, "Job names should remain readable at 390px");
   await addAfter.tap();
   await touch.getByRole("heading", { name: "Add job after build" }).waitFor();
   await touch.getByRole("button", { name: "Cancel" }).tap();
@@ -102,7 +253,7 @@ try {
     .getByRole("heading", { name: "Insert job between build and test" })
     .waitFor();
   console.log(
-    "Verified pointer and touch job stems, keyboard and touch edge insertion, preserved neighboring dependency, edited YAML and read-only commit graph in the local host fixture.",
+    "Verified tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, YAML and immutable commit graphs.",
   );
 } finally {
   await browser.close();
