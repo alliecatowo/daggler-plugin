@@ -882,8 +882,7 @@ body {
   font-family: inherit;
 }
 
-.yaml-editor .cm-content,
-.yaml-editor .cm-gutter {
+.yaml-editor .cm-content {
   padding-block: 10px;
 }
 
