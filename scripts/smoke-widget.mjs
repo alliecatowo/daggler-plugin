@@ -304,6 +304,18 @@ try {
 
   await blocks.press("Enter");
   const outline = app.getByRole("table", { name: "YAML outline fields" });
+  const outlinePane = app.getByRole("region", { name: "YAML outline" });
+  const sourcePane = app.getByRole("region", { name: "YAML source" });
+  const narrowOutline = await outlinePane.boundingBox();
+  const narrowSource = await sourcePane.boundingBox();
+  assert.ok(narrowSource.y > narrowOutline.y);
+  assert.equal(narrowSource.x, narrowOutline.x);
+  await page.setViewportSize({ width: 1_200, height: 640 });
+  const wideOutline = await outlinePane.boundingBox();
+  const wideSource = await sourcePane.boundingBox();
+  assert.ok(wideSource.x > wideOutline.x);
+  assert.equal(wideSource.y, wideOutline.y);
+  await page.setViewportSize({ width: 390, height: 640 });
   const field = (key) =>
     outline.getByRole("button", { name: `Expand ${key}`, exact: true });
   const jump = (key) =>
