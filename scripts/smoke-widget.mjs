@@ -164,8 +164,16 @@ const hostHtml = `<!doctype html>
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
-  if (query.has("malformed")) fixture.source = ${JSON.stringify(malformedSource)};
-  let fileText = fixture.source;
+  if (query.has("malformed")) {
+    fixture.sourceKind = "provided";
+    fixture.source = ${JSON.stringify(malformedSource)};
+    fixture.githubSnapshot = {
+      owner: "Acme", repo: "pipeline", runId: 1, attempt: 1, headSha: "f".repeat(40)
+    };
+  }
+  let fileText = query.has("crlf")
+    ? fixture.source.replaceAll("\\n", "\\r\\n")
+    : fixture.source;
   let etag = "fixture-1";
   window.requests = [];
   window.setDisplayMode = (displayMode) => {
@@ -219,7 +227,9 @@ const hostHtml = `<!doctype html>
       } else {
         fileText = params.text;
         etag = "fixture-2";
-        send({id, result: {outcome: "saved", etag}});
+        const confirmSave = () => send({id, result: {outcome: "saved", etag}});
+        if (query.has("crlf")) window.confirmFileSave = confirmSave;
+        else confirmSave();
       }
     }
     if (method === "tools/call" && openDraft) {
@@ -344,17 +354,20 @@ try {
   const blocks = workspace.getByRole("button", { name: "Blocks", exact: true });
   const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
-  const source = app.getByLabel("Workflow YAML");
-  const yamlSource = source;
+  const yamlSource = app.getByLabel("Workflow YAML");
+  const editableYaml = app.getByRole("textbox", { name: "Workflow YAML" });
+  const sourcePane = app.getByRole("region", { name: "YAML source" });
+  const source = sourcePane.getByLabel("Workflow YAML");
+  const editorText = async () =>
+    (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
   await yaml.click();
-  await yamlSource.locator(".hljs-attr").first().waitFor();
-  assert.equal(await yamlSource.locator("code").textContent(), example.source);
+  await editableYaml.locator(".yaml-key").first().waitFor();
+  assert.match(await editorText(), /name: Pull request checks/);
 
   await blocks.press("Enter");
   await source.locator(".hljs-attr").first().waitFor();
   const outline = app.getByRole("table", { name: "YAML outline fields" });
   const outlinePane = app.getByRole("region", { name: "YAML outline" });
-  const sourcePane = app.getByRole("region", { name: "YAML source" });
   const narrowOutline = await outlinePane.boundingBox();
   const narrowSource = await sourcePane.boundingBox();
   assert.ok(narrowSource.y > narrowOutline.y);
@@ -421,7 +434,7 @@ try {
   assert.equal(await focusedLine.textContent(), "          - os: macos-latest");
   assert.equal(await source.textContent(), example.source);
   await yaml.click();
-  assert.equal(await source.textContent(), example.source);
+  assert.match(await editorText(), /name: Pull request checks/);
   assert.equal(await diff.count(), 0);
   assert.equal(
     await page.evaluate(() =>
@@ -431,6 +444,7 @@ try {
     ),
     false,
   );
+  await app.locator(".cm-lineNumbers").waitFor();
 
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Open workspace" }).waitFor();
@@ -568,10 +582,11 @@ try {
     { name: "open_example_workflow", arguments: {} },
   ]);
 
-  await page.goto(`${url}/?mode=fullscreen&file&path=%2F`);
+  await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   await blocks.click();
   await field("env").click();
+  const crlfSource = example.source.replaceAll("\n", "\r\n");
   const editValue = (key) =>
     outline.getByRole("button", { name: `Edit value of ${key}`, exact: true });
   await editValue("BUILD_LABEL").press("Enter");
@@ -581,7 +596,7 @@ try {
   await stringEditor.waitFor({ state: "detached" });
   assert.equal(
     await source.textContent(),
-    example.source.replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"'),
+    crlfSource.replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"'),
   );
   await editValue("FEATURE_ENABLED").click();
   const booleanEditor = outline.getByRole("form", {
@@ -595,7 +610,7 @@ try {
   await booleanEditor.waitFor({ state: "detached" });
   assert.equal(
     await source.textContent(),
-    example.source
+    crlfSource
       .replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"')
       .replace("FEATURE_ENABLED: true", "FEATURE_ENABLED: false"),
   );
@@ -613,8 +628,10 @@ try {
     .innerText();
   assert.match(primitiveDiff, /[+].*FEATURE_ENABLED: false # keep this note/);
   assert.match(primitiveDiff, /[+].*BUILD_LABEL: "true"/);
+  await yaml.click();
+  assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
-  await page.goto(`${url}/?mode=fullscreen&file`);
+  await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
   await app.getByRole("button", { name: "Add job", exact: true }).click();
@@ -666,12 +683,39 @@ try {
     /echo last step[^\n]*\n[+].*echo first save[^\n]*\n[+].*echo moved step/,
   );
   await save.click();
-  await app.getByText("This revision has no source changes.").waitFor();
-
-  await graph.click();
-  await app.getByRole("button", { name: "Edit step 1: Step 1" }).click();
-  await app.getByLabel("Command", { exact: true }).fill("echo second save");
-  await app.getByRole("button", { name: "Save step" }).click();
+  await page.waitForFunction(
+    () => typeof window.confirmFileSave === "function",
+  );
+  const savedYaml = await page.evaluate(
+    () =>
+      window.requests.find(({ method }) => method === "openai/resources/write")
+        .params.text,
+  );
+  assert.ok(savedYaml.includes("\r\n"));
+  assert.equal(savedYaml.replaceAll("\r\n", "").includes("\n"), false);
+  await workspace.getByRole("button", { name: "YAML" }).click();
+  const raw = app.getByRole("textbox", { name: "Workflow YAML" });
+  assert.equal(
+    await raw.evaluate((node) => {
+      const id = node.getAttribute("aria-describedby");
+      return node.ownerDocument.getElementById(id)?.textContent.trim();
+    }),
+    "Press Escape, then Tab to leave the editor.",
+  );
+  await raw.press("Escape");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await raw.evaluate((node) =>
+      node.closest(".cm-editor").contains(node.ownerDocument.activeElement),
+    ),
+    false,
+  );
+  await raw.fill(savedYaml.replace("echo last step", "echo second save"));
+  await page.evaluate(() => window.confirmFileSave());
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Saved through the host." })
+    .waitFor();
   await diff.click();
   await save.click();
   await app
@@ -685,6 +729,10 @@ try {
     window.requests
       .filter(({ method }) => method === "openai/resources/write")
       .map(({ params }) => params),
+  );
+  assert.equal(
+    writes[1].text,
+    savedYaml.replace("echo last step", "echo second save"),
   );
   assert.deepEqual(
     writes.map(({ ifMatch }) => ifMatch),
@@ -865,11 +913,17 @@ try {
   assert.deepEqual(await toolCalls(), [
     { name: "confirm_workflow_publish", arguments: { approvalToken } },
   ]);
+  await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
   await page.getByRole("button", { name: "Open YAML" }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await page.getByRole("button", { name: "Switch to light mode" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views and entrypoints, workflow Blocks, repository navigation, workflow edits, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
+    "Verified native entrypoints, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
