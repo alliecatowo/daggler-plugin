@@ -100,6 +100,31 @@ try {
   await shot("rerun", rerun);
   await app.getByRole("button", { name: "Confirm rerun" }).click();
   await app.getByText(/Fixture receipt/).waitFor();
+  await page.goto(url + "?scene=failure&attempts=3");
+  await app.getByRole("button", { name: "Read failed step" }).click();
+  await app.getByRole("region", { name: "Redacted log reader" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await app.getByRole("button", { name: "Workflow at this commit" }).click();
+  await app.getByRole("button", { name: "Attempt #2", exact: true }).click();
+  const history = app.getByRole("group", { name: "Run attempts" });
+  await history
+    .getByRole("button", { name: "Latest attempt #3 Cancelled" })
+    .waitFor();
+  await history
+    .getByRole("button", { name: /^Attempt #2/, pressed: true })
+    .waitFor();
+  assert.equal(await history.getByRole("button").count(), 3);
+  await history
+    .getByRole("button", { name: "Attempt #1", exact: true })
+    .click();
+  await app.getByRole("button", { name: "Attempt #1", exact: true }).click();
+  await history
+    .getByRole("button", { name: "Attempt #1 Passed", pressed: true })
+    .waitFor();
+  await history
+    .getByRole("button", { name: "Latest attempt #3 Cancelled" })
+    .click();
+  await app.getByRole("button", { name: "Attempt #3", exact: true }).waitFor();
   await page.goto(url + "?scene=history");
   await shot("history", app.locator(".inline-card:has(h1)"));
   await app.getByRole("button", { name: /#89/ }).click();

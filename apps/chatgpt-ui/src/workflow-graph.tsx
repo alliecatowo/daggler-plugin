@@ -47,6 +47,7 @@ type JobNode = Node<
     job: WorkflowJob;
     evidence: JobEvidence;
     selected: boolean;
+    pending?: boolean;
     vertical?: boolean;
     hasIncoming: boolean;
     hasOutgoing: boolean;
@@ -63,6 +64,7 @@ function JobTile({
     job,
     evidence,
     selected,
+    pending,
     vertical,
     hasIncoming,
     hasOutgoing,
@@ -91,6 +93,7 @@ function JobTile({
       job={job}
       evidence={evidence}
       selected={selected}
+      pending={pending}
       vertical={vertical}
       onAddDependent={onAddDependent}
       onReviewJob={
@@ -353,6 +356,7 @@ type WorkflowGraphProps = {
   onReviewJob?: (jobId: number) => void;
   draftId?: string;
   selectedJobId: string | null;
+  pendingJob?: { prerequisite?: string };
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
   onConnect?: (from: string, to: string) => void;
@@ -373,6 +377,7 @@ export function WorkflowGraph({
   onReviewJob,
   draftId,
   selectedJobId,
+  pendingJob,
   theme,
   onSelect,
   onConnect,
@@ -420,10 +425,58 @@ export function WorkflowGraph({
       ),
     [source, inspection, exactExecution, origin],
   );
+  const pendingId = ":new-job";
+  const pendingParent = pendingJob?.prerequisite
+    ? nodes.find(({ id }) => id === pendingJob.prerequisite)
+    : undefined;
+  const parentPosition = pendingParent
+    ? (positions.get(pendingParent.id) ?? pendingParent.position)
+    : undefined;
+  const canvasNodes: JobNode[] = pendingJob
+    ? [
+        ...nodes,
+        {
+          id: pendingId,
+          type: "job",
+          ariaLabel: "New job, not yet added to YAML",
+          draggable: false,
+          selectable: false,
+          position: parentPosition
+            ? { x: parentPosition.x + 275, y: parentPosition.y + 145 }
+            : {
+                x: 0,
+                y:
+                  Math.max(
+                    0,
+                    ...nodes.map(
+                      ({ id, position }) => (positions.get(id) ?? position).y,
+                    ),
+                  ) + 164,
+              },
+          data: {
+            job: { id: pendingId, name: "New job", runsOn: null, steps: [] },
+            evidence: {
+              source: "missing",
+              tone: "quiet",
+              label: "No run",
+              steps: [],
+            },
+            pending: true,
+            selected: true,
+            hasIncoming: Boolean(pendingParent),
+            hasOutgoing: false,
+          },
+        },
+      ]
+    : nodes;
   const flow = useRef<ReactFlowInstance<JobNode, Dependency> | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const connectionStart = useRef<XYPosition | null>(null);
   const [placedNode, setPlacedNode] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingJob) setPlacedNode(pendingId);
+    else setPlacedNode((prior) => (prior === pendingId ? null : prior));
+  }, [pendingJob, pendingId]);
   useEffect(() => {
     if (!placement || !nodes.some((node) => node.id === placement.jobId))
       return;
@@ -502,6 +555,17 @@ export function WorkflowGraph({
         focusable: Boolean(onDisconnect || onInsertBetween),
       };
     });
+  if (pendingParent) {
+    edges.push({
+      id: pendingId,
+      source: pendingParent.id,
+      target: pendingId,
+      type: "dependency",
+      selectable: false,
+      focusable: false,
+      style: { strokeDasharray: "4 4" },
+    });
+  }
   const selectedEdge = edges.find(({ selected }) => selected);
 
   const updateEdges: OnEdgesChange<Dependency> = (changes) => {
@@ -585,97 +649,102 @@ export function WorkflowGraph({
       data-vertical={vertical}
       aria-label="GitHub Actions job dependencies"
     >
-      <ReactFlow<JobNode, Dependency>
-        key={vertical ? "vertical" : "horizontal"}
-        nodes={nodes.map((node) => ({
-          ...node,
-          position: project(positions.get(node.id) ?? node.position),
-          // React Flow hides nodes and their edges when controlled measurements are lost.
-          measured: measurements.get(node.id),
-          selected: node.id === selectedJobId,
-          data: {
-            ...node.data,
-            vertical,
-            editable: Boolean(onConnect),
-            onReviewJob,
-            onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
-            selected: node.id === selectedJobId,
-          },
-        }))}
-        edges={edges}
-        nodeTypes={nodeTypes}
-        edgeTypes={edgeTypes}
-        defaultEdgeOptions={edgeOptions}
-        colorMode={theme}
-        minZoom={0.05}
-        maxZoom={2}
-        deleteKeyCode={null}
-        nodesConnectable={Boolean(onConnect)}
-        isValidConnection={({ source, target }) =>
-          source !== target &&
-          !inspection.edges.some(
-            (edge) => edge.source === source && edge.target === target,
-          )
-        }
-        onInit={(instance) => {
-          flow.current = instance;
-        }}
-        onConnectStart={(event) => {
-          connectionStart.current = clientPoint(event);
-        }}
-        onConnectEnd={endConnection}
-        onConnect={({ source, target }) => onConnect?.(source, target)}
-        zoomOnScroll={false}
-        zoomOnDoubleClick={false}
-        onNodeDragStart={() => setDragging(true)}
-        onNodeDragStop={() => setDragging(false)}
-        onNodesChange={updateNodes}
-        onEdgesChange={updateEdges}
-        onPaneClick={() => {
-          setSelectedEdgeId(null);
-          onSelect(null);
-        }}
-        proOptions={{ hideAttribution: true }}
-      >
-        <Background gap={12} size={0.8} color="var(--atlas-dot)" />
-        <Panel position="top-left" className="graph-label">
-          <Branch aria-hidden="true" />{" "}
-          {exactExecution
-            ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
-            : "Dependencies"}
-        </Panel>
-        {exactExecution && onReviewExecution && (
-          <Panel position="top-right" className="graph-run-actions">
-            <Button
-              size="sm"
-              color="secondary"
-              variant="outline"
-              onClick={onReviewExecution}
-            >
-              {exactExecution.sandboxControls?.rerun
-                ? "Review rerun"
-                : "View attempt"}
-            </Button>
+      <div className="graph-canvas">
+        <ReactFlow<JobNode, Dependency>
+          key={vertical ? "vertical" : "horizontal"}
+          nodes={canvasNodes.map((node) => ({
+            ...node,
+            position: project(positions.get(node.id) ?? node.position),
+            // React Flow hides nodes and their edges when controlled measurements are lost.
+            measured: measurements.get(node.id),
+            selected: node.id === selectedJobId || node.data.pending,
+            data: {
+              ...node.data,
+              vertical,
+              editable: Boolean(onConnect) && !node.data.pending,
+              onReviewJob,
+              onAddDependent:
+                !node.data.pending && onAddDependent
+                  ? () => onAddDependent(node.id)
+                  : undefined,
+              selected: node.id === selectedJobId || Boolean(node.data.pending),
+            },
+          }))}
+          edges={edges}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          defaultEdgeOptions={edgeOptions}
+          colorMode={theme}
+          minZoom={0.05}
+          maxZoom={2}
+          deleteKeyCode={null}
+          nodesConnectable={Boolean(onConnect)}
+          isValidConnection={({ source, target }) =>
+            source !== target &&
+            !inspection.edges.some(
+              (edge) => edge.source === source && edge.target === target,
+            )
+          }
+          onInit={(instance) => {
+            flow.current = instance;
+          }}
+          onConnectStart={(event) => {
+            connectionStart.current = clientPoint(event);
+          }}
+          onConnectEnd={endConnection}
+          onConnect={({ source, target }) => onConnect?.(source, target)}
+          zoomOnScroll={false}
+          zoomOnDoubleClick={false}
+          onNodeDragStart={() => setDragging(true)}
+          onNodeDragStop={() => setDragging(false)}
+          onNodesChange={updateNodes}
+          onEdgesChange={updateEdges}
+          onPaneClick={() => {
+            setSelectedEdgeId(null);
+            onSelect(null);
+          }}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background gap={12} size={0.8} color="var(--atlas-dot)" />
+          <Panel position="top-left" className="graph-label">
+            <Branch aria-hidden="true" />{" "}
+            {exactExecution
+              ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
+              : "Dependencies"}
           </Panel>
-        )}
-        {selectedEdge && onDisconnect && (
-          <Panel position="bottom-left">
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              aria-label={`Disconnect ${selectedEdge.source} from ${selectedEdge.target}`}
-              disabled={disconnecting}
-              onClick={() => void disconnect()}
-            >
-              Disconnect dependency
-            </Button>
+          {exactExecution && onReviewExecution && (
+            <Panel position="top-right" className="graph-run-actions">
+              <Button
+                size="sm"
+                color="secondary"
+                variant="outline"
+                onClick={onReviewExecution}
+              >
+                {exactExecution.sandboxControls?.rerun
+                  ? "Review rerun"
+                  : "View attempt"}
+              </Button>
+            </Panel>
+          )}
+          {selectedEdge && onDisconnect && (
+            <Panel position="bottom-left">
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                aria-label={`Disconnect ${selectedEdge.source} from ${selectedEdge.target}`}
+                disabled={disconnecting}
+                onClick={() => void disconnect()}
+              >
+                Disconnect dependency
+              </Button>
+            </Panel>
+          )}
+          <Panel position="bottom-right">
+            <GraphControls dragging={dragging} />
           </Panel>
-        )}
-        <Panel position="bottom-right">
-          <GraphControls dragging={dragging} />
-        </Panel>
-      </ReactFlow>
+        </ReactFlow>
+      </div>
     </div>
   );
 }

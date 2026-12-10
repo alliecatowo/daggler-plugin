@@ -1,0 +1,12 @@
+.viewer .anchored-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-inline-size: calc(100vw - 24px);
+  max-block-size: min(
+    var(--anchored-available-height, 100vh),
+    var(--anchored-max-height, 440px)
+  );
+  overflow: auto;
+  color: var(--color-text);
+}

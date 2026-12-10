@@ -40,7 +40,7 @@ Run `mise run design:preview` to open the design gallery at the printed loopback
 
 ## Work with local workflow files
 
-Open **Diagnostics** at the bottom of the workflow editor to see live errors, warnings, and advisory information. Select a finding to reveal its YAML. Built-in findings, including action input and caching advisories, are also available to the agent through `validate_workflow`. The packaged stdio plugin additionally checks the unsaved buffer automatically with the pinned `actionlint` binary. The host file entrypoint supports `.yml` and `.yaml`. In a host that opens the file with Daggler, **Save file** writes against the original version. The exact installed Codex file-tree route is tracked in [#36](https://github.com/alliecatowo/daggler-plugin/issues/36).
+Open **Lint** in the workspace toolbar to see live errors, warnings, and advisory information. Select a finding to reveal its YAML. Built-in findings, including action input and caching advisories, are also available to the agent through `validate_workflow`. The packaged stdio plugin additionally checks the unsaved buffer automatically with the pinned `actionlint` binary. The host file entrypoint supports `.yml` and `.yaml`. In a host that opens the file with Daggler, **Save file** writes against the original version. The exact installed Codex file-tree route is tracked in [#36](https://github.com/alliecatowo/daggler-plugin/issues/36).
 
 Select a graph job to share the job ID and workflow location with a connected composer. Daggler shares a checkout-relative path when it can verify the file inside the paired checkout. Otherwise it shares the filename. **Ask about this job** places the same context in an editable follow-up on supported hosts. Manually highlighting a portion of YAML shares the selected text and a matching diagnostic, with an **Ask about selection** follow-up. If the assistant cannot access the checkout, open a Codex Local chat rooted there and mention the workflow path and job ID explicitly.
 
@@ -52,7 +52,7 @@ Give Daggler a target file and the behavior you want.
 
 > Draft `.github/workflows/compatibility.yml` for pull requests into `main`. Run `npm ci` and `npm test` on Node 22 and 24, then run `npm run build` after both pass. Open the YAML for review.
 
-Daggler opens the generated YAML as an editable draft. Review the workflow, edit it as needed, and use **Create file** in a paired local checkout. On other hosts, use **Download YAML** when available or **Copy YAML**. The destination for **Create file** is a new file under `.github/workflows` in the paired checkout.
+Daggler opens the generated YAML as an editable draft. Review the workflow, edit it as needed, and use **Create file** in a paired local checkout. The **YAML** view’s file actions menu offers **Download YAML** when available and **Copy YAML** for a new draft. **Create file** saves a new file under `.github/workflows` in the paired checkout.
 
 Use **New workflow** for a guided starter. The chat-driven flow requires an installed or hosted build that exposes `path` and `source` on `open_workflow_builder`. If the local connection still shows only the starter, refresh the package and open a new chat.
 
@@ -83,7 +83,7 @@ Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `op
 
 ## Inspect a local workflow
 
-When a host opens YAML in its regular file viewer, start the Daggler browser preview with `mise run dev:ui`. Choose **Open YAML** and select the file to use the workflow editor and its line diagnostics. After editing, review **Diff** and select **Copy YAML** to use the updated source.
+When a host opens YAML in its regular file viewer, start the Daggler browser preview with `mise run dev:ui`. Open the filename menu, choose **Open local file…**, and select the file to use the workflow editor and its line diagnostics. After editing, review **Diff** and use **YAML** to view the updated source.
 
 For terminal-only inspection, run either command from a bootstrapped Daggler checkout. Use an absolute path for a workflow in a different checkout.
 

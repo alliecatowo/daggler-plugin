@@ -38,11 +38,14 @@ try {
   const invalid = valid.replace("    steps:", "    banana: true\n    steps:");
   await buffer.fill(invalid);
   const diagnostics = app.locator('details[aria-label="Diagnostics"]');
+  const lint = app.getByRole("button", { name: "Lint", exact: true });
+  const openLint = async () => {
+    if ((await lint.getAttribute("aria-expanded")) !== "true")
+      await lint.press("Enter");
+  };
   const find = (message) =>
     diagnostics.getByRole("button").filter({ hasText: message });
-  await diagnostics.locator("summary").waitFor();
-  if ((await diagnostics.getAttribute("open")) === null)
-    await diagnostics.locator("summary").click();
+  await openLint();
   await find(/unexpected key "banana"/).click();
   assert.ok(await app.locator(".cm-lintRange-error").count());
   assert.ok(
@@ -74,6 +77,7 @@ try {
     "      - run: npm ci",
   ].join("\n");
   await buffer.fill(sample);
+  await openLint();
   await find(/cache/i).waitFor();
   await find(/unexpected key "banana"/).waitFor({ state: "hidden" });
   await find(/cache/i).click();
@@ -101,15 +105,20 @@ try {
   const checked = (await (await recheck).json()).structuredContent;
   assert.deepEqual(checked.diagnostics, []);
   assert.ok(checked.revision > revisions.at(0).revision);
-  await diagnostics.locator("summary").waitFor();
-  await app.getByRole("button", { name: "YAML", exact: true }).click();
-  await buffer.waitFor();
+  await openLint();
+  await app
+    .getByRole("region", { name: "Lint results" })
+    .getByText("No lint issues")
+    .waitFor();
   assert.equal(
     await app
       .getByRole("button", { name: "Run actionlint", exact: true })
       .count(),
     0,
   );
+  await lint.press("Escape");
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  await buffer.waitFor();
   assert.equal(await app.locator(".cm-lintRange-error").count(), 0);
   await app.getByRole("button", { name: "Diff", exact: true }).click();
   await app.getByRole("button", { name: "Save file", exact: true }).click();

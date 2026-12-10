@@ -1,0 +1,148 @@
+.branch-picker {
+  min-width: 0;
+}
+
+.branch-picker-trigger {
+  max-width: 100%;
+}
+
+.branch-picker .branch-picker-trigger {
+  min-block-size: 0;
+  block-size: calc(var(--control-size-sm) * 0.75);
+  padding-inline: 7px;
+  gap: 4px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+.branch-picker-trigger span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.branch-picker .branch-picker-trigger svg {
+  inline-size: 11px;
+  block-size: 11px;
+  flex: none;
+}
+
+.branch-picker-popover {
+  width: 324px;
+  --anchored-max-height: 390px;
+  padding: 0;
+  border: 1px solid var(--color-border-default);
+  border-radius: 16px;
+  background: var(--color-surface);
+  box-shadow: 0 12px 28px #0004;
+  font-size: 13px;
+}
+
+.branch-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 10px 8px 14px;
+}
+
+.branch-picker-heading h2 {
+  font-weight: 650;
+}
+
+.branch-picker-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  margin: 0 12px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
+  background: var(--color-surface-secondary);
+  color: var(--color-text-secondary);
+}
+
+.branch-picker-search:focus-within {
+  outline: 2px solid var(--color-ring);
+}
+
+.branch-picker-search svg,
+.branch-picker-check svg {
+  inline-size: 14px;
+  block-size: 14px;
+  flex: none;
+}
+
+.branch-picker-search input {
+  inline-size: 100%;
+  min-inline-size: 0;
+  padding-block: 8px;
+  outline: none;
+  color: var(--color-text);
+}
+
+.branch-picker-tabs {
+  display: flex;
+  padding-inline: 10px;
+  gap: 4px;
+  border-block: 1px solid var(--color-border-subtle);
+}
+
+.branch-picker-tabs button {
+  padding: 8px 10px;
+  border-block-end: 2px solid transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.branch-picker-tabs button[aria-pressed="true"] {
+  border-block-end-color: var(--color-text);
+  color: var(--color-text);
+}
+
+.branch-picker-options {
+  padding: 5px;
+  margin: 0;
+  list-style: none;
+}
+
+.branch-picker-options button {
+  display: flex;
+  inline-size: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.branch-picker-options
+  button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--color-surface-secondary);
+}
+
+.branch-picker-check {
+  display: grid;
+  place-items: center;
+  inline-size: 15px;
+  flex: none;
+}
+
+.branch-picker-options small {
+  margin-inline-start: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: 999px;
+  padding: 1px 7px;
+  color: var(--color-text-secondary);
+}
+
+.branch-picker-status,
+.branch-picker-footer {
+  padding: 8px 14px;
+  color: var(--color-text-secondary);
+}
+
+.branch-picker-footer {
+  border-block-start: 1px solid var(--color-border-subtle);
+}

@@ -1,0 +1,174 @@
+.fixture-file-picker {
+  position: relative;
+  min-width: 0;
+}
+
+.fixture-file-picker h1 button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  cursor: pointer;
+}
+
+.fixture-file-picker h1 button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fixture-file-picker h1 svg {
+  inline-size: 0.65em;
+  block-size: 0.65em;
+  flex: none;
+}
+
+.fixture-file-picker h1 .fixture-file-icon {
+  inline-size: 0.9em;
+  block-size: 0.9em;
+}
+
+.workflow-identity .fixture-workflow-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.fixture-workflow-meta:has(.branch-picker) {
+  margin-block-start: 5px;
+}
+
+.workflow-identity .fixture-workflow-meta:has(.branch-picker) p {
+  min-width: 0;
+  margin: 0;
+}
+
+.fixture-file-menu {
+  position: absolute;
+  z-index: 32;
+  top: calc(100% + 6px);
+  inset-inline-start: 0;
+  display: grid;
+  width: min(300px, calc(100vw - 54px));
+  padding: 5px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  background: var(--color-surface);
+  box-shadow: 0 8px 24px #0003;
+}
+
+.fixture-file-menu button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px;
+  border-radius: 7px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.fixture-file-menu button:is(:hover, [aria-pressed="true"]) {
+  background: var(--color-surface-secondary);
+}
+
+.fixture-repo-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(616px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: clamp(14px, 4vw, 24px);
+  overflow: auto;
+  border: 1px solid var(--color-border-default);
+  border-radius: 20px;
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: 0 12px 44px #0005;
+}
+
+.fixture-repo-dialog::backdrop {
+  background: #0007;
+}
+
+.fixture-repo-heading,
+.fixture-repo-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.fixture-repo-heading h2 {
+  font-size: 18px;
+  font-weight: 650;
+}
+
+.fixture-repo-heading p {
+  margin-block: 4px 0;
+  color: var(--color-text-secondary);
+}
+
+.fixture-repo-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 12px;
+  margin-block: 16px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.fixture-repo-filters label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.fixture-repo-filters :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
+  background: var(--color-surface-secondary);
+}
+
+.fixture-repo-list:not(:empty) {
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.fixture-repo-list li {
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+
+.fixture-repo-list li + li {
+  border-top: 1px solid var(--color-border-subtle);
+}
+
+.fixture-repo-list small {
+  margin-inline-start: 6px;
+  color: var(--color-text-secondary);
+}
+
+.fixture-repo-empty {
+  margin-inline: clamp(8px, 3vw, 24px);
+  padding: 22px clamp(16px, 4vw, 30px);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 12px;
+  background: var(--color-surface-secondary);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+@media (max-width: 420px) {
+  .fixture-repo-filters {
+    grid-template-columns: 1fr;
+  }
+}

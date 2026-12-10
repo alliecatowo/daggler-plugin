@@ -10,11 +10,13 @@ import { inspectWorkflow, type WorkflowInspection } from "@daggler/workflow";
 
 import { z } from "zod";
 import type { FileVersion } from "./host-workflow-file";
+import { defaultFixture, type WorkspaceFixture } from "./workspace-fixtures";
 
 export type DraftDecision = "accept" | "discard";
 
 export type WorkflowDocument = {
   sourceKind: "example" | "provided" | "draft";
+  fixture?: WorkspaceFixture;
   documentId: string;
   path: string | null;
   base: string;
@@ -61,6 +63,7 @@ export function inspectDocument(
   }
   return {
     sourceKind,
+    ...(sourceKind === "example" && { fixture: defaultFixture }),
     documentId: crypto.randomUUID(),
     path,
     base: source,

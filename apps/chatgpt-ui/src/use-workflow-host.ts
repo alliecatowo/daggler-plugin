@@ -49,6 +49,11 @@ import {
   type DraftDecision,
   type WorkflowDocument,
 } from "./workflow-document";
+import {
+  defaultFixture,
+  fixtureSource,
+  type WorkspaceFixture,
+} from "./workspace-fixtures";
 
 import {
   type FileVersion,
@@ -244,9 +249,22 @@ export function useWorkflowHost() {
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [canAsk, setCanAsk] = useState(false);
   const [inlineDetails, setInlineDetails] = useState(false);
-  const [state, setState] = useState<ViewerState>(() =>
-    embedded ? { kind: "loading" } : { kind: "home", githubAvailable: false },
-  );
+  const [state, setState] = useState<ViewerState>(() => {
+    if (embedded) return { kind: "loading" };
+    if (
+      import.meta.env.DEV ||
+      new URLSearchParams(window.location.search).has("example")
+    )
+      return {
+        kind: "ready",
+        document: inspectDocument(
+          "example",
+          defaultFixture.path,
+          fixtureSource(defaultFixture),
+        ),
+      };
+    return { kind: "home", githubAvailable: false };
+  });
 
   useEffect(() => {
     if (!embedded) return;
@@ -531,15 +549,6 @@ export function useWorkflowHost() {
     };
   }, []);
 
-  function changeTheme(next: Theme) {
-    setTheme(next);
-    try {
-      localStorage.setItem(themePreferenceKey, next);
-    } catch {
-      // The setting applies for the current page without storage.
-    }
-  }
-
   async function openWorkspace() {
     const host = activeHost.current;
     if (!host || !canFullscreen) {
@@ -617,6 +626,28 @@ export function useWorkflowHost() {
     ++requestId.current;
     history.current.push(state);
     setState({ kind: "ready", document: { ...document, newFile: true } });
+  }
+
+  function openFixture(fixture: WorkspaceFixture) {
+    if (
+      state.kind === "ready" &&
+      state.document.fixture &&
+      state.document.fixture.path === fixture.path &&
+      state.document.fixture.ref.kind === fixture.ref.kind &&
+      state.document.fixture.ref.name === fixture.ref.name &&
+      state.document.fixture.repository === fixture.repository
+    )
+      return;
+    ++requestId.current;
+    history.current.push(state);
+    setInlineDetails(true);
+    setState({
+      kind: "ready",
+      document: {
+        ...inspectDocument("provided", fixture.path, fixtureSource(fixture)),
+        fixture,
+      },
+    });
   }
 
   function openWorkspaceHome() {
@@ -974,41 +1005,6 @@ export function useWorkflowHost() {
     }
   }
 
-  async function exportYaml(doc: WorkflowDocument) {
-    const name = doc.path?.split("/").at(-1) || "workflow.yml";
-    const host = activeHost.current;
-    try {
-      if (host) {
-        const result = await host.app.downloadFile({
-          contents: [
-            {
-              type: "resource",
-              resource: {
-                uri: "file:///" + encodeURIComponent(name),
-                mimeType: "application/yaml",
-                text: doc.source,
-              },
-            },
-          ],
-        });
-        return result.isError
-          ? "The host declined the download."
-          : "Exported " + name + ".";
-      }
-      const url = URL.createObjectURL(
-        new Blob([doc.source], { type: "application/yaml" }),
-      );
-      const anchor = window.document.createElement("a");
-      anchor.href = url;
-      anchor.download = name;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      return "Exported " + name + ".";
-    } catch {
-      return "Could not download the YAML. Use Copy YAML.";
-    }
-  }
-
   async function saveNewFile(doc: WorkflowDocument) {
     const host = activeHost.current;
     if (!doc.newFile || !doc.path || !host || editInFlight.current)
@@ -1166,6 +1162,41 @@ export function useWorkflowHost() {
     }
   }
 
+  async function exportYaml(doc: WorkflowDocument) {
+    const name = doc.path?.split("/").at(-1) || "workflow.yml";
+    const host = activeHost.current;
+    try {
+      if (host) {
+        const result = await host.app.downloadFile({
+          contents: [
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///" + encodeURIComponent(name),
+                mimeType: "application/yaml",
+                text: doc.source,
+              },
+            },
+          ],
+        });
+        return result.isError
+          ? "The host declined the download."
+          : "Exported " + name + ".";
+      }
+      const url = URL.createObjectURL(
+        new Blob([doc.source], { type: "application/yaml" }),
+      );
+      const anchor = window.document.createElement("a");
+      anchor.href = url;
+      anchor.download = name;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return "Exported " + name + ".";
+    } catch {
+      return "Could not download the YAML. Use Copy YAML.";
+    }
+  }
+
   function resolveFile(doc: WorkflowDocument, choice: "buffer" | "file") {
     const version = doc.externalFile;
     if (!version) return;
@@ -1273,7 +1304,7 @@ export function useWorkflowHost() {
     pinRun,
     isPinned: displayMode === "pip",
     theme,
-    changeTheme: embedded ? undefined : changeTheme,
+    openFixture,
     showInlineCard: displayMode === "inline" && !inlineDetails,
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,

@@ -86,6 +86,7 @@ export const repositoryBranchesInput = repositoryInput.extend({
 export const repositoryBranchesSchema = z.object({
   repository: repositorySchema,
   expectedRepositoryId: githubId,
+  defaultBranch: z.string().optional(),
   branches: z.array(
     z.object({ name: z.string(), headSha: z.string().regex(/^[a-f\d]{40}$/i) }),
   ),
@@ -93,6 +94,10 @@ export const repositoryBranchesSchema = z.object({
   hasNextPage: z.boolean(),
 });
 export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
+export const repositoryTagsSchema = repositoryBranchesSchema
+  .omit({ branches: true, defaultBranch: true })
+  .extend({ tags: repositoryBranchesSchema.shape.branches });
+export type RepositoryTags = z.infer<typeof repositoryTagsSchema>;
 
 export const repositoryPullRequestsInput = repositoryBranchesInput;
 export const repositoryPullRequestsSchema = repositoryBranchesSchema

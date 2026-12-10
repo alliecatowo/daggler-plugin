@@ -22,6 +22,7 @@ import {
   repositoryWorkflowInput,
   repositoryBranchesInput,
   repositoryBranchesSchema,
+  repositoryTagsSchema,
   repositoryPullRequestsInput,
   repositoryPullRequestsSchema,
   repositoryWorkflowOriginSchema,
@@ -370,6 +371,26 @@ export function registerGitHubTools(
           `GitHub returned ${branches.branches.length} branches.`,
           branches,
         );
+      }),
+  );
+  registerAppTool(
+    server,
+    "list_repository_tags",
+    {
+      title: "List repository tags",
+      description: "List tags in the selected authorized repository.",
+      inputSchema: repositoryBranchesInput,
+      outputSchema: repositoryTagsSchema,
+      annotations: readOnly,
+      _meta: {
+        ...cardMetadata,
+        ui: { ...cardMetadata.ui, visibility: ["app"] },
+      },
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const tags = await github.listTags(input);
+        return message(`GitHub returned ${tags.tags.length} tags.`, tags);
       }),
   );
   registerAppTool(

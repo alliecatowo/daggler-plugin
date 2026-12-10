@@ -241,6 +241,8 @@ try {
   assert.equal(await app.locator(".atlas-job").count(), 3);
   assert.equal(await app.locator(".react-flow__edge").count(), 2);
 
+  const closeInspector = app.getByRole("button", { name: "Close job details" });
+  if (await closeInspector.isVisible()) await closeInspector.click();
   await settled();
   await drag(
     node("typecheck").locator(".react-flow__handle.source"),
@@ -438,9 +440,27 @@ try {
     "run",
   );
   assert.equal(await hasEvidence("build").getAttribute("aria-label"), "Passed");
-  const failedStep = app.getByRole("listitem", { name: "Check types: Failed" });
+  const passedStep = historicalGraph.getByRole("img", {
+    name: "Build: Passed",
+    exact: true,
+  });
+  await passedStep.waitFor();
+  assert.equal(await passedStep.getAttribute("data-outcome"), "success");
+  const failedStep = historicalGraph.getByRole("img", {
+    name: "Check types: Failed",
+    exact: true,
+  });
   await failedStep.waitFor();
   assert.equal(await failedStep.getAttribute("data-outcome"), "failure");
+  assert.ok(
+    await failedStep.evaluate((icon) => {
+      const label = icon.previousElementSibling;
+      return (
+        label.textContent === "Check types" &&
+        icon.getBoundingClientRect().left >= label.getBoundingClientRect().right
+      );
+    }),
+  );
   await app.getByLabel("Inspect Typecheck job", { exact: true }).click();
   await rows
     .first()
@@ -450,6 +470,7 @@ try {
     await rows.first().getByRole("button", { name: /Edit/ }).count(),
     0,
   );
+  await closeInspector.click();
   await historicalGraph
     .getByRole("button", { name: "Review rerun", exact: true })
     .click();
@@ -474,10 +495,8 @@ try {
     "lint",
   );
   assert.equal(
-    await app
-      .getByRole("listitem", { name: "Check types: No result" })
-      .getAttribute("data-outcome"),
-    "unknown",
+    await app.locator(".atlas-step-outcome, .atlas-step-progress").count(),
+    0,
   );
 
   const touchPage = await browser.newPage({
@@ -526,12 +545,15 @@ try {
     return { x: point.x - bounds.x, y: point.y - bounds.y };
   });
   await hitArea.tap({ position: midpoint });
-  await touchEdge
-    .getByRole("button", { name: "Insert job between build and test" })
-    .tap();
-  await touch
-    .getByRole("heading", { name: "Insert job between build and test" })
-    .waitFor();
+  const insertForm = touch.getByRole("heading", {
+    name: "Insert job between build and test",
+  });
+  if (!(await insertForm.isVisible())) {
+    await touchEdge
+      .getByRole("button", { name: "Insert job between build and test" })
+      .tap();
+  }
+  await insertForm.waitFor();
   await touchPage.goto(url + "/live/?scene=file");
   await touchPage.setViewportSize({ width: 320, height: 844 });
   await touch.getByRole("button", { name: "Graph", exact: true }).tap();

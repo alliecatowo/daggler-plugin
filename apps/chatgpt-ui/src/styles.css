@@ -97,6 +97,13 @@ body {
   height: 19px;
 }
 
+.workflow-icon .workflow-back {
+  inline-size: 100%;
+  block-size: 100%;
+  min-inline-size: 0;
+  border-radius: inherit;
+}
+
 .header-actions {
   flex: 0 1 auto;
   flex-wrap: wrap;
@@ -111,6 +118,13 @@ body {
   border-bottom: 1px solid var(--color-border-subtle);
   flex-wrap: wrap;
   row-gap: 4px;
+}
+.workspace-view-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
 }
 
 .view-switch {
@@ -132,8 +146,16 @@ body {
 }
 
 .graph-workspace:not([hidden]) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(210px, 27%);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  flex: 1;
+}
+
+.viewer:has(> .graph-workspace:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
 .graph {
@@ -152,42 +174,91 @@ body {
   --xy-edge-stroke-width-default: 1.4px;
 }
 
-.yaml-blocks {
+.yaml-workspace:not([hidden]) {
   display: grid;
-  grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
+  grid-template-columns: minmax(0, var(--yaml-blocks-width)) 12px minmax(0, 1fr);
 }
 
-.yaml-blocks > section {
+.yaml-workspace > section {
   min-width: 0;
 }
 
-.yaml-blocks > section + section {
-  border-inline-start: 1px solid var(--color-border-subtle);
+.yaml-divider {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  background: var(--color-surface);
 }
 
-.yaml-blocks h2 {
-  font-size: 13px;
-  font-weight: 650;
+.yaml-divider::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(50% - 1px);
+  width: 2px;
+  background: var(--color-border-default);
+  content: "";
 }
 
-.yaml-blocks > section > h2,
-.yaml-source-heading {
+.yaml-divider:is(:hover, :active, :focus-visible)::before {
+  background: var(--color-ring);
+}
+
+.yaml-divider:focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: -2px;
+}
+
+.yaml-workspace > section > h2,
+.yaml-source-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding-inline: 12px;
   min-height: 38px;
   border-bottom: 1px solid var(--color-border-subtle);
 }
 
+.yaml-workspace > section > h2 {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.yaml-source-actions {
+  justify-content: end;
+  gap: 4px;
+}
+
+.yaml-file-actions {
+  position: relative;
+}
+
+.yaml-file-actions summary {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.yaml-file-actions summary:is(:hover, [open] > summary) {
+  background: var(--color-surface-secondary);
+}
+
+.yaml-file-actions .destination-popover {
+  inset-inline-end: 0;
+  width: 140px;
+}
+
 .yaml-outline-scroll {
   min-height: 180px;
-  max-height: 420px;
+  max-height: clamp(330px, 68vh, 720px);
   overflow: auto;
 }
 
 .yaml-outline-scroll table {
   width: 100%;
+  min-width: 225px;
   table-layout: fixed;
   font-size: 12px;
   border-collapse: separate;
@@ -206,10 +277,6 @@ body {
 
 .yaml-outline-scroll th:first-child {
   width: 44%;
-}
-
-.yaml-outline-scroll th:nth-child(2) {
-  width: 22%;
 }
 
 .yaml-outline-scroll :is(th, td) {
@@ -280,27 +347,20 @@ body {
   flex: 1;
 }
 
+.yaml-scalar-fields select {
+  max-width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
 .yaml-scalar-fields > div > label,
 .yaml-scalar-fields legend {
   display: block;
   margin-bottom: 4px;
   color: var(--color-text-secondary);
-}
-
-@media (max-width: 700px) {
-  .yaml-blocks {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .yaml-blocks > section + section {
-    border-inline-start: 0;
-    border-top: 1px solid var(--color-border-subtle);
-  }
-
-  .yaml-outline-scroll,
-  .yaml-blocks .source-view {
-    max-height: 310px;
-  }
 }
 
 .graph-label {
@@ -380,10 +440,28 @@ body {
 }
 
 .inspector {
+  position: absolute;
+  z-index: 8;
+  inset: 8px 16px 24px auto;
+  width: min(340px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  overflow: auto;
   min-width: 0;
   padding: 16px;
   font-size: 13px;
   overflow-wrap: anywhere;
+}
+
+.inspector-actions {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 10px;
+}
+
+.inspector-actions button {
+  margin: 0;
 }
 
 .inspector-title {
@@ -620,15 +698,14 @@ body {
 }
 
 @media (max-width: 640px) {
-  .graph-workspace:not([hidden]) {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .graph {
     height: 250px;
     border-right: 0;
   }
   .inspector {
-    border-top: 1px solid var(--color-border-subtle);
+    inset: auto 8px 16px;
+    width: auto;
+    max-height: 68%;
   }
 }
 
@@ -637,8 +714,12 @@ body {
   .viewer-toolbar {
     padding-inline: 12px;
   }
+  .workflow-identity {
+    gap: 8px;
+  }
   .workflow-icon {
-    display: none;
+    width: 28px;
+    height: 28px;
   }
 }
 
@@ -1210,14 +1291,20 @@ body {
 }
 .graph-workspace {
   background: var(--canvas);
-  padding: 0 clamp(8px, 1.5vw, 20px) 16px;
-  gap: 12px;
+  padding-inline: clamp(8px, 1.5vw, 20px);
 }
-.graph {
+.graph-workspace > .graph {
+  position: relative;
+  flex: 1;
   background: var(--canvas);
   border: 0;
   border-radius: 18px;
-  height: clamp(280px, 52vh, 550px);
+  height: auto;
+  min-height: 280px;
+}
+.graph-canvas {
+  position: absolute;
+  inset: 0;
 }
 .graph .react-flow {
   --xy-background-color: transparent;

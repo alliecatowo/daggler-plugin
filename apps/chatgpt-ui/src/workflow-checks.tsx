@@ -5,7 +5,8 @@ import {
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Branch, ShieldCheck } from "@openai/apps-sdk-ui/components/Icon";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useAnchoredPopover } from "./use-anchored-popover";
 import type { WorkflowDocument } from "./workflow-document";
 import "./workflow-checks.css";
 
@@ -21,6 +22,95 @@ const states: Record<SimulationJob["state"], string> = {
   skipped: "Skipped",
 };
 
+export function LintStatus({
+  document,
+  pending,
+  open,
+  setOpen,
+  children,
+}: {
+  document: WorkflowDocument;
+  pending: boolean;
+  open: boolean;
+  setOpen: (open: boolean) => void;
+  children?: ReactNode;
+}) {
+  const id = useId();
+  const [hovered, setHovered] = useState(false);
+  const visible = open || hovered;
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  useAnchoredPopover(visible, trigger, panel, 0);
+  const { diagnostics, kind } = document.inspection;
+  const issues = diagnostics.filter(
+    ({ severity }) => severity !== "info",
+  ).length;
+  const notes = diagnostics.length - issues;
+  const status = diagnostics.some(({ severity }) => severity === "error")
+    ? "error"
+    : issues > 0 || kind === "unsupported"
+      ? "warning"
+      : "clean";
+  return (
+    <div
+      className="lint-status"
+      onPointerLeave={() => setHovered(false)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setHovered(false);
+          setOpen(false);
+          event.currentTarget.querySelector("button")?.focus();
+        }
+      }}
+    >
+      <Button
+        ref={trigger}
+        onPointerEnter={(event) => {
+          if (event.pointerType === "mouse") setHovered(true);
+        }}
+        color="secondary"
+        size="sm"
+        variant="ghost"
+        data-lint-status={status}
+        aria-label="Lint"
+        aria-expanded={visible}
+        aria-controls={id}
+        onClick={() => {
+          setHovered(false);
+          setOpen(!open);
+        }}
+      >
+        <ShieldCheck aria-hidden="true" />
+        <span aria-live="polite">
+          {pending
+            ? "Checking…"
+            : issues
+              ? `${issues} lint ${issues === 1 ? "issue" : "issues"}`
+              : kind === "unsupported"
+                ? "Lint unavailable"
+                : notes
+                  ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
+                  : "Lint clear"}
+        </span>
+      </Button>
+      {visible && (
+        <div
+          ref={panel}
+          id={id}
+          popover="manual"
+          className="lint-popover anchored-popover"
+        >
+          <ValidationSummary document={document} />
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ValidationSummary({
   document,
 }: {
@@ -28,7 +118,8 @@ export function ValidationSummary({
 }) {
   const { diagnostics, jobs, edges, kind } = document.inspection;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
-  const warnings = diagnostics.length - errors;
+  const warnings = diagnostics.filter((d) => d.severity === "warning").length;
+  const notes = diagnostics.length - errors - warnings;
   return (
     <section className="workflow-check" aria-label="Lint results">
       <header className="check-head">
@@ -44,7 +135,9 @@ export function ValidationSummary({
                 ? `${errors} ${errors === 1 ? "error" : "errors"} to resolve`
                 : warnings
                   ? `${warnings} ${warnings === 1 ? "warning" : "warnings"} to review`
-                  : "No lint issues"}
+                  : notes
+                    ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
+                    : "No lint issues"}
           </h2>
         </div>
       </header>

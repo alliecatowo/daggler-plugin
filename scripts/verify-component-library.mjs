@@ -94,9 +94,7 @@ async function verifyVariant(base, theme, narrow) {
     await activate(app.getByRole("button", { name: "Graph", exact: true }));
     const execution = app.locator(".graph");
     await execution.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
-    await execution
-      .getByRole("listitem", { name: "Check types: Failed" })
-      .waitFor();
+    await execution.getByRole("img", { name: "Check types: Failed" }).waitFor();
     const rerunJob = execution.getByRole("button", {
       name: "Review rerun of Typecheck",
       exact: true,
@@ -113,7 +111,16 @@ async function verifyVariant(base, theme, narrow) {
       0,
     );
     await shot("execution", execution);
-    await activate(rerunJob);
+    await activate(
+      app.getByRole("button", { name: "Re-run jobs", exact: true }),
+    );
+    const rerunMenu = app.getByRole("group", {
+      name: "Re-run jobs",
+      exact: true,
+    });
+    await activate(
+      rerunMenu.getByRole("button", { name: /^Re-run Typecheck/ }),
+    );
     const jobApproval = app.getByRole("region", {
       name: "Review GitHub Actions rerun",
     });
@@ -148,7 +155,9 @@ async function verifyVariant(base, theme, narrow) {
     await open("file");
     await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
     const fileEditor = app.getByRole("region", { name: "YAML editor" });
+    await activate(app.getByRole("button", { name: "Lint", exact: true }));
     await app.locator(".diagnostic-tray-summary").waitFor();
+    await activate(app.getByRole("button", { name: "Lint", exact: true }));
     await shot("file", fileEditor);
     await activate(app.getByRole("button", { name: "Graph", exact: true }));
     const job = app.getByLabel("Inspect Build job", { exact: true });
@@ -157,7 +166,7 @@ async function verifyVariant(base, theme, narrow) {
     else await job.click();
     const node = job.locator(".atlas-job");
     assert.equal(await node.getAttribute("data-selected"), "true");
-    assert.match(await node.innerText(), /jobs\.build/);
+    assert.doesNotMatch(await node.innerText(), /jobs\.build/);
     if (!narrow) await job.hover();
     const stem = job.getByRole("button", { name: "Add job after Build" });
     await stem.waitFor();
@@ -193,6 +202,7 @@ async function verifyVariant(base, theme, narrow) {
     await shot("canvas", app.locator(narrow ? ".graph" : ".graph-workspace"));
     await activate(stem);
     await app.getByRole("heading", { name: "Add job after build" }).waitFor();
+    await app.locator(".atlas-job[data-pending=true]").waitFor();
     await activate(app.getByRole("button", { name: "Cancel", exact: true }));
     await app.locator(".graph").evaluate(async () => {
       for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
@@ -307,9 +317,7 @@ async function verifyGallery(base) {
       .first()
       .waitFor();
     await page.getByRole("button", { name: "Run outcome canvas" }).click();
-    await inner
-      .getByRole("listitem", { name: "Check types: Failed" })
-      .waitFor();
+    await inner.getByRole("img", { name: "Check types: Failed" }).waitFor();
     await page.getByRole("button", { name: "Run and attempt row" }).click();
     await inner.locator(".atlas-run-row").first().waitFor();
     await page.getByRole("button", { name: "View capture" }).click();
@@ -361,8 +369,7 @@ async function verifyPinRepair(base) {
     ].join("\n");
     await editor.fill(source);
     const diagnostics = app.locator('details[aria-label="Diagnostics"]');
-    if ((await diagnostics.getAttribute("open")) === null)
-      await diagnostics.locator("summary").click();
+    await app.getByRole("button", { name: "Lint", exact: true }).press("Enter");
     const finding = diagnostics
       .locator(".atlas-diagnostic")
       .filter({ hasText: "SEC_MUTABLE_REF" });

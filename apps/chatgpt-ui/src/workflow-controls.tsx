@@ -60,6 +60,7 @@ function newStep(step?: WorkflowEditStep): JobStepFields {
 
 export function AddJob({
   prerequisite,
+  blank,
   insertBefore,
   document,
   expectedRevision,
@@ -68,6 +69,7 @@ export function AddJob({
   close,
 }: {
   prerequisite?: string;
+  blank?: boolean;
   insertBefore?: string;
   document: Pick<WorkflowDocument, "source" | "revision" | "path">;
   expectedRevision: number;
@@ -75,10 +77,10 @@ export function AddJob({
   commit: Commit;
   close: () => void;
 }) {
-  const [steps, setSteps] = useState(() => [newStep()]);
+  const [steps, setSteps] = useState(() => (blank ? [] : [newStep()]));
   const [jobId, setJobId] = useState("");
   const [name, setName] = useState("");
-  const [runner, setRunner] = useState("ubuntu-latest");
+  const [runner, setRunner] = useState(blank ? "" : "ubuntu-latest");
   const [needs, setNeeds] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [feedback, setFeedback] = useState<string>();
@@ -98,7 +100,8 @@ export function AddJob({
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
   const empty =
-    steps.length === 1 && !first.run && !first.uses && !first.inputs.length;
+    steps.length === 0 ||
+    (steps.length === 1 && !first.run && !first.uses && !first.inputs.length);
   const canInsert = Boolean(
     template && (empty ? 0 : steps.length) + template.steps.length <= 50,
   );
@@ -255,9 +258,14 @@ export function AddJob({
           Runner
           <select
             name="runner"
+            aria-label="Runner"
             value={runner}
+            required
             onChange={(event) => setRunner(event.currentTarget.value)}
           >
+            <option value="" disabled>
+              Choose a runner
+            </option>
             <option value="ubuntu-latest">Ubuntu</option>
             <option value="macos-latest">macOS</option>
             <option value="windows-latest">Windows</option>
@@ -495,7 +503,12 @@ export function AddJob({
         )}
         {feedback && <p role="alert">{feedback}</p>}
         <div className="edit-actions">
-          <Button type="submit" color="primary" size="sm">
+          <Button
+            type="submit"
+            color="primary"
+            size="sm"
+            disabled={steps.length === 0}
+          >
             {insertBefore
               ? currentPreview
                 ? "Insert job"

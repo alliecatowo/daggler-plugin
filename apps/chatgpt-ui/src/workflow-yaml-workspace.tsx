@@ -5,9 +5,19 @@ import {
   ChevronRight,
   Edit,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { Fragment, useMemo, useRef, useState } from "react";
-import { WorkflowSource } from "./workflow-source";
+import {
+  Fragment,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import { ScalarFields, type CommitEdit } from "./workflow-scalar-fields";
+
+const minSplit = 25;
+const maxSplit = 75;
 
 function visibleRows(
   nodes: YAMLOutlineNode[],
@@ -22,20 +32,34 @@ function visibleRows(
   ]);
 }
 
-export function WorkflowBlocks({
+export function WorkflowYamlWorkspace({
+  visible,
   source,
   revision,
   onEdit,
+  onSourceLine,
+  actions,
+  children,
 }: {
+  visible: boolean;
   source: string;
   revision: number;
   onEdit?: CommitEdit;
+  onSourceLine: (line: number) => void;
+  actions?: ReactNode;
+  children: ReactNode;
 }) {
-  const outline = useMemo(() => outlineWorkflowYAML(source), [source]);
+  const outline = useMemo(
+    () => (visible ? outlineWorkflowYAML(source) : undefined),
+    [source, visible],
+  );
+  const [split, setSplit] = useState(44);
+  const layout = useRef<HTMLDivElement>(null);
+  const dragOffset = useRef(0);
+  const outlineId = useId();
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<{
     id: string;
-    line: number;
     source: string;
   } | null>(null);
   const [editing, setEditing] = useState<{
@@ -47,6 +71,10 @@ export function WorkflowBlocks({
   const editTrigger = useRef<HTMLButtonElement>(null);
   const outlinePanel = useRef<HTMLElement>(null);
 
+  function resize(next: number) {
+    setSplit(Math.max(minSplit, Math.min(maxSplit, Math.round(next))));
+  }
+
   function toggle(id: string) {
     setExpanded((previous) => {
       const next = new Set(previous);
@@ -56,16 +84,25 @@ export function WorkflowBlocks({
   }
 
   return (
-    <div className="yaml-blocks">
-      <section ref={outlinePanel} tabIndex={-1} aria-label="YAML outline">
-        <h2>Outline</h2>
+    <div
+      ref={layout}
+      className="yaml-workspace"
+      hidden={!visible}
+      style={{ "--yaml-blocks-width": `${split}%` } as CSSProperties}
+    >
+      <section
+        id={outlineId}
+        ref={outlinePanel}
+        tabIndex={-1}
+        aria-label="YAML outline"
+      >
+        <h2>Blocks</h2>
         <div className="yaml-outline-scroll">
-          {outline.nodes.length > 0 && (
+          {outline && outline.nodes.length > 0 && (
             <table aria-label="YAML outline fields">
               <thead>
                 <tr>
                   <th scope="col">Key</th>
-                  <th scope="col">Type</th>
                   <th scope="col">Value</th>
                 </tr>
               </thead>
@@ -114,19 +151,15 @@ export function WorkflowBlocks({
                               title={node.key}
                               aria-label={`Go to ${node.key}, level ${depth + 1}, line ${node.line}`}
                               aria-current={isSelected || undefined}
-                              onClick={() =>
-                                setSelected({
-                                  id: node.id,
-                                  line: node.line,
-                                  source,
-                                })
-                              }
+                              onClick={() => {
+                                setSelected({ id: node.id, source });
+                                onSourceLine(node.line);
+                              }}
                             >
                               <code>{node.key}</code>
                             </Button>
                           </div>
                         </td>
-                        <td>{node.type}</td>
                         <td>
                           <div className="yaml-outline-value">
                             <code title={node.value}>{node.value}</code>
@@ -151,7 +184,7 @@ export function WorkflowBlocks({
                       </tr>
                       {editing?.id === node.id && onEdit && node.scalarEdit && (
                         <tr>
-                          <td colSpan={3}>
+                          <td colSpan={2}>
                             <ScalarFields
                               node={node}
                               scalar={node.scalarEdit}
@@ -171,28 +204,72 @@ export function WorkflowBlocks({
               </tbody>
             </table>
           )}
-          {outline.message && (
+          {outline?.message && (
             <p className="yaml-outline-message">{outline.message}</p>
           )}
         </div>
       </section>
-      <section aria-label="YAML source">
-        <div className="yaml-source-heading">
-          <h2>Source</h2>
-          {anchor && (
-            <Button
-              color="secondary"
-              variant="ghost"
-              size="xs"
-              onClick={() =>
-                (selectedKey.current ?? outlinePanel.current)?.focus()
-              }
-            >
-              Back to outline
-            </Button>
-          )}
-        </div>
-        <WorkflowSource source={source} anchor={anchor} />
+      <div
+        className="yaml-divider"
+        role="separator"
+        aria-label="Resize YAML panes"
+        aria-orientation="vertical"
+        aria-controls={outlineId}
+        aria-valuemin={minSplit}
+        aria-valuemax={maxSplit}
+        aria-valuenow={split}
+        aria-valuetext={`${split}% for Blocks`}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.preventDefault();
+          const divider = event.currentTarget;
+          dragOffset.current =
+            event.clientX - divider.getBoundingClientRect().left;
+          divider.focus();
+          divider.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+          const bounds = layout.current?.getBoundingClientRect();
+          if (bounds?.width)
+            resize(
+              ((event.clientX - bounds.left - dragOffset.current) /
+                bounds.width) *
+                100,
+            );
+        }}
+        onKeyDown={(event) => {
+          const positions: Record<string, number> = {
+            ArrowLeft: split - 5,
+            ArrowRight: split + 5,
+            Home: minSplit,
+            End: maxSplit,
+          };
+          if (!Object.hasOwn(positions, event.key)) return;
+          event.preventDefault();
+          resize(positions[event.key]);
+        }}
+      />
+      <section className="yaml-raw-pane" aria-label="YAML source">
+        {(anchor || actions) && (
+          <div className="yaml-source-actions">
+            {anchor && (
+              <Button
+                color="secondary"
+                variant="ghost"
+                size="xs"
+                onClick={() =>
+                  (selectedKey.current ?? outlinePanel.current)?.focus()
+                }
+              >
+                Back to outline
+              </Button>
+            )}
+            {actions}
+          </div>
+        )}
+        {children}
       </section>
     </div>
   );

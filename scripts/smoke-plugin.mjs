@@ -21,6 +21,7 @@ try {
   const { tools } = await client.listTools({}, options);
   const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
   assert.ok(workspace, "Workspace tool was not registered");
+  assert.equal(workspace.title, "Daggler");
   const compatibility = tools.find(
     ({ name }) => name === "open_example_workflow",
   );

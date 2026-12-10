@@ -382,14 +382,21 @@ try {
     "",
   ].join("\n");
   const workingFile = join(fixture, path);
+  const lint = app.getByRole("button", { name: "Lint", exact: true });
   const diagnostics = app.locator('details[aria-label="Diagnostics"]');
-  await diagnostics.locator("summary").click();
   const finding = diagnostics.getByText(/unknown prerequisite/);
   await editor.fill(broken);
+  await lint.press("Enter");
   await finding.waitFor();
   assert.equal(await fix.count(), 0);
   assert.equal(await readFile(workingFile, "utf8"), source);
   await editor.fill(source);
+  if ((await lint.getAttribute("aria-expanded")) !== "true")
+    await lint.press("Enter");
+  await app
+    .getByRole("region", { name: "Lint results" })
+    .getByText("No lint issues")
+    .waitFor();
   await finding.waitFor({ state: "hidden" });
 
   await writeFile(workingFile, broken);

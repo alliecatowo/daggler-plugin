@@ -675,13 +675,11 @@ try {
   );
   assert.equal(displayMode, "fullscreen");
   const graph = workspace.getByRole("button", { name: "Graph", exact: true });
-  const blocks = workspace.getByRole("button", { name: "Blocks", exact: true });
   const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
   const yamlSource = app.getByLabel("Workflow YAML");
   const editableYaml = app.getByRole("textbox", { name: "Workflow YAML" });
   const sourcePane = app.getByRole("region", { name: "YAML source" });
-  const source = sourcePane.getByLabel("Workflow YAML");
   const editorText = async () =>
     (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
   await yaml.click();
@@ -699,26 +697,38 @@ try {
     }),
   );
   assert.match(await editorText(), /name: Pull request checks/);
-
-  await blocks.press("Enter");
-  await source.locator(".hljs-attr").first().waitFor();
+  assert.equal(
+    await workspace
+      .getByRole("button", { name: "Blocks", exact: true })
+      .count(),
+    0,
+  );
+  assert.equal(await sourcePane.locator(".yaml-source").count(), 0);
   const outline = app.getByRole("table", { name: "YAML outline fields" });
   const outlinePane = app.getByRole("region", { name: "YAML outline" });
+  const divider = app.getByRole("separator", { name: "Resize YAML panes" });
   const narrowOutline = await outlinePane.boundingBox();
   const narrowSource = await sourcePane.boundingBox();
-  assert.equal(
-    await outlinePane
-      .locator(".yaml-outline-scroll")
-      .evaluate((node) => getComputedStyle(node).maxHeight),
-    "310px",
-  );
-  assert.ok(narrowSource.y > narrowOutline.y);
-  assert.equal(narrowSource.x, narrowOutline.x);
+  assert.ok(narrowSource.x > narrowOutline.x);
+  assert.equal(narrowSource.y, narrowOutline.y);
   await page.setViewportSize({ width: 1_200, height: 640 });
   const wideOutline = await outlinePane.boundingBox();
   const wideSource = await sourcePane.boundingBox();
   assert.ok(wideSource.x > wideOutline.x);
   assert.equal(wideSource.y, wideOutline.y);
+  await divider.press("ArrowRight");
+  assert.ok((await outlinePane.boundingBox()).width > wideOutline.width);
+  await divider.press("Home");
+  assert.equal(await divider.getAttribute("aria-valuenow"), "25");
+  const handle = await divider.boundingBox();
+  const handleX = handle.x + handle.width / 2;
+  const handleY = handle.y + 50;
+  await page.mouse.move(handleX, handleY);
+  await page.mouse.down();
+  await page.mouse.move(handleX + 240, handleY, { steps: 8 });
+  await page.mouse.up();
+  assert.ok(Number(await divider.getAttribute("aria-valuenow")) >= 44);
+  assert.ok((await sourcePane.boundingBox()).width < wideSource.width);
   await page.setViewportSize({ width: 390, height: 640 });
   const field = (key) =>
     outline.getByRole("button", { name: `Expand ${key}`, exact: true });
@@ -726,7 +736,6 @@ try {
     outline.getByRole("button", { name: `Go to ${key},`, exact: false });
   assert.deepEqual(await outline.getByRole("columnheader").allTextContents(), [
     "Key",
-    "Type",
     "Value",
   ]);
   assert.equal(await jump("pull_request").count(), 0);
@@ -736,10 +745,10 @@ try {
   const mainBranch = jump("[0]");
   assert.match(
     await mainBranch.locator("xpath=ancestor::tr").textContent(),
-    /String.*main/,
+    /main/,
   );
   await mainBranch.press("Enter");
-  const focusedLine = source.locator(".source-anchor:focus");
+  const focusedLine = app.locator(".cm-editor.cm-focused .cm-activeLine");
   await focusedLine.waitFor();
   assert.equal(
     await focusedLine.textContent(),
@@ -766,7 +775,7 @@ try {
   const firstNodeVersion = jump("[0]");
   assert.match(
     await firstNodeVersion.locator("xpath=ancestor::tr").textContent(),
-    /Number.*22/,
+    /22/,
   );
   await firstNodeVersion.press("Enter");
   assert.equal(await focusedLine.textContent(), "        node: [22, 24]");
@@ -774,7 +783,7 @@ try {
   await field("[0]").click();
   await jump("os").press("Enter");
   assert.equal(await focusedLine.textContent(), "          - os: macos-latest");
-  assert.equal(await source.textContent(), example.source);
+  assert.match(await editorText(), /node: \[22, 24\]/);
   await yaml.click();
   assert.match(await editorText(), /name: Pull request checks/);
   assert.equal(await diff.count(), 0);
@@ -793,6 +802,9 @@ try {
 
   const diagnostics = app.locator('details[aria-label="Diagnostics"]');
   const expandDiagnostics = async () => {
+    const lint = app.getByRole("button", { name: "Lint", exact: true });
+    if ((await lint.getAttribute("aria-expanded")) !== "true")
+      await lint.press("Enter");
     await diagnostics.locator("summary").waitFor();
     if ((await diagnostics.getAttribute("open")) === null)
       await diagnostics.locator("summary").press("Enter");
@@ -890,7 +902,18 @@ try {
   await page.goto(`${url}/widget`);
   const localHome = page.getByRole("region", { name: "Local workflows" });
   await localHome.getByText(/No paired checkout/).waitFor();
-  await localHome.getByRole("button", { name: "Open YAML" }).waitFor();
+  const homeFileChooser = page.waitForEvent("filechooser");
+  await localHome.getByRole("button", { name: "Open YAML" }).click();
+  await (
+    await homeFileChooser
+  ).setFiles({
+    name: "from-home.yml",
+    mimeType: "text/yaml",
+    buffer: Buffer.from(example.source),
+  });
+  await page
+    .getByRole("heading", { name: "from-home.yml", exact: true })
+    .waitFor();
 
   await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
   const githubHome = app.getByRole("region", { name: "GitHub Actions" });
@@ -1146,20 +1169,20 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
-  await blocks.click();
+  await yaml.click();
   await field("env").click();
-  const crlfSource = example.source.replaceAll("\n", "\r\n");
   const editValue = (key) =>
     outline.getByRole("button", { name: `Edit value of ${key}`, exact: true });
   await editValue("BUILD_LABEL").press("Enter");
   const stringEditor = outline.getByRole("form", { name: "Edit BUILD_LABEL" });
+  assert.equal(
+    await stringEditor.getByText("Type", { exact: true }).count(),
+    1,
+  );
   await stringEditor.getByLabel("Value", { exact: true }).fill("true");
   await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
   await stringEditor.waitFor({ state: "detached" });
-  assert.equal(
-    await source.textContent(),
-    crlfSource.replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"'),
-  );
+  assert.match(await editorText(), /BUILD_LABEL: "true"/);
   await editValue("FEATURE_ENABLED").click();
   const booleanEditor = outline.getByRole("form", {
     name: "Edit FEATURE_ENABLED",
@@ -1170,12 +1193,7 @@ try {
   assert.equal(await booleanValue.getAttribute("aria-checked"), "false");
   await booleanEditor.getByRole("button", { name: "Apply to draft" }).click();
   await booleanEditor.waitFor({ state: "detached" });
-  assert.equal(
-    await source.textContent(),
-    crlfSource
-      .replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"')
-      .replace("FEATURE_ENABLED: true", "FEATURE_ENABLED: false"),
-  );
+  assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
   assert.deepEqual(
     await page.evaluate(() =>
       window.requests.filter(
@@ -1193,6 +1211,55 @@ try {
   await yaml.click();
   assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
+  await field("jobs").click();
+  await field("build").click();
+  await editValue("runs-on").first().click();
+  const runnerEditor = outline.getByRole("form", { name: "Edit runs-on" });
+  assert.equal(
+    await runnerEditor.getByText("Type", { exact: true }).count(),
+    0,
+  );
+  await runnerEditor
+    .getByRole("combobox", { name: "Runner" })
+    .selectOption("ubuntu-22.04");
+  await runnerEditor.getByRole("button", { name: "Apply to draft" }).click();
+  await runnerEditor.waitFor({ state: "detached" });
+  assert.match(await editorText(), /runs-on: ubuntu-22\.04/);
+
+  await editableYaml.fill(
+    example.source.replace(
+      "  build:\n",
+      "  build:\n    continue-on-error: false\n    timeout-minutes: 10\n",
+    ),
+  );
+  for (const [key, expression] of [
+    ["continue-on-error", "${{ vars.EXPERIMENTAL == 'true' }}"],
+    ["timeout-minutes", "${{ fromJSON(vars.JOB_TIMEOUT) }}"],
+  ]) {
+    await editValue(key).click();
+    const expressionForm = outline.getByRole("form", { name: `Edit ${key}` });
+    const mode = expressionForm.getByLabel("Value mode");
+    await mode.selectOption("expression");
+    const apply = expressionForm.getByRole("button", {
+      name: "Apply to draft",
+    });
+    assert.ok(await apply.isDisabled());
+    await expressionForm
+      .getByLabel("Expression", { exact: true })
+      .fill(expression);
+    await apply.click();
+    await expressionForm.waitFor({ state: "detached" });
+    await editValue(key).click();
+    assert.equal(await mode.inputValue(), "expression");
+    assert.equal(
+      await expressionForm
+        .getByLabel("Expression", { exact: true })
+        .inputValue(),
+      expression,
+    );
+    await expressionForm.getByRole("button", { name: "Cancel" }).click();
+  }
+
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
@@ -1200,6 +1267,8 @@ try {
   await graph.click();
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
+  await app.getByLabel("Runner", { exact: true }).selectOption("ubuntu-latest");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
   await app.getByLabel("Command", { exact: true }).fill("echo first save");
   await app.getByRole("button", { name: "Add step", exact: true }).click();
   await app
@@ -1483,6 +1552,26 @@ try {
     (await readSelection())[0].text,
     /fixture-private-source/,
   );
+  const noSelection = () =>
+    page.waitForFunction(
+      () =>
+        window.requests
+          .filter(({ method }) => method === "ui/update-model-context")
+          .at(-1)?.params.content.length === 0,
+    );
+  await graph.click();
+  await noSelection();
+  const lint = app.getByRole("button", { name: "Lint", exact: true });
+  await lint.press("Enter");
+  await app.getByRole("button", { name: "Ask about diagnostics" }).waitFor();
+  await page.waitForFunction(() =>
+    window.requests
+      .filter(({ method }) => method === "ui/update-model-context")
+      .at(-1)
+      ?.params.content[0]?.text.includes("unsaved editor buffer"),
+  );
+  await lint.press("Escape");
+  await noSelection();
 
   // Lint the open host file's unsaved buffer. A quick fix is a single undoable
   // editor change and enters the same revision-guarded save path as typing.
@@ -1508,15 +1597,16 @@ try {
     const preview = issue.getByRole("button", { name: "Preview fix" });
     const fix = issue.getByRole("button", { name: "Apply to draft" });
     const applyFix = async () => {
+      await expandDiagnostics();
       await preview.press("Enter");
       await fix.press("Enter");
     };
     await raw.fill(broken);
-    if ((await tray.getAttribute("open")) === null)
-      await tray.locator("summary").press("Enter");
+    await expandDiagnostics();
     await preview.press("Enter");
     const stale = await fix.elementHandle();
     await raw.fill(broken.replace("absent", "absent, absent"));
+    await expandDiagnostics();
     await issue
       .getByText(/Job "verify" references an unknown prerequisite/)
       .first()
@@ -1528,6 +1618,7 @@ try {
     assert.equal(await fix.count(), 0);
 
     await raw.fill(broken);
+    await expandDiagnostics();
     await preview.waitFor();
     const line =
       broken.split("\n").findIndex((text) => text.includes("absent")) + 1;
@@ -1592,13 +1683,39 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 640 });
   await page.goto(`${url}/?mode=fullscreen&scalarDraft`);
-  await blocks.click();
+  await yaml.click();
   await field("env").click();
   await editValue("BUILD_LABEL").click();
   await stringEditor.getByLabel("Value", { exact: true }).fill("reviewed");
   await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
   await stringEditor.waitFor({ state: "detached" });
-  assert.equal(await source.textContent(), scalarDraftSource);
+  assert.equal(
+    await sourcePane.getByLabel("Workflow YAML").textContent(),
+    scalarDraftSource,
+  );
+  await app.locator("body").evaluate((body) => {
+    const sandbox = body.ownerDocument.defaultView;
+    Object.defineProperty(sandbox.navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          sandbox.copiedYaml = text;
+        },
+      },
+    });
+  });
+  await sourcePane.getByLabel("YAML file actions").click();
+  assert.equal(
+    await sourcePane.getByRole("button", { name: "Download YAML" }).count(),
+    0,
+  );
+  await sourcePane.getByRole("button", { name: "Copy YAML" }).click();
+  await app.getByText("Copied YAML.", { exact: true }).waitFor();
+  assert.equal(
+    await app
+      .locator("body")
+      .evaluate((body) => body.ownerDocument.defaultView.copiedYaml),
+    scalarDraftSource,
+  );
   const scalarCalls = await githubToolCalls();
   assert.equal(scalarCalls.length, 1);
   const [scalarCall] = scalarCalls;
@@ -1754,6 +1871,16 @@ try {
     .filter({ hasText: "Adding job…" });
   await jobIdInput.fill(addJobCommand.jobId);
   await pendingForm.getByLabel("Display name").fill(addJobCommand.name);
+  assert.equal(
+    await pendingForm.getByLabel("Runner", { exact: true }).inputValue(),
+    "",
+  );
+  await pendingForm
+    .getByLabel("Runner", { exact: true })
+    .selectOption(addJobCommand.runsOn);
+  await pendingForm
+    .getByRole("button", { name: "Add step", exact: true })
+    .click();
   await commandInput.fill(addJobCommand.steps[0].run);
   await submitJob.press("Enter");
   await pendingStatus.waitFor();
@@ -1825,6 +1952,9 @@ try {
   await openAddJobAfterBuild();
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
+  await templateForm
+    .getByLabel("Runner", { exact: true })
+    .selectOption("ubuntu-latest");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
   await page.setViewportSize({ width: 1_200, height: 640 });
   assert.equal(
@@ -2155,17 +2285,193 @@ try {
   await inlineDiagnostics.getByText(/add with.cache/i).waitFor();
 
   await page.emulateMedia({ colorScheme: "light" });
-  await page.goto(`${url}/widget`);
-  await page.getByRole("button", { name: "Open YAML" }).waitFor();
+  await page.goto(`${url}/widget?example`);
+  const repositoryPicker = page.getByRole("button", {
+    name: "Repos",
+  });
+  await repositoryPicker.waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
-  await page.getByRole("button", { name: "Switch to light mode" }).click();
-  await page.reload();
-  await page.getByRole("button", { name: "Switch to dark mode" }).waitFor();
-  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.ok(
+    await page
+      .locator(".graph")
+      .evaluate(
+        (element) =>
+          Math.abs(
+            element.getBoundingClientRect().bottom - window.innerHeight,
+          ) <= 2,
+      ),
+  );
+  const lintButton = page.getByRole("button", { name: "Lint", exact: true });
+  assert.equal(
+    await page
+      .locator(".workspace-view-controls")
+      .getByRole("button", { name: "Lint", exact: true })
+      .count(),
+    1,
+  );
+  await lintButton.hover();
+  const lintResults = page.getByRole("region", { name: "Lint results" });
+  await lintResults.waitFor();
+  const lintBounds = await lintButton.boundingBox();
+  const lintPanelBounds = await page.locator(".lint-popover").boundingBox();
+  assert.ok(Math.abs(lintPanelBounds.y - lintBounds.y - lintBounds.height) < 2);
+  await page.mouse.move(
+    lintBounds.x + lintBounds.width / 2,
+    lintPanelBounds.y + 16,
+  );
+  assert.ok(await lintResults.isVisible());
+  assert.ok(await page.locator(".graph").isVisible());
+  await page.mouse.move(2, 2);
+  await page
+    .getByRole("region", { name: "Lint results" })
+    .waitFor({ state: "hidden" });
+  assert.equal(
+    await page.getByRole("button", { name: "Switch to light mode" }).count(),
+    0,
+  );
+  await page.getByRole("button", { name: "Jobs", exact: true }).click();
+  const jobsPopover = page.getByRole("group", { name: "Workflow run history" });
+  await jobsPopover.getByText("No recorded runs for this workflow.").waitFor();
+  assert.equal(await jobsPopover.getByRole("button").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("group", { name: "Inspect Lint job" }).click();
+  const focusedJob = page.getByRole("complementary", { name: "Job details" });
+  await focusedJob
+    .getByRole("heading", { name: "Lint", exact: true })
+    .waitFor();
+  await focusedJob.getByRole("button", { name: "Close job details" }).click();
+  await page
+    .getByRole("group", { name: "Inspect Lint job" })
+    .and(page.locator(":focus"))
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Re-run jobs", exact: true })
+    .press("Enter");
+  await page
+    .getByText("Open an eligible GitHub Actions run to re-run jobs.")
+    .waitFor();
+  await page.keyboard.press("Escape");
+  const branchButton = page.getByRole("button", {
+    name: "Branch",
+    exact: true,
+  });
+  const workflowTitle = page.getByRole("button", {
+    name: "ci.yml",
+    exact: true,
+  });
+  const backButton = page.getByRole("button", { name: "Back", exact: true });
+  assert.equal(await backButton.count(), 0);
+  const titleBefore = await workflowTitle.boundingBox();
+  const branchBefore = await branchButton.boundingBox();
+  const headerBefore = await page.locator(".viewer-header").boundingBox();
+  assert.ok(branchBefore.height <= 22);
+  assert.ok(Math.abs(branchBefore.x - titleBefore.x) < 1);
+  assert.ok(branchBefore.y - titleBefore.y - titleBefore.height >= 4);
+  assert.ok(
+    await workflowTitle.evaluate((button) => {
+      const text = button.querySelector("span").getBoundingClientRect();
+      return [...button.querySelectorAll("svg")].every((element) => {
+        const icon = element.getBoundingClientRect();
+        return (
+          Math.abs(icon.y + icon.height / 2 - (text.y + text.height / 2)) < 1
+        );
+      });
+    }),
+  );
+  await branchButton.click();
+  const branchPicker = page.getByRole("region", {
+    name: "Switch branches or tags",
+  });
+  await branchPicker
+    .getByRole("button", { name: "main default", pressed: true })
+    .waitFor();
+  await branchPicker.getByRole("button", { name: "Tags", exact: true }).click();
+  await branchPicker
+    .getByRole("button", { name: "v1.1.0", exact: true })
+    .click();
+  assert.match(await branchButton.innerText(), /v1\.1\.0/);
+  await page
+    .locator(".workflow-identity")
+    .getByRole("button", { name: "Back", exact: true })
+    .waitFor();
+  assert.equal(await backButton.count(), 1);
+  assert.deepEqual(await workflowTitle.boundingBox(), titleBefore);
+  assert.deepEqual(
+    await page.locator(".viewer-header").boundingBox(),
+    headerBefore,
+  );
+  await branchButton.click();
+  await branchPicker
+    .getByRole("button", { name: "Branches", exact: true })
+    .click();
+  const branchSearch = branchPicker.getByRole("searchbox", {
+    name: "Find a branch",
+  });
+  await branchSearch.fill("dev");
+  assert.equal(await branchPicker.getByRole("listitem").count(), 1);
+  await branchSearch.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.match(await branchButton.innerText(), /develop/);
+  await page.getByRole("button", { name: "ci.yml", exact: true }).click();
+  assert.equal(
+    await page
+      .getByRole("group", { name: "Workflow files" })
+      .locator("svg")
+      .count(),
+    0,
+  );
+  await page
+    .getByRole("button", { name: ".github/workflows/lint.yml", exact: true })
+    .click();
+  await page.getByRole("heading", { name: "lint.yml", exact: true }).waitFor();
+  assert.match(await branchButton.innerText(), /develop/);
 
   await page.setViewportSize({ width: 425, height: 820 });
+  await repositoryPicker.click();
+  const repoDialog = page.getByRole("dialog", { name: "Choose a repository" });
+  const repositorySearch = repoDialog.getByRole("searchbox", {
+    name: "Repository name",
+  });
+  await repositorySearch.fill("__no_match__");
+  const emptyRepositories = repoDialog
+    .getByRole("status")
+    .filter({ hasText: "No repositories match your search." });
+  await emptyRepositories.waitFor();
+  assert.ok(
+    await emptyRepositories.evaluate((card) => {
+      const { textAlign, paddingInlineStart, paddingInlineEnd } =
+        getComputedStyle(card);
+      const dialog = card.closest("dialog").getBoundingClientRect();
+      const bounds = card.getBoundingClientRect();
+      return (
+        textAlign === "center" &&
+        parseFloat(paddingInlineStart) >= 16 &&
+        paddingInlineStart === paddingInlineEnd &&
+        Math.abs(bounds.left - dialog.left - (dialog.right - bounds.right)) < 2
+      );
+    }),
+  );
+  assert.equal(
+    await repoDialog.getByRole("button", { name: "Open YAML" }).count(),
+    0,
+  );
+  const dialogBounds = await repoDialog.boundingBox();
+  await page.mouse.click(dialogBounds.x + 8, dialogBounds.y + 32);
+  assert.ok(await repoDialog.isVisible());
+  await page.mouse.click(4, 4);
+  await repoDialog.waitFor({ state: "hidden" });
+  await repositoryPicker.click();
+  await repositorySearch.fill("release");
+  assert.equal(await repoDialog.getByRole("listitem").count(), 1);
+  await repoDialog
+    .getByRole("button", { name: "Open release-playground" })
+    .click();
+  await page.getByRole("heading", { name: "ci.yml", exact: true }).waitFor();
+  await page.getByRole("button", { name: "ci.yml", exact: true }).click();
   const chooserPromise = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Open YAML", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Open local file…", exact: true })
+    .click();
   const chooser = await chooserPromise;
   await chooser.setFiles({
     name: "release.yml",
@@ -2188,6 +2494,10 @@ try {
   );
   await page.getByRole("button", { name: "YAML", exact: true }).click();
   await page.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+  assert.equal(
+    await page.getByRole("button", { name: /^(Download|Copy) YAML$/ }).count(),
+    0,
+  );
   const runMenuButton = page.getByRole("button", { name: "Run", exact: true });
   await runMenuButton.press("Enter");
   const runMenu = page.getByRole("group", { name: "Run destination" });
