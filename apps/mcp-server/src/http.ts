@@ -5,6 +5,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createDagglerAuthFromEnv, type DagglerAuth } from "./auth/index.ts";
 import { WorkflowDraftStore } from "./drafts/index.ts";
+import { authenticateEventRequest } from "./events/http-auth.ts";
 import { createCiEvents } from "./events/index.ts";
 import { GITHUB_WEBHOOK_PATH } from "./github/webhooks.ts";
 import { createMcpServer } from "./server.ts";
@@ -120,8 +121,21 @@ export function createHttpServer({
           if (!(error instanceof InvalidTokenError)) throw error;
         }
       }
+      const eventRequest =
+        events && auth
+          ? await authenticateEventRequest(
+              authenticatedRequest,
+              response,
+              auth.resourceMetadataUrl,
+            )
+          : undefined;
+      if (eventRequest?.handled) return;
       await mcp.connect(transport);
-      await transport.handleRequest(authenticatedRequest, response);
+      await transport.handleRequest(
+        authenticatedRequest,
+        response,
+        eventRequest?.body,
+      );
     } catch (error) {
       console.error("MCP request failed", error);
       if (!response.headersSent) {
