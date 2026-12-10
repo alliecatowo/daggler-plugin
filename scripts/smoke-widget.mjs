@@ -15,6 +15,8 @@ const example = {
   path: ".github/workflows/ci.yml",
   source: WORKFLOW_EXAMPLE,
 };
+const malformedSource =
+  "name: Malformed\0 workflow\r\non: push\r\njobs: [unterminated";
 
 const draftId = "83b6eb10-42da-4712-8be5-ff781abf1174";
 const draftBase = example.source.replace(
@@ -97,6 +99,7 @@ const hostHtml = `<!doctype html>
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
+  if (query.has("malformed")) fixture.source = ${JSON.stringify(malformedSource)};
   let fileText = fixture.source;
   let etag = "fixture-1";
   window.requests = [];
@@ -266,6 +269,18 @@ try {
 
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Open workspace" }).waitFor();
+
+  await page.goto(`${url}/?mode=fullscreen&malformed`);
+  await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
+  const malformedAnchor = yamlSource.locator(".source-anchor");
+  assert.equal(await yamlSource.locator("code").textContent(), malformedSource);
+  assert.equal(await malformedAnchor.textContent(), "jobs: [unterminated");
+  assert.equal(
+    await malformedAnchor.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
 
   await page.goto(`${url}/?mode=fullscreen`);
   await workspace.waitFor();

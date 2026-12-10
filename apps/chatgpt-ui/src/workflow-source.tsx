@@ -46,27 +46,34 @@ export function WorkflowSource({
   anchor: { line: number } | null;
 }) {
   const codeElement = useRef<HTMLElement>(null);
-  // Highlight.js escapes the source before inserting token markup. Retain CR
-  // when the browser parses it as HTML so the displayed text matches the file.
+  // HTML parsing drops NUL. Use text nodes for that input so diagnostics keep
+  // pointing into the original source. Escape CR in the highlighted path.
   const code = useMemo(
     () =>
-      highlighter
-        .highlight(source, { language: "yaml" })
-        .value.replaceAll("\r", "&#13;"),
+      source.includes("\0")
+        ? null
+        : highlighter
+            .highlight(source, { language: "yaml" })
+            .value.replaceAll("\r", "&#13;"),
     [source],
   );
   const line = anchor?.line;
   const markup = useMemo(
-    () => (line === undefined ? code : markLine(code, source, line)),
+    () =>
+      code === null || line === undefined ? code : markLine(code, source, line),
     [code, source, line],
   );
+  const plainLines =
+    markup === null && line !== undefined ? source.split("\n") : [];
+  const lineIndex = (line ?? 0) - 1;
+  const plainTarget = plainLines[lineIndex];
   useEffect(() => {
     if (!anchor) return;
     const target =
       codeElement.current?.querySelector<HTMLElement>(".source-anchor");
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [anchor, markup]);
+  }, [anchor, markup, source]);
 
   return (
     <pre
@@ -74,7 +81,27 @@ export function WorkflowSource({
       tabIndex={0}
       aria-label="Workflow YAML"
     >
-      <code ref={codeElement} dangerouslySetInnerHTML={{ __html: markup }} />
+      {markup === null ? (
+        <code ref={codeElement}>
+          {plainTarget === undefined ? (
+            source
+          ) : (
+            <>
+              {lineIndex > 0
+                ? plainLines.slice(0, lineIndex).join("\n") + "\n"
+                : ""}
+              <span className="source-anchor" tabIndex={-1}>
+                {plainTarget}
+              </span>
+              {lineIndex < plainLines.length - 1
+                ? "\n" + plainLines.slice(lineIndex + 1).join("\n")
+                : ""}
+            </>
+          )}
+        </code>
+      ) : (
+        <code ref={codeElement} dangerouslySetInnerHTML={{ __html: markup }} />
+      )}
     </pre>
   );
 }
