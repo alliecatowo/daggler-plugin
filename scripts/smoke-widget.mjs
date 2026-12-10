@@ -877,6 +877,55 @@ try {
     })),
   );
 
+  await page.goto(`${url}/?mode=fullscreen`);
+  await app.getByRole("group", { name: "Inspect Build job" }).click();
+  await app
+    .getByRole("button", { name: "Add job after Build", exact: true })
+    .click();
+  const templateForm = app.getByRole("complementary", { name: "Job details" });
+  await templateForm.getByLabel("Job ID").fill("node_checks");
+  await templateForm.getByLabel("Job template").selectOption("node-checks");
+  await templateForm
+    .getByRole("button", { name: "Insert template steps" })
+    .click();
+  const setup = templateForm.getByRole("group", {
+    name: "Step 2",
+    exact: true,
+  });
+  assert.equal(
+    await setup.getByLabel("Action reference").inputValue(),
+    "actions/setup-node@v7",
+  );
+  await setup.getByLabel("Input value", { exact: true }).first().fill("22");
+  await setup.getByRole("button", { name: "Add action input" }).click();
+  const extraName = setup.getByLabel("Input name", { exact: true }).last();
+  const extraValue = setup.getByLabel("Input value", { exact: true }).last();
+  await extraName.fill("NODE-VERSION");
+  await extraValue.fill("23");
+  const addTemplatedJob = templateForm.getByRole("button", {
+    name: "Add job",
+    exact: true,
+  });
+  await addTemplatedJob.click();
+  await templateForm
+    .getByRole("alert")
+    .getByText("Use each action input name once in step 2.")
+    .waitFor();
+  await extraName.fill("registry-url");
+  await extraValue.fill("https://registry.npmjs.org");
+  await addTemplatedJob.click();
+  await diff.click();
+  const templateDiff = await app
+    .getByLabel("Unified workflow diff")
+    .innerText();
+  assert.match(templateDiff, /node_checks:[\s\S]*needs:[\s\S]*build/);
+  assert.match(templateDiff, /uses: actions\/checkout@v7/);
+  assert.match(templateDiff, /persist-credentials: false/);
+  assert.match(templateDiff, /uses: actions\/setup-node@v7/);
+  assert.match(templateDiff, /node-version: ["']?22["']?/);
+  assert.match(templateDiff, /registry-url: https:\/\/registry.npmjs.org/);
+  assert.match(templateDiff, /run: npm ci[^\n]*\n[+].*run: npm test/);
+
   await page.goto(`${url}/?approval`);
   const approvalReview = app.getByRole("region", {
     name: "Approve sandbox action",
