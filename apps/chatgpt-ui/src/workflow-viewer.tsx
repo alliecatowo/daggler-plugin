@@ -1,7 +1,9 @@
 import { type GitHubView } from "@daggler/ci-contracts";
 import {
   createWorkflowDiff,
+  readFieldValues,
   readWorkflowStep,
+  valueAtPath,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
@@ -17,7 +19,7 @@ import {
   Trash,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AskChatGPTAction,
   contextualPrompt,
@@ -183,6 +185,12 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const showActionSteps =
+    view === "graph" && selectedJob?.steps.some(({ kind }) => kind === "uses");
+  const actionFields = useMemo(
+    () => (showActionSteps ? readFieldValues(document.source) : undefined),
+    [document.source, showActionSteps],
+  );
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
   const snapshot =
@@ -992,6 +1000,23 @@ function WorkflowContent({
                       <ol ref={stepsList} {...stepOrder.list}>
                         {selectedJob.steps.map((step, index) => {
                           const kind = step.kind;
+                          const action =
+                            kind === "uses"
+                              ? valueAtPath(actionFields, [
+                                  "jobs",
+                                  selectedJob.id,
+                                  "steps",
+                                  index,
+                                ])
+                              : undefined;
+                          const actionRef = valueAtPath(action, ["uses"]);
+                          const inputs = valueAtPath(action, ["with"]);
+                          const inputCount =
+                            inputs &&
+                            typeof inputs === "object" &&
+                            !Array.isArray(inputs)
+                              ? Object.keys(inputs).length
+                              : 0;
                           const value =
                             editingStep === index && kind !== "unknown"
                               ? readWorkflowStep(
@@ -1021,9 +1046,27 @@ function WorkflowContent({
                                       <DotsVertical />
                                     </span>
                                   )}
-                                <span className="inspector-step-label">
-                                  {step.name}
-                                </span>
+                                <div className="inspector-step-summary">
+                                  <span className="inspector-step-label">
+                                    {step.name}
+                                  </span>
+                                  {typeof actionRef === "string" && (
+                                    <div className="inspector-action-summary">
+                                      <span className="sr-only">
+                                        Configured action reference
+                                      </span>
+                                      <code>{actionRef}</code>
+                                      {inputCount > 0 && (
+                                        <span>
+                                          {inputCount} configured{" "}
+                                          {inputCount === 1
+                                            ? "input"
+                                            : "inputs"}
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
                                 {editable && selectedJob.steps.length > 1 && (
                                   <div className="edit-actions">
                                     <Button

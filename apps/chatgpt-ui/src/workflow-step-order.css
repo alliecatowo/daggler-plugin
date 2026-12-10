@@ -18,10 +18,22 @@
 .inspector-step[data-step-insertion="after"]::after {
   inset-block-end: 0;
 }
-.inspector-step-row > .inspector-step-label {
+.inspector-step-summary {
   min-width: 0;
   flex: 1;
   overflow-wrap: anywhere;
+}
+.inspector-action-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.inspector-action-summary code {
+  min-width: 0;
 }
 .step-drag-handle {
   display: inline-grid;

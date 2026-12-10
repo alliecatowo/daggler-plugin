@@ -21,11 +21,30 @@ try {
     .waitFor();
   await shelf.getByLabel("Target job").selectOption("test");
   await shelf
-    .getByRole("textbox", { name: "New value for Axis values" })
-    .fill("26");
+    .getByText(
+      "GitHub runs this job once for each resulting combination of matrix values.",
+    )
+    .waitFor();
+  const matrixKey = shelf.getByRole("textbox", { name: "Matrix key" });
+  await matrixKey.fill("node-version");
+  await shelf.getByRole("textbox", { name: "Add Node version" }).waitFor();
+  await matrixKey.fill("architecture");
+  await shelf
+    .getByRole("heading", { name: "Values for architecture" })
+    .waitFor();
+  await shelf
+    .getByRole("textbox", { name: "Add value for architecture" })
+    .waitFor();
+  await matrixKey.fill("node");
+  await shelf.getByRole("button", { name: "About the matrix key" }).focus();
+  await app
+    .getByRole("tooltip")
+    .getByText(/expressions such as matrix.node/)
+    .waitFor();
+  await shelf.getByRole("textbox", { name: "Add Node version" }).fill("26");
   await shelf.getByRole("button", { name: "Add", exact: true }).click();
   const proposed = shelf.getByRole("list", {
-    name: "Proposed matrix axis values",
+    name: "Proposed matrix values",
   });
   assert.deepEqual(await proposed.getByRole("listitem").allTextContents(), [
     "22",

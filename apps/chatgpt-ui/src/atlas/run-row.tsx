@@ -22,6 +22,26 @@ export function RunStatus({
   );
 }
 
+const runTimeFormat = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  timeZoneName: "short",
+});
+
+function RunTime({ label, value }: { label: string; value: string | null }) {
+  if (!value) return null;
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return null;
+  return (
+    <time dateTime={value} title={value}>
+      {label} {runTimeFormat.format(time)}
+    </time>
+  );
+}
+
 export function RunMeta({ run }: { run: LiveRun }) {
   return (
     <span className="atlas-run-meta">
@@ -30,6 +50,8 @@ export function RunMeta({ run }: { run: LiveRun }) {
       <span>
         Run {run.id} · Attempt {run.attempt}
       </span>
+      <RunTime label="Started" value={run.startedAt} />
+      <RunTime label="Updated" value={run.updatedAt} />
     </span>
   );
 }

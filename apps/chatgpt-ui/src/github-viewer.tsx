@@ -46,6 +46,34 @@ const runFilters = [
   ["Completed", "completed"],
 ] as const;
 
+type GitHubJob = Extract<GitHubView, { kind: "github-job-log" }>["job"];
+
+function JobDuration({ job }: { job: GitHubJob }) {
+  const { startedAt, completedAt, conclusion, status } = job;
+  if (
+    !startedAt ||
+    !completedAt ||
+    status !== "completed" ||
+    conclusion === "skipped"
+  )
+    return null;
+  const elapsed = Date.parse(completedAt) - Date.parse(startedAt);
+  if (!Number.isFinite(elapsed) || elapsed < 0) return null;
+  const total = Math.floor(elapsed / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  const parts = [];
+  if (hours) parts.push(hours + "h");
+  if (minutes) parts.push(minutes + "m");
+  if (seconds || !parts.length) parts.push(seconds + "s");
+  return (
+    <time className="ci-job-duration" dateTime={"PT" + total + "S"}>
+      Duration {parts.join(" ")}
+    </time>
+  );
+}
+
 export function GitHubViewer({
   view: selectedView,
   canChangeScope,
@@ -278,6 +306,7 @@ export function GitHubViewer({
             <div className="ci-row-name">
               <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
               <RunMeta run={run} />
+              {view.kind === "github-job-log" && <JobDuration job={view.job} />}
             </div>
             <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
           </header>
@@ -366,6 +395,7 @@ export function GitHubViewer({
                       Number(hasFailureConclusion(first.conclusion)),
                   )
                   .map((job) => {
+                    const jobUrl = job.url;
                     const canReadLog =
                       job.status === "completed" &&
                       job.conclusion !== "skipped";
@@ -375,7 +405,10 @@ export function GitHubViewer({
                     return (
                       <li key={job.id} className="ci-job">
                         <div className="ci-job-heading">
-                          <strong className="ci-row-name">{job.name}</strong>
+                          <div className="ci-row-name">
+                            <strong>{job.name}</strong>
+                            <JobDuration job={job} />
+                          </div>
                           <RunStatus {...job} />
                           {canReadLog && (
                             <Button
@@ -386,6 +419,20 @@ export function GitHubViewer({
                             >
                               Job log
                             </Button>
+                          )}
+                          {jobUrl && (
+                            <Tooltip compact content="Open on GitHub">
+                              <Button
+                                aria-label={"Open " + job.name + " on GitHub"}
+                                color="secondary"
+                                variant="ghost"
+                                size="sm"
+                                uniform
+                                onClick={() => openLink(jobUrl)}
+                              >
+                                <LinkExternalWebsite aria-hidden="true" />
+                              </Button>
+                            </Tooltip>
                           )}
                         </div>
                         {failedSteps.length > 0 && (

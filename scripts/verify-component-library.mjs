@@ -226,7 +226,7 @@ async function verifyVariant(base, theme, narrow) {
       /jobs\.test\.strategy\.matrix\.node/,
     );
     const token = panel.getByRole("textbox", {
-      name: "New value for Axis values",
+      name: "Add Node version",
     });
     await token.fill("26");
     await token.press("Enter");

@@ -34,6 +34,19 @@ try {
   await app.getByRole("button", { name: "Jump to error" }).click();
   assert.equal(await find.inputValue(), "");
   await app.getByRole("button", { name: "Back", exact: true }).click();
+  const runDetails = app.getByRole("region", { name: "Run details" });
+  assert.match(
+    await runDetails
+      .locator('time[datetime="2026-12-10T10:00:00Z"]')
+      .innerText(),
+    /^Started /,
+  );
+  assert.match(
+    await runDetails
+      .locator('time[datetime="2026-12-10T10:02:17Z"]')
+      .innerText(),
+    /^Updated /,
+  );
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
   assert.equal(
     await app.getByRole("button", { name: "Review rerun" }).count(),
@@ -144,7 +157,7 @@ try {
   await page.goto(url + "?scene=checks&theme=dark");
   await shot("mobile", app.locator(".inline-card:has(h1)"));
   console.log(
-    "Verified scoped chat entry, workflow discovery, exact attempt return, explicit scope changes, exact step log, search, error jump, history, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
+    "Verified scoped chat entry, workflow discovery, exact attempt return, explicit scope changes, exact step log, search, error jump, history, provider timestamps, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
   );
 } finally {
   await browser.close();

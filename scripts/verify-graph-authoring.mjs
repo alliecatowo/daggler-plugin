@@ -333,12 +333,28 @@ try {
     "Independent job should be centered at the drop",
   );
   await page.goto(url + "/live/?scene=file");
+  await app
+    .getByRole("textbox", { name: "Workflow YAML" })
+    .fill(
+      file.source.replace(
+        "        uses: actions/checkout@v7",
+        "        uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n          path: fixture-action-input-value",
+      ),
+    );
   await app.getByRole("button", { name: "Graph", exact: true }).click();
   await app.getByLabel("Inspect Typecheck job", { exact: true }).click();
   const rows = app.locator(".inspector-step");
   const rowNames = () =>
     rows.locator(".inspector-step-label").allTextContents();
   assert.deepEqual(await rowNames(), ["Checkout", "Install", "Check types"]);
+  const checkout = rows.first();
+  await checkout.getByText("actions/checkout@v7", { exact: true }).waitFor();
+  await checkout.getByText("2 configured inputs", { exact: true }).waitFor();
+  assert.doesNotMatch(
+    await checkout.textContent(),
+    /fixture-action-input-value/,
+  );
+  assert.equal(await checkout.getByRole("link").count(), 0);
   const handle = rows.nth(2).locator(".step-drag-handle");
   const target = rows.first();
   await handle.dragTo(target, { targetPosition: { x: 15, y: 3 } });
@@ -414,6 +430,15 @@ try {
   const failedStep = app.getByRole("listitem", { name: "Check types: Failed" });
   await failedStep.waitFor();
   assert.equal(await failedStep.getAttribute("data-outcome"), "failure");
+  await app.getByLabel("Inspect Typecheck job", { exact: true }).click();
+  await rows
+    .first()
+    .getByText("actions/checkout@v7", { exact: true })
+    .waitFor();
+  assert.equal(
+    await rows.first().getByRole("button", { name: /Edit/ }).count(),
+    0,
+  );
   await historicalGraph
     .getByRole("button", { name: "Review rerun", exact: true })
     .click();
