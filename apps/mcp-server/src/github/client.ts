@@ -330,7 +330,7 @@ export class GitHubActions {
       ).catch((error: unknown) => {
         if (
           request.headSha !== undefined &&
-          [404, 410].includes(requestStatus(error) ?? 0)
+          [404, 410].includes(githubRequestStatus(error) ?? 0)
         ) {
           throw new GitHubRunFilterMismatch(
             "GitHub did not return this run attempt for verification.",
