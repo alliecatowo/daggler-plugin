@@ -1,8 +1,10 @@
 import {
   jobLogInputSchema,
   repositoryListInputSchema,
+  repositoryWorkflowInput,
   runInput,
   runListInputSchema,
+  workflowListInputSchema,
 } from "@daggler/ci-contracts";
 import { z } from "zod";
 
@@ -15,12 +17,22 @@ export const githubReadRequestSchema = z.discriminatedUnion("name", [
     name: z.literal("list_workflow_runs"),
     arguments: runListInputSchema,
   }),
+  z.object({
+    name: z.literal("list_repository_workflows"),
+    arguments: workflowListInputSchema,
+  }),
   z.object({ name: z.literal("get_workflow_run"), arguments: runInput }),
   z.object({
     name: z.literal("get_failed_job_log"),
     arguments: jobLogInputSchema,
   }),
+  z.object({ name: z.literal("get_job_log"), arguments: jobLogInputSchema }),
+  z.object({ name: z.literal("get_commit_checks"), arguments: runInput }),
   z.object({ name: z.literal("open_run_workflow"), arguments: runInput }),
+  z.object({
+    name: z.literal("open_repository_workflow"),
+    arguments: repositoryWorkflowInput,
+  }),
 ]);
 
 export type GitHubReadRequest = z.infer<typeof githubReadRequestSchema>;

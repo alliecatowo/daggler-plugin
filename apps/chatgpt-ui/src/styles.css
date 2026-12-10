@@ -1126,3 +1126,237 @@ body {
 .yaml-editor .yaml-comment {
   color: var(--color-text-secondary);
 }
+
+/* A recessed work surface with raised, directly manipulable objects. */
+.viewer,
+.inline-card {
+  --canvas: light-dark(#f4f4f3, #181819);
+  --accent-ink: var(--color-text);
+  --accent-wash: var(--color-surface-secondary);
+  --lift: 0 1px 2px rgb(10 30 20 / 6%), 0 5px 18px -8px rgb(10 30 20 / 20%);
+}
+.viewer-header {
+  padding: 20px clamp(14px, 3vw, 32px);
+  border: 0;
+}
+.workflow-identity h1,
+.inline-card-identity h1 {
+  font-size: clamp(19px, 3vw, 26px);
+  line-height: 1.16;
+  letter-spacing: -0.04em;
+  font-weight: 620;
+}
+.workflow-icon {
+  border: 0;
+  border-radius: 13px;
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+}
+.viewer-toolbar {
+  background: var(--canvas);
+  padding: 12px clamp(12px, 2vw, 24px);
+  border: 0;
+}
+.view-switch[role="group"] {
+  padding: 3px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 22px;
+  box-shadow: var(--lift);
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.view-switch button[aria-pressed="true"] {
+  background: var(--color-text);
+  color: var(--color-surface);
+  border-radius: 18px;
+}
+.graph-workspace {
+  background: var(--canvas);
+  padding: 0 clamp(8px, 1.5vw, 20px) 16px;
+  gap: 12px;
+}
+.graph {
+  background: var(--canvas);
+  border: 0;
+  border-radius: 18px;
+  height: clamp(280px, 52vh, 550px);
+}
+.graph .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-color-default: transparent;
+}
+.inspector,
+.job-tile,
+.graph-label {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: var(--lift);
+}
+.inspector {
+  border-radius: 18px;
+  padding: 18px;
+  align-self: start;
+}
+.graph-label {
+  border-radius: 24px;
+  padding: 5px 10px;
+}
+.job-tile {
+  border-radius: 15px;
+  padding: 12px;
+}
+.job-tile[data-selected="true"] {
+  border-color: var(--accent-ink);
+  outline-color: var(--accent-ink);
+}
+.job-tile-icon {
+  background: var(--accent-wash);
+  color: var(--accent-ink);
+  border: 0;
+  border-radius: 10px;
+}
+.ci-view {
+  background: var(--canvas);
+  padding: clamp(14px, 3vw, 32px);
+}
+.ci-rows,
+.ci-log,
+.approval-details {
+  background: var(--color-surface);
+  border-radius: 16px;
+  padding: 12px;
+  box-shadow: var(--lift);
+}
+.inline-card {
+  margin: 6px;
+  width: min(calc(100% - 12px), 36rem);
+  padding: clamp(16px, 3.5vw, 24px);
+  gap: 14px;
+  border-radius: 22px;
+  box-shadow: var(--lift);
+}
+.inline-card-heading {
+  justify-content: space-between;
+}
+.inline-source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 550;
+}
+.inline-source {
+  color: var(--color-text-secondary);
+}
+.inline-source svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.inline-card-identity p {
+  margin-top: 5px;
+  font-size: 12px;
+}
+.inline-card-actions {
+  border-top: 1px solid var(--color-border-subtle);
+  padding-top: 14px;
+}
+
+.yaml-lint-issue {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.yaml-lint-copy {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.yaml-lint-copy strong {
+  color: var(--color-text-warning);
+  text-transform: capitalize;
+}
+.yaml-lint-issue[data-severity="error"] strong {
+  color: var(--color-text-danger);
+}
+.yaml-lint-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.yaml-editor .cm-tooltip-lint {
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-default);
+  max-width: min(28rem, 85vw);
+}
+
+.yaml-code-frame {
+  position: relative;
+}
+.yaml-issue-rail {
+  position: absolute;
+  inset: 4px 0 4px auto;
+  width: 9px;
+  pointer-events: none;
+}
+.yaml-issue-rail button {
+  position: absolute;
+  right: 0;
+  width: 8px;
+  height: 5px;
+  min-height: 5px;
+  padding: 0;
+  border: 0;
+  background: var(--color-text-warning, #bf861b);
+  cursor: pointer;
+  pointer-events: auto;
+}
+.yaml-issue-rail button[data-severity="error"] {
+  background: var(--color-text-danger, #d84946);
+}
+.yaml-issue-rail button:is(:hover, :focus-visible) {
+  width: 14px;
+  height: 8px;
+  z-index: 1;
+}
+.yaml-sticky-scope {
+  pointer-events: none;
+  position: absolute;
+  z-index: 3;
+  inset: 0 10px auto 0;
+  padding: 2px 0;
+  border-bottom: 1px solid var(--color-border-default);
+  background: var(--color-surface);
+  box-shadow: 0 2px 4px #0001;
+}
+.yaml-sticky-scope button {
+  pointer-events: auto;
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: 12px/1.4 var(--font-mono, monospace);
+  background: transparent;
+  border: 0;
+  color: var(--yaml-key);
+}
+.yaml-sticky-scope span {
+  display: inline-block;
+  min-width: 3.5em;
+  padding-right: 0.6em;
+  text-align: right;
+  color: var(--color-text-secondary);
+}
+.yaml-sticky-scope button:nth-child(2) {
+  text-indent: 0.5em;
+}
+.yaml-sticky-scope button:nth-child(3) {
+  text-indent: 1em;
+}

@@ -1,0 +1,48 @@
+.inspector-step {
+  position: relative;
+}
+.inspector-step[data-step-insertion="before"]::before,
+.inspector-step[data-step-insertion="after"]:last-child::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2px;
+  z-index: 1;
+  border-radius: var(--radius-full);
+  background: var(--atlas-accent);
+  pointer-events: none;
+}
+.inspector-step[data-step-insertion="before"]::before {
+  inset-block-start: 0;
+}
+.inspector-step[data-step-insertion="after"]::after {
+  inset-block-end: 0;
+}
+.inspector-step-row > .inspector-step-label {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.step-drag-handle {
+  display: inline-grid;
+  place-items: center;
+  color: var(--color-text-secondary);
+  cursor: grab;
+}
+.step-drag-handle svg {
+  width: 14px;
+  height: 20px;
+  pointer-events: none;
+}
+.step-drag-handle:active {
+  cursor: grabbing;
+}
+.inspector-step-row .edit-actions {
+  flex-wrap: nowrap;
+  gap: 0;
+}
+@media (pointer: coarse) {
+  .step-drag-handle {
+    display: none;
+  }
+}

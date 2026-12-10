@@ -1,6 +1,9 @@
 import {
   draftReviewTraceKey,
   runWorkflowOriginSchema,
+  repositoryWorkflowOriginSchema,
+  repositoryWorkflowPath,
+  type RepositoryWorkflowOrigin,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import {
@@ -30,13 +33,17 @@ export interface DraftToolsOptions {
     authInfo: AuthInfo | undefined,
     origin: RunWorkflowOrigin,
   ): Promise<{ path: string; source: string; headSha: string } | undefined>;
+  githubRepositorySource?(
+    authInfo: AuthInfo | undefined,
+    origin: RepositoryWorkflowOrigin,
+  ): Promise<
+    { fileOrigin: RepositoryWorkflowOrigin; source: string } | undefined
+  >;
 }
 
 const scope = "ci:read";
 const draftId = z.uuid().describe("The draft ID returned by Daggler.");
-const workflowPath = z
-  .string()
-  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+const workflowPath = repositoryWorkflowPath;
 const workflowSource = z
   .string()
   .min(1)
@@ -56,6 +63,7 @@ const output = z.object({
   hasDiff: z.boolean(),
   accepted: z.literal(true).optional(),
   origin: runWorkflowOriginSchema.optional(),
+  fileOrigin: repositoryWorkflowOriginSchema.optional(),
   view: z.literal("diff").optional(),
   changed: z.boolean().optional(),
   replayed: z.boolean().optional(),
@@ -101,6 +109,7 @@ function draftResponse(
       hasDiff: Boolean(document.diff),
       ...(document.accepted && { accepted: true }),
       ...(document.origin && { origin: document.origin }),
+      ...(document.fileOrigin && { fileOrigin: document.fileOrigin }),
       ...operation,
     },
     // Workflow source and diffs are display data. Existing YAML can contain
@@ -256,6 +265,68 @@ export function registerDraftTools(
               : failure(
                   "INVALID_WORKFLOW",
                   "The run did not return editable GitHub Actions YAML.",
+                );
+          } catch (error) {
+            return failure("GITHUB_SOURCE", githubErrorMessage(error));
+          }
+        }),
+    );
+  }
+
+  const { githubRepositorySource } = options;
+  if (githubRepositorySource) {
+    registerAppTool(
+      server,
+      "create_repository_workflow_draft",
+      {
+        title: "Create a private draft from repository YAML",
+        description:
+          "Copy the reviewed workflow from its exact repository ref, path and commit into a private Daggler draft. Use the fileOrigin returned by Open repository workflow YAML. This does not write to GitHub.",
+        inputSchema: repositoryWorkflowOriginSchema,
+        outputSchema: output,
+        annotations: annotateCreate,
+        _meta,
+      },
+      (origin, { authInfo }) =>
+        withOwner(authInfo, async (owner) => {
+          try {
+            const workflow = await githubRepositorySource(authInfo, origin);
+            if (!workflow)
+              return failure(
+                "UNAUTHENTICATED",
+                "Reconnect GitHub to open this workflow.",
+              );
+
+            const verified = workflow.fileOrigin;
+            if (
+              verified.expectedRepositoryId !== origin.expectedRepositoryId ||
+              verified.owner.toLowerCase() !== origin.owner.toLowerCase() ||
+              verified.repo.toLowerCase() !== origin.repo.toLowerCase() ||
+              verified.workflowId !== origin.workflowId ||
+              verified.ref !== origin.ref ||
+              verified.path !== origin.path ||
+              verified.headSha !== origin.headSha.toLowerCase()
+            ) {
+              return failure(
+                "SOURCE_CHANGED",
+                "The workflow path or ref changed. Reopen its YAML to review the current source.",
+              );
+            }
+
+            const draft = store.create(
+              owner,
+              verified.path,
+              workflow.source,
+              verified,
+            );
+            return draft
+              ? draftResponse(
+                  draft,
+                  "Created a private workflow draft at revision 0.",
+                )
+              : failure(
+                  "INVALID_WORKFLOW",
+                  "The selected file did not contain editable GitHub Actions YAML.",
                 );
           } catch (error) {
             return failure("GITHUB_SOURCE", githubErrorMessage(error));

@@ -2,14 +2,17 @@ import { hasFailureConclusion, type GitHubView } from "@daggler/ci-contracts";
 import { Badge } from "@openai/apps-sdk-ui/components/Badge";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
-  ChevronDown,
   Expand,
   FileCode,
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import type { WorkflowDocument } from "./workflow-document";
+
+import "./investigation.css";
+import { runScopeLabel } from "./workflow-browser";
+import { CheckList } from "./check-list";
 
 type CardSummary = {
   title: string;
@@ -27,19 +30,25 @@ function count(value: number, singular: string, plural = `${singular}s`) {
 }
 
 function summarizeWorkflow(document: WorkflowDocument): CardSummary {
-  const { jobs, diagnostics, kind, name } = document.inspection;
+  const { jobs, diagnostics, kind } = document.inspection;
   const errors = diagnostics.filter(({ severity }) => severity === "error");
   const first = errors[0] ?? diagnostics[0];
   const warnings = diagnostics.length - errors.length;
   const evidence =
     document.sourceKind === "example"
-      ? "Example · Static analysis"
+      ? "Example"
       : document.sourceKind === "draft"
-        ? `Draft revision ${document.revision} · Static analysis`
-        : "Static analysis";
+        ? `Draft · r${document.revision}`
+        : "Workflow";
   return {
-    title: name || "Workflow validation",
-    metadata: [document.path, count(jobs.length, "job")]
+    title: document.path?.split("/").pop() || "Workflow YAML",
+    metadata: [
+      count(jobs.length, "job"),
+      count(
+        jobs.reduce((n, job) => n + job.steps.length, 0),
+        "step",
+      ),
+    ]
       .filter(Boolean)
       .join(" · "),
     evidence,
@@ -54,12 +63,21 @@ function summarizeWorkflow(document: WorkflowDocument): CardSummary {
     detail: first
       ? `${first.message}${first.line ? ` (line ${first.line})` : ""}`
       : kind === "workflow"
-        ? "No issues found"
+        ? "Lint clean"
         : undefined,
   };
 }
 
 function summarizeGitHub(view: GitHubView): CardSummary {
+  if (view.kind === "github-checks")
+    return {
+      title: "Commit checks",
+      metadata: [
+        view.repository.owner + "/" + view.repository.name,
+        view.headSha.slice(0, 8),
+      ].join(" · "),
+      evidence: "GitHub Checks",
+    };
   if (view.kind === "github-repositories") {
     return {
       title: "GitHub repositories",
@@ -71,10 +89,27 @@ function summarizeGitHub(view: GitHubView): CardSummary {
     };
   }
   const repository = `${view.repository.owner}/${view.repository.name}`;
+  if (view.kind === "github-workflows")
+    return {
+      title: repository,
+      metadata: count(view.total, "workflow"),
+      evidence: "GitHub Actions",
+      detail: view.workflows
+        .slice(0, 3)
+        .map((workflow) => workflow.name)
+        .join(" · "),
+    };
   if (view.kind === "github-runs") {
     return {
       title: repository,
-      metadata: count(view.total, "workflow run"),
+      metadata: [
+        runScopeLabel(view.filters),
+        view.total === null
+          ? `${view.runs.length} verified on page ${view.page}`
+          : count(view.total, "workflow run"),
+      ]
+        .filter(Boolean)
+        .join(" · "),
       evidence: "GitHub Actions",
     };
   }
@@ -87,8 +122,14 @@ function summarizeGitHub(view: GitHubView): CardSummary {
       ? view.jobs.find(({ conclusion }) => hasFailureConclusion(conclusion))
       : undefined;
   return {
-    title: view.kind === "github-run" ? run.name : view.job.name,
-    metadata: [repository, `#${run.id}`, `Attempt ${run.attempt}`].join(" · "),
+    title:
+      view.kind === "github-run"
+        ? (firstFailedJob?.name ??
+          (run.conclusion === "success" ? "Run passed" : run.name))
+        : view.job.name,
+    metadata: [repository, run.branch, `#${run.id}`, `Attempt ${run.attempt}`]
+      .filter(Boolean)
+      .join(" · "),
     evidence: "GitHub Actions",
     status: {
       label: result.replaceAll("_", " "),
@@ -108,8 +149,6 @@ function InlineLogEvidence({
 }: {
   lines: Extract<GitHubView, { kind: "github-job-log" }>["log"]["lines"];
 }) {
-  const disclosureId = useId();
-  const [open, setOpen] = useState(false);
   const recent = [...lines].reverse();
   const line =
     recent.find(({ text }) => text.includes("##[error]")) ??
@@ -122,25 +161,12 @@ function InlineLogEvidence({
       : line.text;
 
   return (
-    <div className="inline-log-evidence">
-      <Button
-        color="secondary"
-        variant="ghost"
-        size="sm"
-        aria-expanded={open}
-        aria-controls={disclosureId}
-        onClick={() => setOpen((previous) => !previous)}
-      >
-        Redacted log excerpt <ChevronDown aria-hidden="true" />
-      </Button>
-      <div id={disclosureId} hidden={!open}>
-        {open && (
-          <pre aria-label="Redacted GitHub Actions log evidence">
-            <small>Line {line.number}</small>
-            <code>{excerpt}</code>
-          </pre>
-        )}
-      </div>
+    <div
+      className="excerpt-line"
+      aria-label="Redacted GitHub Actions log evidence"
+    >
+      <small>Line {line.number} · Redacted excerpt</small>
+      <code>{excerpt}</code>
     </div>
   );
 }
@@ -154,11 +180,20 @@ type InlineResult =
 type InlineCardProps = {
   result: InlineResult;
   theme: "light" | "dark";
+  openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
+  openLink: (url: string) => void;
   onOpen: () => Promise<void>;
   onAsk?: (prompt: string) => Promise<string>;
 };
 
-export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
+export function InlineCard({
+  result,
+  theme,
+  onOpen,
+  onAsk,
+  openTool,
+  openLink,
+}: InlineCardProps) {
   const [opening, setOpening] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
   const summary =
@@ -179,11 +214,69 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
       ? result.view.log
       : null;
 
-  async function openWorkspace() {
+  const github = result.kind === "github" ? result.view : undefined;
+  const failedJob =
+    github?.kind === "github-run"
+      ? github.jobs.find(
+          (job) =>
+            job.status === "completed" && hasFailureConclusion(job.conclusion),
+        )
+      : undefined;
+  const failedStep = failedJob?.steps.find((step) =>
+    hasFailureConclusion(step.conclusion),
+  );
+  const rerun = github?.kind === "github-run" && github.sandboxControls?.rerun;
+  const actionLabel =
+    github?.kind === "github-checks"
+      ? "Inspect checks"
+      : failedJob
+        ? failedStep
+          ? "Read failed step"
+          : "Read job log"
+        : github?.kind === "github-job-log"
+          ? "Explore log"
+          : github?.kind === "github-run"
+            ? "Inspect attempt"
+            : github?.kind === "github-runs"
+              ? "Explore runs"
+              : github?.kind === "github-workflows"
+                ? "Browse workflows"
+                : github?.kind === "github-repositories"
+                  ? "Browse repositories"
+                  : result.kind === "error"
+                    ? "View details"
+                    : "Explore workflow";
+  const askLabel =
+    failedJob || log
+      ? "Investigate failure"
+      : result.kind === "ready" && result.document.sourceKind === "draft"
+        ? "Review draft"
+        : github
+          ? "Summarize attempt"
+          : "Explain workflow";
+
+  async function openWorkspace(runId?: number, attempt?: number) {
     setOpening(true);
     setOpenFailed(false);
     try {
       await onOpen();
+      if (github?.kind === "github-run" && failedJob) {
+        await openTool("get_failed_job_log", {
+          owner: github.repository.owner,
+          repo: github.repository.name,
+          runId: github.run.id,
+          attempt: github.run.attempt,
+          jobId: failedJob.id,
+          ...(failedStep && { stepNumber: failedStep.number }),
+        });
+      } else if (github?.kind === "github-runs" && runId && attempt) {
+        await openTool("get_workflow_run", {
+          owner: github.repository.owner,
+          repo: github.repository.name,
+          runId,
+          attempt,
+        });
+      }
     } catch {
       setOpenFailed(true);
     } finally {
@@ -202,27 +295,54 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
       {summary && (
         <>
           <div className="inline-card-heading">
-            <span className="inline-card-icon">
+            <span className="inline-source">
               <Icon aria-hidden="true" />
+              {summary.evidence ?? "GitHub"}
             </span>
-            <div className="inline-card-identity">
-              <h1>{summary.title}</h1>
-              <p>{summary.metadata}</p>
-            </div>
             {summary.status && (
               <Badge className="inline-card-status" color={summary.status.tone}>
                 {summary.status.label}
               </Badge>
             )}
           </div>
-          {(summary.evidence || summary.detail) && (
-            <p className="inline-card-evidence">
-              {summary.evidence && <span>{summary.evidence}</span>}
-              {summary.evidence && summary.detail && (
-                <span aria-hidden="true"> · </span>
-              )}
-              {summary.detail}
-            </p>
+          <div className="inline-card-identity">
+            <h1>{summary.title}</h1>
+            <p>{summary.metadata}</p>
+          </div>
+          {github?.kind === "github-checks" && (
+            <CheckList view={github} limit={3} openLink={openLink} />
+          )}
+          {github?.kind === "github-runs" && github.runs.length > 0 && (
+            <ul className="inline-runs" aria-label="Recent runs">
+              {github.runs.slice(0, 3).map((run) => (
+                <li key={run.id}>
+                  <button
+                    type="button"
+                    disabled={opening}
+                    onClick={() => void openWorkspace(run.id, run.attempt)}
+                  >
+                    <span>
+                      {run.name}
+                      <small>
+                        #{run.id} · Attempt {run.attempt}
+                      </small>
+                    </span>
+                    <span>
+                      {(run.conclusion ?? run.status).replaceAll("_", " ")} ↗
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {github?.kind === "github-run" && failedStep && (
+            <div className="failed-step-row">
+              <small>Failed step {failedStep.number}</small>
+              <strong>{failedStep.name}</strong>
+            </div>
+          )}
+          {summary.detail && !failedStep && (
+            <p className="inline-card-evidence">{summary.detail}</p>
           )}
         </>
       )}
@@ -230,28 +350,50 @@ export function InlineCard({ result, theme, onOpen, onAsk }: InlineCardProps) {
       {result.kind !== "loading" && (
         <div className="inline-card-actions">
           <Button
-            color="secondary"
-            variant="soft"
+            color="primary"
+            variant="solid"
             size="sm"
             loading={opening}
             disabled={opening}
             onClick={() => void openWorkspace()}
           >
-            <Expand aria-hidden="true" /> Open workspace
+            <Expand aria-hidden="true" /> {actionLabel}
           </Button>
-          {onAsk && prompt && (
-            <AskChatGPTAction
-              key={prompt}
-              prompt={prompt}
-              onAsk={onAsk}
+          {rerun && github?.kind === "github-run" ? (
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
               disabled={opening}
-            />
+              onClick={() =>
+                void openTool("prepare_run_action", {
+                  action: "rerun",
+                  owner: github.repository.owner,
+                  repo: github.repository.name,
+                  runId: github.run.id,
+                  attempt: github.run.attempt,
+                })
+              }
+            >
+              Review rerun
+            </Button>
+          ) : (
+            onAsk &&
+            prompt && (
+              <AskChatGPTAction
+                label={askLabel}
+                key={prompt}
+                prompt={prompt}
+                onAsk={onAsk}
+                disabled={opening}
+              />
+            )
           )}
         </div>
       )}
       {openFailed && (
         <p className="inline-card-feedback" role="alert">
-          Couldn’t open the workspace.
+          Couldn’t open this selection.
         </p>
       )}
     </main>

@@ -1,0 +1,232 @@
+.workflow-check {
+  --check-wash: light-dark(#ebf2ec, #23352b);
+  width: min(100%, 58rem);
+  margin: 0 auto;
+  padding: clamp(20px, 4vw, 40px);
+  display: grid;
+  gap: 20px;
+}
+.check-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.check-icon {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--check-wash);
+  color: var(--accent-ink, var(--color-text));
+}
+.check-icon svg {
+  width: 21px;
+  height: 21px;
+}
+.check-head p,
+.check-note,
+.simulation-job p {
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.check-head h2 {
+  margin: 1px 0 0;
+  font-size: clamp(21px, 3vw, 28px);
+  line-height: 1.2;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+.validation-facts {
+  display: flex;
+  gap: 32px;
+  flex-wrap: wrap;
+  padding: 16px 0;
+  border-block: 1px solid var(--color-border-subtle);
+}
+.validation-facts dt {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.validation-facts dd {
+  font-size: 26px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.045em;
+}
+.simulation-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 12px;
+}
+.simulation-fields label {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.simulation-fields :is(input, select) {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 450;
+  border-radius: 10px;
+  padding: 9px;
+  min-width: 0;
+  border: 1px solid var(--color-border-default);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.simulation-verdict {
+  display: grid;
+  gap: 4px;
+  border-radius: 12px;
+  padding: 12px 16px;
+  background: var(--color-surface-secondary);
+  font-size: 13px;
+}
+.simulation-verdict[data-verdict="matched"] {
+  background: var(--check-wash);
+}
+.simulation-stages {
+  display: grid;
+  gap: 16px;
+}
+.simulation-stages > li {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+}
+.simulation-stages h3 {
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.simulation-job {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+  overflow-wrap: anywhere;
+}
+.simulation-job button {
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--color-border-default);
+}
+.simulation-job span {
+  font-size: 12px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+.simulation-job [data-outcome="failure"] {
+  color: var(--color-text-danger);
+}
+.simulation-job [data-outcome="skipped"] {
+  color: var(--color-text-secondary);
+}
+.simulation-unavailable {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+@media (max-width: 480px) {
+  .simulation-stages > li {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .validation-facts {
+    gap: 16px;
+  }
+}
+.graph-workspace[data-inspector="false"]:not([hidden]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.workflow-commands {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+@media (max-width: 680px) {
+  .viewer .viewer-toolbar {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .viewer .viewer-header {
+    flex-wrap: wrap;
+  }
+  .viewer .header-actions {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .viewer .view-switch[role="group"] {
+    max-width: 100%;
+  }
+}
+.simulation-paths {
+  display: grid;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.simulation-paths textarea {
+  font: 14px/1.5 var(--font-mono, monospace);
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: 10px;
+  background: var(--color-surface);
+  resize: vertical;
+}
+.selected-job-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.simulation-fields select {
+  appearance: auto;
+}
+
+.lint-engine {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 16px 0;
+  color: var(--color-text);
+}
+.lint-engine p {
+  color: var(--color-text-secondary);
+  margin: 2px 0 0;
+}
+
+.lint-engine-status {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 0.75rem;
+}
+
+.file-conflict {
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+}
+.file-conflict h2 {
+  font-weight: 600;
+  color: var(--color-text);
+}
+.file-conflict p {
+  color: var(--color-text-secondary);
+}
+.file-conflict .review-diff {
+  max-height: 220px;
+}

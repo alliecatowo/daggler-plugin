@@ -1,0 +1,517 @@
+import { createHash, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { runCommand } from "./process.ts";
+import { LocalRunError, localWorkflow } from "./workflow.ts";
+
+const defaultImage = "node:24-bookworm-slim";
+const socket = "unix:///var/run/docker.sock";
+const approvalMs = 5 * 60_000;
+const runtimeMs = 120_000;
+const maxArchiveBytes = 128 * 1024 * 1024;
+const workflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/);
+const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+const sign = () => randomBytes(32).toString("base64url");
+const digest = (bytes: Buffer) =>
+  createHash("sha256").update(bytes).digest("hex");
+
+type RunTarget = ReturnType<typeof localWorkflow> & {
+  path: string;
+  workspace: string;
+  revision: string;
+  sha256: string;
+  image: string;
+  imageId: string;
+  timeoutMs: number;
+};
+
+type Approval = { token: string; expiresAt: number; target: RunTarget };
+type Status =
+  | "starting"
+  | "running"
+  | "passed"
+  | "failed"
+  | "cancelled"
+  | "timed-out"
+  | "no-jobs";
+type Run = {
+  handle: string;
+  target: RunTarget;
+  status: Status;
+  output: string;
+  truncated: boolean;
+  controller: AbortController;
+};
+
+const pairing = {
+  _meta: {
+    ui: {
+      resourceUri: "ui://daggler/workflow.html",
+      visibility: ["app"] as ["app"],
+    },
+  },
+};
+
+function failure(error: unknown): CallToolResult {
+  return {
+    isError: true,
+    content: [
+      {
+        type: "text",
+        text:
+          error instanceof LocalRunError
+            ? error.message
+            : "The paired workspace or local tooling could not be accessed.",
+      },
+    ],
+  };
+}
+
+function guarded<T>(
+  handler: (input: T) => Promise<CallToolResult> | CallToolResult,
+) {
+  return async (input: T): Promise<CallToolResult> => {
+    try {
+      return await handler(input);
+    } catch (error) {
+      return failure(error);
+    }
+  };
+}
+
+export async function workflowBytes(root: string, path: string) {
+  const file = join(root, path);
+  if ((await realpath(file).catch(() => undefined)) !== file)
+    throw new LocalRunError(
+      "Use a regular workflow file in the paired checkout.",
+    );
+  const handle = await open(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
+  try {
+    const fileStat = await handle.stat();
+    if (!fileStat.isFile() || fileStat.size > MAX_WORKFLOW_SOURCE_LENGTH)
+      throw new LocalRunError("Use a regular workflow file under 256 KiB.");
+    const bytes = Buffer.alloc(MAX_WORKFLOW_SOURCE_LENGTH + 1);
+    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
+    if (bytesRead > MAX_WORKFLOW_SOURCE_LENGTH)
+      throw new LocalRunError("Use a workflow file under 256 KiB.");
+    return bytes.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
+function running(run: Run | undefined) {
+  return run?.status === "starting" || run?.status === "running";
+}
+
+function runResult(run: Run): CallToolResult {
+  return {
+    content: [{ type: "text", text: `Local Docker run: ${run.status}.` }],
+    structuredContent: {
+      kind: "local-run",
+      evidence: "local-act",
+      status: run.status,
+      output: run.output,
+      truncated: run.truncated,
+    },
+    _meta: { runHandle: run.handle },
+  };
+}
+
+export function registerLocalRunTools(
+  server: McpServer,
+  {
+    workspaceRoot,
+    image = defaultImage,
+  }: { workspaceRoot: string; image?: string },
+) {
+  let approval: Approval | undefined;
+  let currentRun: Run | undefined;
+  let preparing = false;
+
+  function environment(home: string): NodeJS.ProcessEnv {
+    return {
+      HOME: home,
+      XDG_CACHE_HOME: join(home, "cache"),
+      XDG_CONFIG_HOME: join(home, "config"),
+      DOCKER_CONFIG: join(home, "docker"),
+      DOCKER_HOST: socket,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_TERMINAL_PROMPT: "0",
+      PATH: (process.env.PATH ?? "/usr/bin:/bin")
+        .split(delimiter)
+        .filter(isAbsolute)
+        .join(delimiter),
+    };
+  }
+
+  async function revision(root: string, env: NodeJS.ProcessEnv) {
+    const command = (args: string[]) =>
+      runCommand("git", args, {
+        cwd: root,
+        env,
+        timeoutMs: 5000,
+      });
+    const directory = await command(["rev-parse", "--show-toplevel"]);
+    if (directory.code !== 0 || resolve(directory.output.trim()) !== root)
+      throw new LocalRunError(
+        "Pair the root of a Git checkout to use local runs.",
+      );
+    const head = await command(["rev-parse", "--verify", "HEAD^{commit}"]);
+    const commit = head.output.trim();
+    if (head.code !== 0 || !/^[a-f0-9]{40,64}$/.test(commit))
+      throw new LocalRunError(
+        "Commit the supporting files in the paired checkout before running.",
+      );
+    return commit;
+  }
+
+  async function runnerImage(cwd: string, env: NodeJS.ProcessEnv) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9_./:@-]{0,255}$/.test(image))
+      throw new LocalRunError("Configure a valid trusted local Docker image.");
+    const version = await runCommand("act", ["--version"], {
+      cwd,
+      env,
+      timeoutMs: 5000,
+    }).catch(() => undefined);
+    if (
+      version?.code !== 0 ||
+      !/^act version 0\.2\.(?:99|[1-9]\d{2,})\s*$/.test(version.output)
+    )
+      throw new LocalRunError(
+        "Install act 0.2.99 or a newer 0.2 release on the paired server's PATH.",
+      );
+    const result = await runCommand(
+      "docker",
+      ["image", "inspect", "--format", "{{.Id}}", "--", image],
+      { cwd, env, timeoutMs: 5000 },
+    ).catch(() => undefined);
+    const imageId = result?.output.trim();
+    if (
+      result?.code !== 0 ||
+      !imageId ||
+      !/^sha256:[a-f0-9]{64}$/.test(imageId)
+    )
+      throw new LocalRunError(
+        `Start local Docker and make the configured image (${image}) available on this machine.`,
+      );
+    return imageId;
+  }
+
+  async function execute(run: Run) {
+    const { target, controller } = run;
+    const signal = controller.signal;
+    let temporary: string | undefined;
+    try {
+      temporary = await mkdtemp(join(await realpath(tmpdir()), "daggler-act-"));
+      const env = environment(temporary);
+      const source = await workflowBytes(target.workspace, target.path);
+      if (
+        digest(source) !== target.sha256 ||
+        (await revision(target.workspace, env)) !== target.revision
+      )
+        throw new LocalRunError(
+          "The workflow or checkout revision changed after review. Review the updated workflow.",
+        );
+      if ((await runnerImage(temporary, env)) !== target.imageId)
+        throw new LocalRunError(
+          "The configured Docker image changed after review. Prepare a fresh review.",
+        );
+      if (signal.aborted) return;
+
+      const checkout = join(temporary, "checkout");
+      const workflow = join(temporary, "workflow.yml");
+      const archive = join(temporary, "checkout.tar");
+      const empty = join(temporary, "empty");
+      await mkdir(checkout);
+      await writeFile(workflow, source);
+      await writeFile(empty, "");
+      const copied = await runCommand(
+        "git",
+        ["archive", "--format=tar", "--output", archive, target.revision],
+        {
+          cwd: target.workspace,
+          env,
+          signal,
+          timeoutMs: 20_000,
+        },
+      );
+      if (signal.aborted) return;
+      if (copied.code !== 0 || (await stat(archive)).size > maxArchiveBytes)
+        throw new LocalRunError(
+          "The selected Git revision could not be copied within the local run limits.",
+        );
+      const extracted = await runCommand(
+        "tar",
+        ["-xf", archive, "-C", checkout],
+        {
+          cwd: temporary,
+          env,
+          signal,
+          timeoutMs: 20_000,
+        },
+      );
+      if (signal.aborted) return;
+      if (extracted.code !== 0)
+        throw new LocalRunError(
+          "The archive of the selected Git revision could not be extracted.",
+        );
+      // The inspected workflow is passed separately. act reads its project config
+      // from the working directory, so discard any archived .actrc first.
+      await rm(join(checkout, ".actrc"), { force: true, recursive: true });
+      await chmod(checkout, 0o700);
+      const archivedWorkflow = join(checkout, target.path);
+      const workflowDirectory = dirname(archivedWorkflow);
+      for (const directory of [dirname(workflowDirectory), workflowDirectory]) {
+        await mkdir(directory).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "EEXIST") throw error;
+        });
+        if ((await realpath(directory)) !== directory)
+          throw new LocalRunError(
+            "The Git revision contains a linked workflow directory.",
+          );
+      }
+      await rm(archivedWorkflow, { force: true });
+      await writeFile(archivedWorkflow, source, { flag: "wx" });
+
+      run.status = "running";
+      let completedJob = false;
+      const result = await runCommand(
+        "act",
+        [
+          target.event,
+          "--directory",
+          checkout,
+          "--workflows",
+          workflow,
+          "--env-file",
+          empty,
+          "--secret-file",
+          empty,
+          "--var-file",
+          empty,
+          "--input-file",
+          empty,
+          "--action-cache-path",
+          join(temporary, "actions"),
+          "--no-cache-server",
+          "--container-daemon-socket",
+          "-",
+          "--container-options-policy",
+          "restrict",
+          "--network",
+          "none",
+          "--concurrent-jobs",
+          "1",
+          "--pull=false",
+          "--rebuild=false",
+          "--rm",
+          "--log-prefix-job-id",
+          ...target.labels.flatMap((label) => [
+            "--platform",
+            `${label}=${target.imageId}`,
+          ]),
+        ],
+        {
+          cwd: temporary,
+          env,
+          signal,
+          timeoutMs: runtimeMs,
+          onOutput: (output, truncated) => {
+            completedJob ||= /^\[[^\n]+\] 🏁  Job succeeded\r?$/m.test(output);
+            run.output = output;
+            run.truncated = truncated;
+          },
+        },
+      );
+      if (!signal.aborted)
+        run.status = result.timedOut
+          ? "timed-out"
+          : result.code === 0
+            ? completedJob
+              ? "passed"
+              : "no-jobs"
+            : "failed";
+    } catch (error) {
+      if (!signal.aborted) {
+        run.status = "failed";
+        run.output =
+          error instanceof LocalRunError
+            ? error.message
+            : "The local runner could not complete the request.";
+      }
+    } finally {
+      if (temporary)
+        await rm(temporary, { force: true, recursive: true }).catch(() => {});
+      if (signal.aborted) run.status = "cancelled";
+    }
+  }
+
+  registerAppTool(
+    server,
+    "prepare_local_run",
+    {
+      ...pairing,
+      title: "Review local workflow execution",
+      inputSchema: {
+        path: workflowPath,
+        source: z.string().max(MAX_WORKFLOW_SOURCE_LENGTH),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    guarded(async ({ path, source }) => {
+      if (preparing || running(currentRun))
+        throw new LocalRunError(
+          "A local workflow is already being reviewed or run.",
+        );
+      preparing = true;
+      approval = undefined;
+      let home: string | undefined;
+      try {
+        if (!isAbsolute(workspaceRoot))
+          throw new LocalRunError(
+            "DAGGLER_LOCAL_WORKSPACE must be an absolute path.",
+          );
+        const workspace = await realpath(workspaceRoot);
+        const bytes = await workflowBytes(workspace, path);
+        if (!bytes.equals(Buffer.from(source)))
+          throw new LocalRunError(
+            "The displayed workflow differs from the paired checkout. Open the matching local file to review execution.",
+          );
+        const workflow = localWorkflow(source);
+        home = await mkdtemp(join(tmpdir(), "daggler-act-review-"));
+        const env = environment(home);
+        const target: RunTarget = {
+          ...workflow,
+          path,
+          workspace,
+          revision: await revision(workspace, env),
+          sha256: digest(bytes),
+          image,
+          imageId: await runnerImage(home, env),
+          timeoutMs: runtimeMs,
+        };
+        approval = {
+          target,
+          token: sign(),
+          expiresAt: Date.now() + approvalMs,
+        };
+        return {
+          content: [
+            { type: "text", text: "The local workflow is ready for review." },
+          ],
+          structuredContent: { kind: "local-run-review" },
+          _meta: {
+            approvalToken: approval.token,
+            expiresAt: approval.expiresAt,
+            target,
+          },
+        };
+      } finally {
+        if (home)
+          await rm(home, { force: true, recursive: true }).catch(() => {});
+        preparing = false;
+      }
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "execute_local_run",
+    {
+      ...pairing,
+      title: "Run reviewed workflow locally",
+      inputSchema: { approvalToken: tokenSchema },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+    },
+    guarded(({ approvalToken }) => {
+      if (
+        !approval ||
+        approval.token !== approvalToken ||
+        approval.expiresAt <= Date.now()
+      )
+        throw new LocalRunError(
+          "This local run approval expired or was already used. Prepare a fresh review.",
+        );
+      if (running(currentRun))
+        throw new LocalRunError("A local workflow is already running.");
+      const run: Run = {
+        handle: sign(),
+        target: approval.target,
+        status: "starting",
+        output: "",
+        truncated: false,
+        controller: new AbortController(),
+      };
+      approval = undefined;
+      currentRun = run;
+      void execute(run);
+      return runResult(run);
+    }),
+  );
+
+  function findRun(handle: string) {
+    if (!currentRun || currentRun.handle !== handle)
+      throw new LocalRunError("This local run is no longer available.");
+    return currentRun;
+  }
+
+  registerAppTool(
+    server,
+    "get_local_run",
+    {
+      ...pairing,
+      title: "Read local run evidence",
+      inputSchema: { runHandle: tokenSchema },
+      annotations: { readOnlyHint: true },
+    },
+    guarded(({ runHandle }) => runResult(findRun(runHandle))),
+  );
+
+  registerAppTool(
+    server,
+    "cancel_local_run",
+    {
+      ...pairing,
+      title: "Cancel local workflow execution",
+      inputSchema: { runHandle: tokenSchema },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    guarded(({ runHandle }) => {
+      const run = findRun(runHandle);
+      if (running(run)) run.controller.abort();
+      return runResult(run);
+    }),
+  );
+}

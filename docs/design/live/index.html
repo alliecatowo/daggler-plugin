@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Daggler · Product demo</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f5f5f4;
+      color: #242424;
+      font: 15px/1.5 system-ui;
+    }
+    main {
+      max-width: 1100px;
+      margin: auto;
+      padding: 24px;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    header small {
+      color: #666;
+    }
+    select {
+      margin-left: auto;
+      font: inherit;
+      padding: 6px 12px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      background: white;
+    }
+    article {
+      max-width: 660px;
+      margin: auto;
+      background: white;
+      border: 1px solid #dededc;
+      border-radius: 22px;
+      padding: 24px;
+    }
+    article.expanded {
+      max-width: none;
+    }
+    p {
+      margin: 0 0 24px auto;
+      padding: 8px 14px;
+      background: #f2f2f2;
+      border-radius: 18px;
+      width: fit-content;
+    }
+    iframe {
+      width: 100%;
+      height: auto;
+      min-height: 280px;
+      border: 0;
+      display: block;
+    }
+    .expanded iframe {
+      height: 76vh;
+    }
+    textarea {
+      display: block;
+      resize: vertical;
+      width: 100%;
+      padding: 12px;
+      border: 1px solid #ccc;
+      border-radius: 12px;
+      font: inherit;
+    }
+    small {
+      font-size: 12px;
+    }
+    a {
+      color: inherit;
+    }
+    footer {
+      margin: 14px auto;
+      max-width: 660px;
+    }
+    @media (max-width: 540px) {
+      main {
+        padding: 8px;
+      }
+      article {
+        padding: 10px;
+      }
+      header {
+        gap: 6px;
+      }
+    }
+  </style>
+  <main>
+    <header>
+      <b>Daggler</b><small>Product demo · fixture data</small
+      ><select aria-label="Scenario">
+        <option value="failure">Failed run</option>
+        <option value="passed">Successful run</option>
+        <option value="active">Track an active run</option>
+        <option value="checks">Commit checks</option>
+        <option value="history">Recent runs</option>
+        <option value="scoped">Pull request runs</option>
+        <option value="file">Open ci.yml</option></select
+      ><a href="../">Design index</a>
+    </header>
+    <article>
+      <p id="prompt"></p>
+      <iframe title="Daggler widget"></iframe>
+    </article>
+    <footer>
+      <textarea
+        aria-label="Example host composer"
+        placeholder="Follow-up draft"
+        readonly
+      ></textarea
+      ><small id="feedback" role="status"></small>
+    </footer>
+  </main>
+  <script type="module" src="host.js"></script>
+</html>

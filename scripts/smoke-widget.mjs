@@ -167,6 +167,140 @@ const publishReceipt = {
     status: "published",
     commitSha: "2".repeat(40),
     url: `https://github.com/sample/sandbox/tree/${publishTarget.branch}`,
+    dispatch: {
+      workflowId: 61,
+      ref: publishTarget.branch,
+      choices: { suite: ["smoke"] },
+    },
+  },
+};
+
+const comparisonTarget = {
+  kind: "github-publication-run-candidates",
+  evidence: "github-actions",
+  owner: publishTarget.owner,
+  repo: publishTarget.repo,
+  repositoryId: publishTarget.repositoryId,
+  workflowId: 61,
+  path: publishTarget.path,
+  baseSha: publishTarget.baseSha,
+  commitSha: publishReceipt.structuredContent.commitSha,
+};
+function comparisonRun(id, attempt, headSha, conclusion) {
+  return {
+    id,
+    name: "Sandbox CI",
+    attempt,
+    status: "completed",
+    conclusion,
+    branch: "main",
+    headSha,
+    startedAt: null,
+    updatedAt: "2026-12-10T17:00:00Z",
+    url: `https://github.com/sample/sandbox/actions/runs/${id}/attempts/${attempt}`,
+  };
+}
+const comparisonBaseline = comparisonRun(
+  101,
+  2,
+  comparisonTarget.baseSha,
+  "failure",
+);
+const comparisonPublished = comparisonRun(
+  202,
+  1,
+  comparisonTarget.commitSha,
+  "success",
+);
+const comparisonCandidates = {
+  ...comparisonTarget,
+  baseline: [comparisonBaseline],
+  changed: [comparisonPublished],
+};
+const publishedRunTarget = {
+  owner: comparisonTarget.owner,
+  repo: comparisonTarget.repo,
+  repositoryId: comparisonTarget.repositoryId,
+  workflowId: comparisonTarget.workflowId,
+  action: "dispatch",
+  ref: publishTarget.branch,
+  headSha: comparisonTarget.commitSha,
+  publicationApprovalId: approvalId,
+  inputs: { suite: "smoke" },
+};
+const publishedRunApproval = {
+  ...approval,
+  structuredContent: {
+    ...approval.structuredContent,
+    target: publishedRunTarget,
+  },
+};
+const publishedRunReceipt = {
+  ...receipt,
+  structuredContent: {
+    ...receipt.structuredContent,
+    target: publishedRunTarget,
+    runId: comparisonPublished.id,
+    attempt: comparisonPublished.attempt,
+    url: comparisonPublished.url,
+    message:
+      "GitHub verified the dispatched run and attempt at the published commit.",
+  },
+};
+const comparisonResult = {
+  ...comparisonTarget,
+  kind: "github-publication-run-comparison",
+  baseline: {
+    run: comparisonBaseline,
+    jobs: [
+      {
+        id: 3,
+        name: "Baseline lint",
+        status: "completed",
+        conclusion: "failure",
+        startedAt: null,
+        completedAt: null,
+        url: null,
+        steps: [],
+      },
+    ],
+    jobsTruncated: false,
+    checks: null,
+  },
+  changed: {
+    run: comparisonPublished,
+    jobs: [
+      {
+        id: 4,
+        name: "Published lint",
+        status: "completed",
+        conclusion: "success",
+        startedAt: null,
+        completedAt: null,
+        url: null,
+        steps: [],
+      },
+    ],
+    jobsTruncated: false,
+    checks: {
+      kind: "github-checks",
+      repository: {
+        owner: comparisonTarget.owner,
+        name: comparisonTarget.repo,
+      },
+      headSha: comparisonPublished.headSha,
+      total: 1,
+      checks: [
+        {
+          id: 5,
+          name: "Provider checks",
+          app: "GitHub Actions",
+          url: null,
+          status: "completed",
+          conclusion: "success",
+        },
+      ],
+    },
   },
 };
 
@@ -211,6 +345,9 @@ const hostHtml = `<!doctype html>
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
   let rejectDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
+  let publishedRunAvailable = false;
+  let preparedPublishedDispatch = false;
+  window.revealPublishedRun = () => { publishedRunAvailable = true; };
   const github = query.has("github");
   const recoverGitHub = query.has("recoverGitHub");
   let authorized = false;
@@ -337,11 +474,22 @@ const hostHtml = `<!doctype html>
         }
       }
     }
+    if (method === "tools/call" && params.name === "prepare_run_action" && params.arguments.publicationApprovalId) {
+      preparedPublishedDispatch = true;
+      send({id, result: ${JSON.stringify(publishedRunApproval)}});
+    }
     if (method === "tools/call" && params.name === "confirm_run_action") {
-      send({id, result: ${JSON.stringify(receipt)}});
+      send({id, result: preparedPublishedDispatch ? ${JSON.stringify(publishedRunReceipt)} : ${JSON.stringify(receipt)}});
     }
     if (method === "tools/call" && params.name === "confirm_workflow_publish") {
       send({id, result: ${JSON.stringify(publishReceipt)}});
+    }
+    if (method === "tools/call" && params.name === "compare_published_workflow_runs") {
+      const candidates = ${JSON.stringify(comparisonCandidates)};
+      const result = params.arguments.baseline && params.arguments.changed
+        ? ${JSON.stringify(comparisonResult)}
+        : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
+      send({id, result: {content: [], structuredContent: result}});
     }
     if (method === "tools/call" && params.name === "open_example_workflow") {
       send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
@@ -379,12 +527,14 @@ const hostHtml = `<!doctype html>
         }});
         return;
       }
-      send({id, result: {content: [], structuredContent: {
+      const deliverRuns = () => send({id, result: {content: [], structuredContent: {
         kind: "github-runs", evidence: "github-actions",
         repository: {owner: params.arguments.owner, name: params.arguments.repo},
         runs: recoverGitHub ? [${JSON.stringify(recoveryRun)}] : [],
         total: recoverGitHub ? 1 : 0, page: 1
       }}});
+      if (query.has("delayRuns")) window.releaseRuns = deliverRuns;
+      else deliverRuns();
     }
     if (recoverGitHub && method === "tools/call" && params.name === "get_workflow_run") {
       if (!authorized) {
@@ -432,11 +582,11 @@ try {
   const app = page.frameLocator('iframe[title="Daggler widget"]');
   const card = app.getByRole("main", { name: "Daggler result" });
   const workspace = app.getByRole("group", { name: "Workflow view" });
-  await card.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await card.getByRole("heading", { name: "ci.yml" }).waitFor();
   assert.equal(await card.getAttribute("data-theme"), "dark");
   assert.equal(await workspace.count(), 0);
 
-  await card.getByRole("button", { name: "Ask ChatGPT" }).click();
+  await card.getByRole("button", { name: "Explain workflow" }).click();
   await card.getByText("Follow-up added to your composer.").waitFor();
   const message = await page.evaluate(
     () => window.requests.find(({ method }) => method === "ui/message")?.params,
@@ -444,7 +594,7 @@ try {
   assert.equal(message._meta["openai/message"].send, false);
   assert.match(message.content[0].text, /example workflow/);
 
-  await card.getByRole("button", { name: "Open workspace" }).click();
+  await card.getByRole("button", { name: "Explore workflow" }).click();
   await workspace.waitFor();
   const displayMode = await page.evaluate(
     () =>
@@ -555,7 +705,7 @@ try {
   await app.locator(".cm-lineNumbers").waitFor();
 
   await page.evaluate(() => window.setDisplayMode("inline"));
-  await card.getByRole("button", { name: "Open workspace" }).waitFor();
+  await card.getByRole("button", { name: "Explore workflow" }).waitFor();
 
   await page.goto(`${url}/?mode=fullscreen&malformed`);
   await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
@@ -573,6 +723,55 @@ try {
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
   assert.equal(await app.getByRole("button", { name: "Open YAML" }).count(), 0);
+
+  const build = app.getByRole("group", { name: "Inspect Build job" });
+  await build.click();
+  const graphRegion = app.locator(".react-flow");
+  await graphRegion.locator(".react-flow__edge").nth(2).waitFor();
+  const originalPosition = await build.evaluate((node) => node.style.transform);
+  const box = await build.boundingBox();
+  assert.ok(box);
+  await graphRegion.evaluate((graph) => {
+    window.dragVisibilityLost = false;
+    window.dragObserver = new MutationObserver(() => {
+      const jobs = [...graph.querySelectorAll(".react-flow__node")];
+      if (
+        jobs.length !== 4 ||
+        jobs.some((node) => getComputedStyle(node).visibility !== "visible") ||
+        graph.querySelectorAll(".react-flow__edge").length !== 3
+      ) {
+        window.dragVisibilityLost = true;
+      }
+    });
+    window.dragObserver.observe(graph, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+  });
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 40, y + 24, { steps: 12 });
+  await page.mouse.up();
+  assert.equal(
+    await graphRegion.evaluate(() => {
+      window.dragObserver.disconnect();
+      return window.dragVisibilityLost;
+    }),
+    false,
+    "Dragging a job must keep the graph visible",
+  );
+  assert.notEqual(
+    await build.evaluate((node) => node.style.transform),
+    originalPosition,
+  );
+  assert.equal(
+    await workspace.getByRole("button", { name: "Diff", exact: true }).count(),
+    0,
+  );
 
   const buildJob = app.getByRole("group", { name: "Inspect Build job" });
   await buildJob.click();
@@ -632,6 +831,10 @@ try {
     arguments: { owner: "Acme", repo: "pipeline", expectedRepositoryId: 70 },
   };
   const openOther = {
+    name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "other", expectedRepositoryId: 71 },
+  };
+  const linkedOther = {
     name: "list_workflow_runs",
     arguments: { owner: "Acme", repo: "other" },
   };
@@ -714,7 +917,7 @@ try {
     await app
       .getByRole("button", { name: "View example", exact: true })
       .click();
-    await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+    await app.getByRole("heading", { name: "ci.yml" }).waitFor();
     await app.getByRole("button", { name: "Back", exact: true }).click();
     await retryRead.click();
     await app
@@ -784,7 +987,7 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
-    name: "Pull request checks",
+    name: "ci.yml",
   });
   await exampleHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
@@ -803,16 +1006,35 @@ try {
 
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await otherRuns.waitFor();
-  assert.deepEqual(await githubToolCalls(), [openOther]);
+  assert.deepEqual(await githubToolCalls(), [linkedOther]);
   await page.evaluate(() => window.openAppPath("/"));
   await exampleHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), [
-    openOther,
+    linkedOther,
     { name: "open_example_workflow", arguments: {} },
   ]);
 
+  // A delayed repository result must not overwrite a newer navigation.
+  await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);
+  await exampleHeading.waitFor();
+  await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
+  await page.waitForFunction(() => typeof window.releaseRuns === "function");
+  await page.evaluate(() => window.openAppPath("/"));
+  await exampleHeading.waitFor();
+  await page.evaluate(() => window.releaseRuns());
+  await app
+    .locator("body")
+    .evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(resolve)),
+        ),
+    );
+  assert.ok(await exampleHeading.isVisible());
+  assert.equal(await otherRuns.count(), 0);
+
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   await blocks.click();
   await field("env").click();
   const crlfSource = example.source.replaceAll("\n", "\r\n");
@@ -861,8 +1083,10 @@ try {
   assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
+  await editableYaml.waitFor();
+  await graph.click();
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
   await app.getByLabel("Command", { exact: true }).fill("echo first save");
@@ -981,6 +1205,105 @@ try {
     ),
     false,
   );
+  // Lint the open host file's unsaved buffer. A quick fix is a single undoable
+  // editor change and enters the same revision-guarded save path as typing.
+  for (const width of [390, 1200]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto(
+      `${url}/?mode=${width === 390 ? "inline" : "fullscreen"}&file&crlf`,
+    );
+    await raw.waitFor();
+    assert.equal(await yaml.getAttribute("aria-pressed"), "true");
+    const clean = example.source.replace(
+      "BUILD_LABEL: fixture",
+      "BUILD_LABEL: edited # keep local context",
+    );
+    const broken = clean.replace(
+      "needs: [lint, test]",
+      "needs: [lint, absent, test]",
+    );
+    const issue = app.getByRole("group", { name: "Current lint finding" });
+    const fix = issue.getByRole("button", {
+      name: "Fix NEEDS_UNKNOWN: remove absent from verify",
+    });
+    await raw.fill(broken);
+    await fix.waitFor();
+    const stale = await fix.elementHandle();
+    await raw.fill(broken.replace("absent", "absent, absent"));
+    await issue
+      .getByText('Job "verify" references an unknown prerequisite.')
+      .waitFor();
+    assert.equal(await fix.count(), 0);
+    assert.ok(await stale.evaluate((node) => !node.isConnected));
+    await stale.evaluate((node) => node.click());
+    await stale.dispose();
+    assert.equal(await fix.count(), 0);
+
+    await raw.fill(broken);
+    await fix.waitFor();
+    const line =
+      broken.split("\n").findIndex((text) => text.includes("absent")) + 1;
+    await issue
+      .getByRole("button", { name: `Line ${line}`, exact: true })
+      .press("Enter");
+    assert.equal(
+      await raw.locator(".cm-lintRange-error").first().innerText(),
+      "absent",
+    );
+    assert.equal(
+      await raw.evaluate((node) => node.ownerDocument.activeElement === node),
+      true,
+    );
+    await fix.press("Enter");
+    await app.locator(".yaml-editor-header").getByText("Lint clean").waitFor();
+    assert.equal(
+      await raw.evaluate((node) => node.ownerDocument.activeElement === node),
+      true,
+    );
+    await raw.press("ControlOrMeta+z");
+    await fix.waitFor();
+    await fix.press("Enter");
+    const writes = () =>
+      page.evaluate(() =>
+        window.requests
+          .filter(({ method }) => method === "openai/resources/write")
+          .map(({ params }) => params),
+      );
+    assert.deepEqual(await writes(), []);
+    await diff.click();
+    await save.click();
+    await page.waitForFunction(
+      () => typeof window.confirmFileSave === "function",
+    );
+    const corrected = clean.replaceAll("\n", "\r\n");
+    assert.deepEqual(
+      (await writes()).map(({ text, ifMatch }) => [text, ifMatch]),
+      [[corrected, "fixture-1"]],
+    );
+    await page.evaluate(() => window.confirmFileSave());
+    await yaml.click();
+    await raw.fill(broken.replace("edited #", "second edit #"));
+    await fix.press("Enter");
+    await diff.click();
+    await save.click();
+    await app
+      .getByRole("alert")
+      .filter({ hasText: "This file changed outside Daggler" })
+      .waitFor();
+    assert.deepEqual(
+      (await writes()).map(({ ifMatch }) => ifMatch),
+      ["fixture-1", "fixture-2"],
+    );
+    assert.equal(
+      (await writes())[1].text,
+      corrected.replace("edited #", "second edit #"),
+    );
+    assert.match(
+      await app.getByLabel("Unified workflow diff").innerText(),
+      /second edit # keep local context/,
+    );
+  }
+  await page.setViewportSize({ width: 390, height: 640 });
   await page.goto(`${url}/?mode=fullscreen&scalarDraft`);
   await blocks.click();
   await field("env").click();
@@ -1233,7 +1556,7 @@ try {
   });
   assert.equal(
     await setup.getByLabel("Action reference").inputValue(),
-    "actions/setup-node@v7",
+    "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",
   );
   await setup.getByLabel("Input value", { exact: true }).first().fill("22");
   const addActionInput = setup.getByRole("button", {
@@ -1277,15 +1600,59 @@ try {
     .waitFor();
   await extraName.fill("registry-url");
   await extraValue.fill("https://registry.npmjs.org");
+  await templateForm.getByText("Preview job YAML", { exact: true }).click();
+  const jobPreview = await templateForm
+    .getByLabel("Generated job YAML")
+    .innerText();
+  assert.match(jobPreview, /node_checks:[\s\S]*needs:[\s\S]*build/);
+  assert.match(jobPreview, /registry-url: https:\/\/registry.npmjs.org/);
   await addTemplatedJob.click();
+  const addedTitle = details.getByRole("heading", {
+    name: "node_checks",
+    exact: true,
+  });
+  await addedTitle.waitFor();
+  assert.ok(
+    await addedTitle.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+  );
+  const simulate = app.getByRole("button", { name: /^Simulate/ });
+  await app.getByRole("button", { name: "Run", exact: true }).click();
+  await simulate.click();
+  const simulation = app.getByRole("region", { name: "Event simulation" });
+  await simulation.getByText("Event matched", { exact: true }).waitFor();
+  await simulation.getByLabel("Assume job failure").selectOption("test");
+  await simulation.getByText("Prerequisite test did not succeed.").waitFor();
+  await simulation
+    .getByRole("button", { name: "Inspect node_checks in graph" })
+    .click();
+  await addedTitle.waitFor();
+  assert.ok(
+    await addedTitle.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+  );
+  await app.getByRole("button", { name: "Run", exact: true }).click();
+  await simulate.click();
+  assert.equal(
+    await simulation.getByLabel("Assume job failure").inputValue(),
+    "test",
+  );
   await diff.click();
   const templateDiff = await app
     .getByLabel("Unified workflow diff")
     .innerText();
   assert.match(templateDiff, /node_checks:[\s\S]*needs:[\s\S]*build/);
-  assert.match(templateDiff, /uses: actions\/checkout@v7/);
+  assert.match(
+    templateDiff,
+    /uses: actions\/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1/,
+  );
   assert.match(templateDiff, /persist-credentials: false/);
-  assert.match(templateDiff, /uses: actions\/setup-node@v7/);
+  assert.match(
+    templateDiff,
+    /uses: actions\/setup-node@820762786026740c76f36085b0efc47a31fe5020/,
+  );
   assert.match(templateDiff, /node-version: ["']?22["']?/);
   assert.match(templateDiff, /registry-url: https:\/\/registry.npmjs.org/);
   assert.match(templateDiff, /run: npm ci[^\n]*\n[+].*run: npm test/);
@@ -1352,6 +1719,125 @@ try {
   assert.deepEqual(await toolCalls(), [
     { name: "confirm_workflow_publish", arguments: { approvalToken } },
   ]);
+  const comparison = publication.getByRole("region", {
+    name: "Published workflow outcomes",
+  });
+  await comparison.getByRole("button", { name: "Find GitHub runs" }).click();
+  await comparison
+    .getByRole("status")
+    .getByText("Awaiting a matching GitHub run at the published commit.")
+    .waitFor();
+  await page.evaluate(() => window.revealPublishedRun());
+  await comparison.getByRole("button", { name: "Refresh GitHub runs" }).click();
+  await comparison
+    .getByRole("group", { name: "Baseline at reviewed commit" })
+    .getByLabel("GitHub run")
+    .selectOption("101");
+  await comparison
+    .getByRole("group", { name: "Run at published commit" })
+    .getByLabel("GitHub run")
+    .selectOption("202");
+  await comparison.getByRole("button", { name: "Compare attempts" }).click();
+  await comparison
+    .getByRole("region", { name: "Baseline attempt" })
+    .getByText("Baseline lint · failure")
+    .waitFor();
+  await comparison
+    .getByRole("region", { name: "Published-commit attempt" })
+    .getByText("Provider checks")
+    .waitFor();
+  assert.deepEqual((await toolCalls()).at(-1), {
+    name: "compare_published_workflow_runs",
+    arguments: {
+      owner: comparisonTarget.owner,
+      repo: comparisonTarget.repo,
+      repositoryId: comparisonTarget.repositoryId,
+      path: comparisonTarget.path,
+      baseSha: comparisonTarget.baseSha,
+      commitSha: comparisonTarget.commitSha,
+      baseline: { runId: 101, attempt: 2 },
+      changed: { runId: 202, attempt: 1 },
+    },
+  });
+  await publication
+    .getByRole("button", { name: "Run published workflow…" })
+    .click();
+  await publication.getByRole("button", { name: "Review dispatch" }).click();
+  const dispatchReview = app.getByRole("region", {
+    name: "Approve sandbox action",
+  });
+  await dispatchReview
+    .getByRole("heading", { name: "Dispatch published sandbox workflow" })
+    .waitFor();
+  await dispatchReview
+    .getByText(comparisonTarget.commitSha, { exact: true })
+    .waitFor();
+  assert(
+    !(await toolCalls()).some(({ name }) => name === "confirm_run_action"),
+  );
+  assert.deepEqual((await toolCalls()).at(-1), {
+    name: "prepare_run_action",
+    arguments: {
+      owner: comparisonTarget.owner,
+      repo: comparisonTarget.repo,
+      action: "dispatch",
+      workflowId: comparisonTarget.workflowId,
+      ref: publishTarget.branch,
+      publicationApprovalId: approvalId,
+      inputs: { suite: "smoke" },
+    },
+  });
+  await dispatchReview
+    .getByRole("button", { name: "Confirm dispatch" })
+    .click();
+  const verified = app.getByRole("region", { name: "GitHub Actions receipt" });
+  await verified.getByText("202 · attempt 1", { exact: true }).waitFor();
+  await verified
+    .getByText(
+      "GitHub verified the dispatched run and attempt at the published commit.",
+    )
+    .waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await publication
+    .getByRole("region", { name: "Published workflow outcomes" })
+    .waitFor();
+
+  await page.goto(url + "/?mode=fullscreen");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  const newWorkflow = app.getByRole("dialog", { name: "New workflow" });
+  await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
+  await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();
+  await newWorkflow.getByLabel("Trigger").selectOption("pull_request");
+  const starterYaml = await newWorkflow
+    .getByLabel("Generated workflow YAML")
+    .innerText();
+  assert.match(starterYaml, /on: pull_request/);
+  assert.match(starterYaml, /lint:[\s\S]*test:/);
+  await newWorkflow.getByRole("button", { name: "Create workflow" }).click();
+  await app.getByRole("heading", { name: "frontend-checks.yml" }).waitFor();
+  await app.getByRole("group", { name: "Inspect Test job" }).click();
+  await app.getByRole("button", { name: "Add step block" }).click();
+  const newBlock = app.getByRole("form", { name: "Add step block" });
+  await newBlock.getByLabel("Step name").fill("Summarize");
+  await newBlock
+    .getByRole("textbox", { name: "Shell command", exact: true })
+    .fill('echo "checks complete"');
+  await newBlock.getByText("Preview step YAML", { exact: true }).click();
+  assert.match(await newBlock.locator("pre").innerText(), /name: Summarize/);
+  await newBlock.getByRole("button", { name: "Insert step" }).click();
+  await app
+    .getByRole("complementary", { name: "Job details" })
+    .getByText("Summarize", { exact: true })
+    .waitFor();
+  await app.getByRole("button", { name: "Diff", exact: true }).click();
+  assert.match(
+    await app.getByLabel("Unified workflow diff").innerText(),
+    /checks complete/,
+  );
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await app.getByRole("heading", { name: "ci.yml" }).waitFor();
+  assert.deepEqual(await toolCalls(), []);
+
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
   await page.getByRole("button", { name: "Open YAML" }).waitFor();
@@ -1373,7 +1859,7 @@ try {
     ),
   });
   const title = page.getByRole("heading", {
-    name: "Release checks",
+    name: "release.yml",
     exact: true,
   });
   await title.waitFor();

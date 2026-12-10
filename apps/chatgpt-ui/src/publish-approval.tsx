@@ -1,5 +1,8 @@
 import type { PublishPreview, PublishReceipt } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { PublishRunComparison } from "./publish-run-comparison";
+import { SandboxDispatchControl } from "./sandbox-controls";
+import type { WorkflowTool } from "./workflow-lint";
 
 export type PublishView =
   PublishReceipt | (PublishPreview & { approvalToken: string; diff: string });
@@ -8,13 +11,19 @@ export function PublishApproval({
   view,
   confirm,
   openLink,
+  readTool,
+  openTool,
 }: {
   view: PublishView;
   confirm: (approvalToken: string) => void;
   openLink: (url: string) => void;
+  readTool?: WorkflowTool;
+  openTool?: (name: string, args: Record<string, unknown>) => Promise<void>;
 }) {
   const { target } = view;
   const preview = view.kind === "github-publish-preview";
+  const dispatch =
+    !preview && view.status === "published" ? view.dispatch : undefined;
   return (
     <section className="ci-view" aria-label="Sandbox workflow publication">
       <header className="ci-section-title">
@@ -92,6 +101,31 @@ export function PublishApproval({
           >
             Open branch on GitHub
           </Button>
+          {dispatch && openTool && (
+            <SandboxDispatchControl
+              dispatch={dispatch}
+              label="Run published workflow…"
+              prepare={(inputs) =>
+                void openTool("prepare_run_action", {
+                  owner: target.owner,
+                  repo: target.repo,
+                  action: "dispatch",
+                  workflowId: dispatch.workflowId,
+                  ref: dispatch.ref,
+                  publicationApprovalId: view.approvalId,
+                  inputs,
+                })
+              }
+            />
+          )}
+          {readTool && view.status === "published" && (
+            <PublishRunComparison
+              key={view.approvalId + view.commitSha}
+              receipt={view}
+              readTool={readTool}
+              openLink={openLink}
+            />
+          )}
         </>
       )}
     </section>

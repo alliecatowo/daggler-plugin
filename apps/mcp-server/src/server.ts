@@ -18,6 +18,17 @@ import {
   OpenAIUiToolMetadataSchema,
 } from "@openai/mcp-extensions";
 import { z } from "zod";
+import {
+  newWorkflowShortcut,
+  registerWorkflowBuilder,
+} from "./workflow-builder.ts";
+import { registerCreateWorkflowFile } from "./workflow-file.ts";
+import { registerLocalCatalog } from "./local/catalog.ts";
+import { registerLocalRunTools } from "./local/tools.ts";
+import {
+  registerWorkflowEnvironment,
+  workflowEnvironment,
+} from "./actionlint.ts";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { GitHubActions, GitHubToolError } from "./github/client.ts";
@@ -45,12 +56,14 @@ const readOnly = {
 
 export function createMcpServer({
   uiFile = defaultUi,
+  local = false,
   auth,
   drafts,
   runActions,
   publisher,
 }: {
   uiFile?: URL;
+  local?: boolean;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
   runActions?: ReturnType<typeof createSandboxRunActions>;
@@ -64,6 +77,18 @@ export function createMcpServer({
         "Validation is static and provides no evidence of a GitHub run.",
     },
   );
+
+  const workspaceRoot = local ? process.env.DAGGLER_LOCAL_WORKSPACE : undefined;
+  if (workspaceRoot) {
+    registerCreateWorkflowFile(server, workspaceRoot);
+    registerLocalCatalog(server, workspaceRoot);
+    registerLocalRunTools(server, {
+      workspaceRoot,
+      image: process.env.DAGGLER_ACT_IMAGE,
+    });
+  }
+  registerWorkflowBuilder(server, WORKFLOW_RESOURCE_URI, Boolean(drafts));
+  registerWorkflowEnvironment(server, local, Boolean(workspaceRoot));
 
   registerAppResource(
     server,
@@ -83,15 +108,20 @@ export function createMcpServer({
         },
       );
 
+      const environment = await workflowEnvironment(
+        local,
+        Boolean(workspaceRoot),
+      );
+      const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
       return {
         contents: [
           {
             uri: WORKFLOW_RESOURCE_URI,
             mimeType: RESOURCE_MIME_TYPE,
-            text,
+            text: text.replace("<head>", "<head>" + tag),
             _meta: {
               "openai/ui": OpenAIUiResourceMetadataSchema.parse({
-                availableDisplayModes: ["inline", "fullscreen"],
+                availableDisplayModes: ["inline", "fullscreen", "pip"],
                 preferredDisplayMode: "inline",
               }),
             },
@@ -119,7 +149,10 @@ export function createMcpServer({
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
-          entrypoints: [{ type: "global" }, { type: "thread" }],
+          entrypoints: [
+            { type: "global", quickAction: newWorkflowShortcut },
+            { type: "thread" },
+          ],
         }),
       },
     },
@@ -136,7 +169,12 @@ export function createMcpServer({
         source: WORKFLOW_EXAMPLE,
         inspection: inspectWorkflow(WORKFLOW_EXAMPLE),
       },
-      ...(auth && { _meta: { githubAvailable: true } }),
+      ...(auth && {
+        _meta: {
+          githubAvailable: true,
+          privateDraftsAvailable: Boolean(drafts),
+        },
+      }),
     }),
   );
 
@@ -209,6 +247,27 @@ export function createMcpServer({
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
       privateDrafts: Boolean(drafts),
+      sandboxControls: async (authInfo, target, run) => {
+        if (
+          !runActions ||
+          !authInfo?.clientId ||
+          !authInfo.scopes.includes("ci:run")
+        )
+          return;
+        const identity = await auth.githubRunIdentity(authInfo);
+        if (identity) return runActions.controlsForRun(identity, target, run);
+      },
+      workflowDispatch: async (authInfo, origin, source) => {
+        if (
+          !runActions ||
+          !authInfo?.clientId ||
+          !authInfo.scopes.includes("ci:run")
+        )
+          return;
+        const identity = await auth.githubRunIdentity(authInfo);
+        if (identity)
+          return runActions.controlsForWorkflow(identity, origin, source);
+      },
       defaultRepository,
     } satisfies Parameters<typeof registerGitHubTools>[1];
     registerGitHubTools(server, github);
@@ -236,6 +295,11 @@ export function createMcpServer({
           }
           return { path, source, headSha: run.headSha };
         },
+        githubRepositorySource: async (authInfo, origin) => {
+          const token = await github.authorize(authInfo);
+          if (!token) return;
+          return new GitHubActions(token).getRepositoryWorkflowSource(origin);
+        },
       });
     if (runActions)
       registerSandboxRunTools(server, {
@@ -247,6 +311,8 @@ export function createMcpServer({
     if (publisher)
       registerSandboxPublishTools(server, {
         publisher,
+        dispatchControls:
+          runActions?.publishedDispatchControls.bind(runActions),
         authorize: auth.githubPublishGrant,
         resourceMetadataUrl: auth.resourceMetadataUrl,
         workflowResourceUri: WORKFLOW_RESOURCE_URI,

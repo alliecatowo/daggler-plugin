@@ -15,10 +15,15 @@ export function RunApproval({
 }) {
   const { target } = view;
   const preview = view.kind === "github-run-action-preview";
+  const job = target.action === "rerun" ? target.job : undefined;
   const heading =
     target.action === "rerun"
-      ? "Rerun sandbox workflow"
-      : "Dispatch sandbox workflow";
+      ? job
+        ? "Rerun failed GitHub job"
+        : "Rerun sandbox workflow"
+      : target.publicationApprovalId
+        ? "Dispatch published sandbox workflow"
+        : "Dispatch sandbox workflow";
 
   return (
     <section
@@ -36,6 +41,14 @@ export function RunApproval({
             {target.owner}/{target.repo}
           </dd>
         </div>
+        {!preview && view.runId && view.attempt && (
+          <div>
+            <dt>Verified run</dt>
+            <dd>
+              {view.runId} · attempt {view.attempt}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Workflow ID</dt>
           <dd>{target.workflowId}</dd>
@@ -50,6 +63,14 @@ export function RunApproval({
             <code>{target.headSha}</code>
           </dd>
         </div>
+        {job && (
+          <div>
+            <dt>Failed job</dt>
+            <dd>
+              {job.name} · {job.id}
+            </dd>
+          </div>
+        )}
         {target.action === "rerun" ? (
           <div>
             <dt>Original run</dt>
@@ -78,7 +99,9 @@ export function RunApproval({
             })}
             .{" "}
             {target.action === "rerun"
-              ? "GitHub will rerun the original commit."
+              ? job
+                ? "GitHub will rerun this job and its dependent jobs at the original commit."
+                : "GitHub will rerun the original commit."
               : "GitHub will dispatch the workflow at the reviewed ref."}
           </p>
           <div className="ci-actions">
@@ -87,7 +110,11 @@ export function RunApproval({
               size="sm"
               onClick={() => confirm(view.approvalToken)}
             >
-              {target.action === "rerun" ? "Confirm rerun" : "Confirm dispatch"}
+              {job
+                ? "Confirm job rerun"
+                : target.action === "rerun"
+                  ? "Confirm rerun"
+                  : "Confirm dispatch"}
             </Button>
           </div>
         </>

@@ -11,13 +11,37 @@ export const workflowDependencyRepairSchema = z.strictObject({
   need: workflowJobIdSchema,
 });
 
+// Exact release tag targets reviewed against the source repositories' GitHub
+// Git References API. Never treat a moving major tag or branch as equivalent.
+export const reviewedActionReleaseCommits = {
+  "actions/checkout@v4.2.2": "11bd71901bbe5b1630ceea73d27597364c9af683",
+  "actions/setup-node@v4.4.0": "49933ea5288caeca8642d1e84afbd3f7d6820020",
+  "actions/upload-artifact@v4.6.2": "ea165f8d65b6e75b540449e92b4886f43607fa02",
+} as const;
+
+export const workflowActionPinSchema = z.strictObject({
+  type: z.literal("step.pinAction"),
+  jobId: workflowJobIdSchema,
+  index: z.number().int().min(0).max(9999),
+  ref: z.enum(
+    Object.keys(reviewedActionReleaseCommits) as Array<
+      keyof typeof reviewedActionReleaseCommits
+    >,
+  ),
+});
+
 const diagnostic = z.object({
   code: z.string(),
   severity: z.enum(["error", "warning"]),
   message: z.string(),
   line: z.number().int().positive().optional(),
   column: z.number().int().positive().optional(),
-  repair: workflowDependencyRepairSchema.optional(),
+  repair: z
+    .discriminatedUnion("type", [
+      workflowDependencyRepairSchema,
+      workflowActionPinSchema,
+    ])
+    .optional(),
 });
 
 const step = z.object({

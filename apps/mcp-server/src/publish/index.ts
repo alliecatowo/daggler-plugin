@@ -8,12 +8,14 @@ import {
   type PublishPreview,
   type PublishReceipt,
   type SandboxPublishPolicy,
+  type SandboxControls,
 } from "@daggler/ci-contracts";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { sandboxPublicationTriggers } from "@daggler/workflow";
 import { ApprovalStore } from "../approvals/store.ts";
 import {
   DAGGLER_CI_PUBLISH_SCOPE,
@@ -174,6 +176,9 @@ export class SandboxPublisher {
       status: "unknown",
       commitSha,
       url: `https://github.com/${target.owner}/${target.repo}/tree/${target.branch}`,
+      ...(sandboxPublicationTriggers(draft.source, target.branch)?.has(
+        "workflow_dispatch",
+      ) && { dispatchEligible: true }),
     };
     this.approvals.saveReceipt(receipt.approvalId, receipt);
     const currentGitHub = new GitHubActions(current.identity.accessToken, {
@@ -195,6 +200,13 @@ export class SandboxPublisher {
   close() {
     this.db.close();
   }
+
+  publishedReceipt(approvalId: string, userId: number) {
+    const receipt = publishReceiptSchema.safeParse(
+      this.approvals.readReceipt(approvalId, userId),
+    ).data;
+    return receipt?.status === "published" ? receipt : undefined;
+  }
 }
 
 export function registerSandboxPublishTools(
@@ -206,6 +218,7 @@ export function registerSandboxPublishTools(
     ): Promise<{ id: string; identity: GitHubIdentity } | undefined>;
     resourceMetadataUrl: string;
     workflowResourceUri: string;
+    dispatchControls?(receipt: PublishReceipt): SandboxControls["dispatch"];
   },
 ) {
   const scope = DAGGLER_CI_PUBLISH_SCOPE;
@@ -322,7 +335,10 @@ export function registerSandboxPublishTools(
                   : "GitHub did not confirm the branch. Check the exact branch and commit before preparing another publication.",
             },
           ],
-          structuredContent: receipt,
+          structuredContent:
+            receipt.status === "published"
+              ? { ...receipt, dispatch: options.dispatchControls?.(receipt) }
+              : receipt,
         };
       }),
   );

@@ -121,6 +121,7 @@ function setup(
         assert.equal(url.searchParams.get("ref"), sha);
         return Response.json({
           type: "file",
+          path: ".github/workflows/ci.yml",
           encoding: "base64",
           content: "bmFtZTogQ0kK",
           size: 9,
@@ -160,6 +161,100 @@ test("lists only app installation repositories and denies unauthorized repos bef
   );
   assert.ok(!requests.some((path) => path.includes("/actions/")));
   assert.ok(!requests.includes("/user/installations/12/repositories"));
+});
+
+test("discovers repository workflows independently of run history and verifies repository identity", async () => {
+  const dormant = {
+    id: 45,
+    name: "Nightly",
+    path: ".github/workflows/nightly.yml",
+    state: "disabled_manually",
+  };
+  const { client, requests } = setup((url) => {
+    if (url.pathname !== prefix + "/actions/workflows") return;
+    assert.equal(url.searchParams.get("page"), "2");
+    assert.equal(url.searchParams.get("per_page"), "20");
+    return Response.json(
+      { total_count: 41, workflows: [dormant] },
+      {
+        headers: {
+          link: '<https://api.github.com/example?page=3>; rel="next"',
+        },
+      },
+    );
+  });
+  await assert.rejects(
+    client.listWorkflows({ ...target, page: 1, expectedRepositoryId: 99 }),
+    /repository has changed/,
+  );
+  await assert.rejects(
+    client.listWorkflows({ ...target, repo: "uninstalled", page: 1 }),
+    /not available/,
+  );
+  assert.ok(!requests.includes(prefix + "/actions/workflows"));
+  const view = await client.listWorkflows({
+    ...target,
+    expectedRepositoryId: 77,
+    page: 2,
+  });
+  assert.deepEqual(view.workflows, [dormant]);
+  assert.equal(view.hasNextPage, true);
+  assert.equal(view.total, 41);
+  assert.ok(!requests.includes(prefix + "/actions/runs"));
+});
+
+test("passes workflow, status and branch to GitHub, then verifies PR associations on each provider page", async () => {
+  const association = (number: number, repoId: number) => ({
+    number,
+    base: { repo: { id: repoId } },
+  });
+  const otherRuns = [
+    { ...run, id: 10, pull_requests: [] }, // all fixtures deliberately share a branch and commit
+    { ...run, id: 11, pull_requests: [association(8, 77)] },
+    { ...run, id: 12, pull_requests: [association(7, 21)] },
+  ];
+  const { client, requests } = setup((url) => {
+    if (url.pathname !== prefix + "/actions/workflows/34/runs") return;
+    assert.equal(url.searchParams.get("branch"), "main");
+    assert.equal(url.searchParams.get("status"), "failure");
+    const first = url.searchParams.get("page") === "1";
+    return Response.json(
+      {
+        total_count: 41,
+        workflow_runs: first
+          ? otherRuns
+          : [...otherRuns, { ...run, pull_requests: [association(7, 77)] }],
+      },
+      first
+        ? {
+            headers: {
+              link: '<https://api.github.com/example?page=2>; rel="next"',
+            },
+          }
+        : {},
+    );
+  });
+  const scope = {
+    ...target,
+    expectedRepositoryId: 77,
+    branch: "main",
+    status: "failure" as const,
+    pullRequestNumber: 7,
+    workflowId: 34,
+  };
+  const page = await client.listRuns({ ...scope, page: 1 });
+  assert.deepEqual(page.runs, []);
+  assert.equal(page.total, null);
+  assert.equal(page.hasNextPage, true);
+  const next = await client.listRuns({ ...scope, page: 2 });
+  assert.deepEqual(
+    next.runs.map((r) => [r.id, r.attempt]),
+    [[147, 2]],
+  );
+  assert.equal(next.total, null);
+  assert.equal(next.hasNextPage, false);
+  assert.equal(next.expectedRepositoryId, 77);
+  assert.ok(!requests.includes(prefix + "/actions/runs"));
 });
 
 test("matches run details and job outcomes to the requested attempt", async () => {
@@ -244,6 +339,62 @@ test("loads the workflow YAML at the run’s exact commit", async () => {
   assert.equal(workflow.run.headSha, sha);
 });
 
+test("opens a workflow with no runs by workflow ID and resolved ref", async () => {
+  const path = ".github/workflows/nightly.yml";
+  const branch = "refs/heads/feature/checks";
+  let returnedPath = path;
+  const { client, requests } = setup((url) => {
+    if (url.pathname === prefix + "/actions/workflows/45")
+      return Response.json({ id: 45, path, state: "disabled_manually" });
+    if (url.pathname.startsWith(prefix + "/commits/")) {
+      assert.equal(
+        decodeURIComponent(url.pathname.split("/commits/")[1]),
+        branch,
+      );
+      return Response.json({ sha });
+    }
+    if (
+      url.pathname ===
+      prefix + "/contents/.github%2Fworkflows%2Fnightly.yml"
+    ) {
+      assert.equal(url.searchParams.get("ref"), sha);
+      return Response.json({
+        type: "file",
+        path: returnedPath,
+        encoding: "base64",
+        content: "bmFtZTogQ0kK",
+        size: 9,
+      });
+    }
+  });
+  const input = {
+    owner: "Acme",
+    repo: "pipeline",
+    workflowId: 45,
+    expectedRepositoryId: 77,
+    ref: branch,
+  };
+  await assert.rejects(
+    client.getRepositoryWorkflowSource({ ...input, expectedRepositoryId: 98 }),
+    /repository changed/,
+  );
+  assert.equal(requests.filter((url) => url.startsWith(prefix)).length, 0);
+  const file = await client.getRepositoryWorkflowSource(input);
+  assert.deepEqual(file, {
+    source: "name: CI\n",
+    fileOrigin: { ...input, path, headSha: sha },
+  });
+  assert.equal(
+    requests.some((url) => url.includes("/actions/runs")),
+    false,
+  );
+  returnedPath = ".github/workflows/different.yml";
+  await assert.rejects(
+    client.getRepositoryWorkflowSource(input),
+    /requested workflow YAML/,
+  );
+});
+
 test("bounds both the downloaded body and returned excerpt", async () => {
   let cancelled = false;
   const oversized = new Uint8Array(MAX_LOG_BYTES + 10_000).fill(0x61);
@@ -279,6 +430,8 @@ test("bounds both the downloaded body and returned excerpt", async () => {
 test("MCP tool guards provider calls and keeps workflow source out of model content", async () => {
   const scopedQueries: string[] = [];
   const { requests, fetch } = setup((url) => {
+    if (url.pathname === prefix + "/actions/workflows")
+      return Response.json({ total_count: 0, workflows: [] });
     if (url.pathname === `${prefix}/actions/runs`) {
       scopedQueries.push(url.searchParams.get("branch") ?? "");
       scopedQueries.push(url.searchParams.get("status") ?? "");
@@ -322,6 +475,15 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     ]);
 
     const open = { name: "open_run_workflow", arguments: target };
+    const discover = {
+      name: "list_repository_workflows",
+      arguments: {
+        owner: target.owner,
+        repo: target.repo,
+        filters: { pullRequestNumber: 7 },
+      },
+    };
+    assert.equal((await client.callTool(discover)).isError, true);
     const unauthorized = await client.callTool(open);
     assert.equal(unauthorized.isError, true);
     assert.deepEqual(requests, []);
@@ -339,6 +501,12 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     assert.deepEqual(requests, []);
 
     authInfo = { ...authInfo, scopes: ["ci:read"] };
+    const catalog = await client.callTool(discover);
+    assert.equal(catalog.isError, undefined);
+    assert.equal(catalog.structuredContent?.kind, "github-workflows");
+    assert.deepEqual(catalog.structuredContent?.filters, {
+      pullRequestNumber: 7,
+    });
     const filtered = await client.callTool({
       name: "list_workflow_runs",
       arguments: {
@@ -367,4 +535,56 @@ test("MCP tool guards provider calls and keeps workflow source out of model cont
     await client.close();
     await mcp.close();
   }
+});
+
+test("checks use the commit of the requested attempt, including external providers", async () => {
+  const checkPage = "https://github.com/Acme/pipeline/runs/51";
+  const urls = [
+    checkPage,
+    undefined,
+    "https://github.com/Acme/other/runs/51",
+    "https://example.com/Acme/pipeline/runs/51",
+    "https://github.com/Acme/pipeline/issues/12",
+  ];
+  const { client } = setup((url) =>
+    url.pathname === prefix + "/commits/" + sha + "/check-runs"
+      ? Response.json({
+          total_count: urls.length,
+          check_runs: urls.map((html_url, i) => ({
+            id: 51 + i,
+            name: "Preview",
+            app: { name: "Preview CI" },
+            status: "completed",
+            conclusion: "success",
+            html_url,
+          })),
+        })
+      : undefined,
+  );
+  const result = await client.getCommitChecks(target);
+  assert.equal(result.headSha, sha);
+  assert.equal(result.checks[0]?.app, "Preview CI");
+  assert.deepEqual(
+    result.checks.map((check) => check.url),
+    [checkPage, null, null, null, null],
+  );
+});
+
+test("completed successful jobs get bounded logs while the failure-only tool keeps its contract", async () => {
+  const { client } = setup((url) =>
+    url.pathname.endsWith("/attempts/2/jobs")
+      ? Response.json({
+          total_count: 1,
+          jobs: [{ ...job, conclusion: "success" }],
+        })
+      : undefined,
+  );
+  assert.equal(
+    (await client.getJobLog({ ...target, jobId: 999 })).job.conclusion,
+    "success",
+  );
+  await assert.rejects(
+    client.getFailedJobLog({ ...target, jobId: 999 }),
+    /no completed failure/,
+  );
 });

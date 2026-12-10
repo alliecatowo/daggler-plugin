@@ -1,5 +1,8 @@
 import {
+  applyWorkflowEdit,
+  jobYaml,
   workflowStepConversionSchema,
+  type JobDefinition,
   type WorkflowEditCommand,
   type WorkflowEditStep,
   type WorkflowJob,
@@ -17,6 +20,10 @@ import {
   type FormEvent,
 } from "react";
 
+import { WorkflowDiff } from "./workflow-diagnostics";
+import type { WorkflowDocument } from "./workflow-document";
+import { jobTemplates } from "./workflow-templates";
+
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];
 
@@ -33,35 +40,6 @@ type JobStepFields = {
   uses: string;
   inputs: JobActionInput[];
 };
-
-const checkout = {
-  type: "uses",
-  uses: "actions/checkout@v7",
-  with: { "persist-credentials": false },
-} satisfies WorkflowEditStep;
-
-const jobTemplates: { id: string; label: string; steps: WorkflowEditStep[] }[] =
-  [
-    {
-      id: "repository-command",
-      label: "Repository command",
-      steps: [checkout, { type: "run", run: "" }],
-    },
-    {
-      id: "node-checks",
-      label: "Node.js checks",
-      steps: [
-        checkout,
-        {
-          type: "uses",
-          uses: "actions/setup-node@v7",
-          with: { "node-version": "24", "package-manager-cache": false },
-        },
-        { type: "run", run: "npm ci" },
-        { type: "run", run: "npm test" },
-      ],
-    },
-  ];
 
 function newStep(step?: WorkflowEditStep): JobStepFields {
   return {
@@ -82,22 +60,41 @@ function newStep(step?: WorkflowEditStep): JobStepFields {
 
 export function AddJob({
   prerequisite,
+  insertBefore,
+  document,
+  expectedRevision,
   jobs,
   commit,
   close,
 }: {
   prerequisite?: string;
+  insertBefore?: string;
+  document: Pick<WorkflowDocument, "source" | "revision" | "path">;
+  expectedRevision: number;
   jobs: WorkflowJob[];
   commit: Commit;
   close: () => void;
 }) {
   const [steps, setSteps] = useState(() => [newStep()]);
+  const [jobId, setJobId] = useState("");
+  const [name, setName] = useState("");
+  const [runner, setRunner] = useState("ubuntu-latest");
+  const [needs, setNeeds] = useState<string[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   const pendingFocus = useRef<string | null>(null);
-  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
+  const optionalNeeds = jobs.filter(
+    ({ id }) => id !== prerequisite && id !== insertBefore,
+  );
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<{
+    request: string;
+    revision: number;
+    source: string;
+    diff: string;
+  }>();
+  const previewRegion = useRef<HTMLElement>(null);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
   const empty =
@@ -115,6 +112,10 @@ export function AddJob({
       ?.focus();
   }, [steps]);
 
+  useLayoutEffect(() => {
+    previewRegion.current?.focus();
+  }, [preview]);
+
   function insertTemplate() {
     if (!template || !canInsert) return;
     const additions = template.steps.map((step) => newStep(step));
@@ -130,13 +131,42 @@ export function AddJob({
     setFeedback(undefined);
   }
 
+  const command: JobDefinition = {
+    type: "job.add",
+    jobId: jobId.trim(),
+    name: name.trim() || undefined,
+    runsOn: runner,
+    needs: prerequisite ? [prerequisite, ...needs] : needs,
+    ...(prerequisite &&
+      insertBefore && {
+        insertOn: { source: prerequisite, target: insertBefore },
+      }),
+    steps: steps.map(({ kind, run, uses, inputs }) =>
+      kind === "run"
+        ? { type: "run", run }
+        : {
+            type: "uses",
+            uses: uses.trim(),
+            ...(inputs.length && {
+              with: Object.fromEntries(
+                inputs.map(({ name, value }) => [name, value]),
+              ),
+            }),
+          },
+    ),
+  };
+  const serialized = insertBefore ? JSON.stringify(command) : undefined;
+  const currentPreview =
+    preview?.revision === document.revision &&
+    preview.revision === expectedRevision &&
+    preview.source === document.source &&
+    preview.request === serialized
+      ? preview
+      : undefined;
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
-    const data = new FormData(event.currentTarget);
-    const name = String(data.get("name")).trim();
-    const needs = data.getAll("need").map(String);
-    if (prerequisite) needs.unshift(prerequisite);
     for (const [index, step] of steps.entries()) {
       if (step.kind !== "uses") continue;
       const names = step.inputs.map(({ name }) => name.toLowerCase());
@@ -150,29 +180,31 @@ export function AddJob({
       }
     }
     setFeedback(undefined);
+    if (serialized && !currentPreview) {
+      const result = applyWorkflowEdit(
+        {
+          source: document.source,
+          revision: document.revision,
+          path: document.path ?? undefined,
+        },
+        { expectedRevision, commands: [command] },
+      );
+      if (result.ok) {
+        setPreview({
+          request: serialized,
+          revision: expectedRevision,
+          source: document.source,
+          diff: result.diff,
+        });
+      } else {
+        setFeedback(result.message);
+      }
+      return;
+    }
     setSaving(true);
     try {
-      const saved = await commit({
-        type: "job.add",
-        jobId: String(data.get("jobId")).trim(),
-        name: name || undefined,
-        runsOn: String(data.get("runner")),
-        needs,
-        steps: steps.map(({ kind, run, uses, inputs }) =>
-          kind === "run"
-            ? { type: "run", run }
-            : {
-                type: "uses",
-                uses: uses.trim(),
-                ...(inputs.length && {
-                  with: Object.fromEntries(
-                    inputs.map(({ name, value }) => [name, value]),
-                  ),
-                }),
-              },
-        ),
-      });
-      if (saved) close();
+      // A successful add selects the new job and opens its inspector.
+      await commit(command);
     } finally {
       setSaving(false);
     }
@@ -181,14 +213,28 @@ export function AddJob({
   return (
     <form
       ref={form}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !saving) {
+          event.preventDefault();
+          close();
+        }
+      }}
       className="edit-form"
       onSubmit={(event) => void submit(event)}
     >
-      <h2>{prerequisite ? `Add job after ${prerequisite}` : "Add job"}</h2>
+      <h2>
+        {insertBefore
+          ? `Insert job between ${prerequisite} and ${insertBefore}`
+          : prerequisite
+            ? `Add job after ${prerequisite}`
+            : "Add job"}
+      </h2>
       <fieldset className="job-add-fields" disabled={saving}>
         <label>
           Job ID
           <Input
+            value={jobId}
+            onChange={(event) => setJobId(event.currentTarget.value)}
             name="jobId"
             pattern="[A-Za-z_][A-Za-z0-9_\-]*"
             maxLength={100}
@@ -198,11 +244,20 @@ export function AddJob({
         </label>
         <label>
           Display name
-          <Input name="name" maxLength={256} />
+          <Input
+            name="name"
+            value={name}
+            onChange={(event) => setName(event.currentTarget.value)}
+            maxLength={256}
+          />
         </label>
         <label>
           Runner
-          <select name="runner" defaultValue="ubuntu-latest">
+          <select
+            name="runner"
+            value={runner}
+            onChange={(event) => setRunner(event.currentTarget.value)}
+          >
             <option value="ubuntu-latest">Ubuntu</option>
             <option value="macos-latest">macOS</option>
             <option value="windows-latest">Windows</option>
@@ -214,6 +269,14 @@ export function AddJob({
             {optionalNeeds.map(({ id, name }) => (
               <Checkbox
                 key={id}
+                checked={needs.includes(id)}
+                onCheckedChange={(checked) =>
+                  setNeeds((prior) =>
+                    checked
+                      ? [...prior, id]
+                      : prior.filter((need) => need !== id),
+                  )
+                }
                 name="need"
                 value={id}
                 label={name}
@@ -404,10 +467,40 @@ export function AddJob({
             Add step
           </Button>
         </div>
+        {insertBefore ? (
+          currentPreview && (
+            <section
+              ref={previewRegion}
+              className="author-preview"
+              aria-label="Dependency insertion preview"
+              tabIndex={-1}
+            >
+              <p>Changes to revision {currentPreview.revision}</p>
+              <WorkflowDiff
+                diff={currentPreview.diff}
+                label="Dependency insertion diff"
+                compact
+              />
+            </section>
+          )
+        ) : (
+          <details className="author-preview">
+            <summary>Preview job YAML</summary>
+            {command.jobId ? (
+              <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
+            ) : (
+              <p>Enter a job ID to preview its YAML.</p>
+            )}
+          </details>
+        )}
         {feedback && <p role="alert">{feedback}</p>}
         <div className="edit-actions">
           <Button type="submit" color="primary" size="sm">
-            Add job
+            {insertBefore
+              ? currentPreview
+                ? "Insert job"
+                : "Preview insertion"
+              : "Add job"}
           </Button>
           <Button
             type="button"
@@ -420,7 +513,9 @@ export function AddJob({
           </Button>
         </div>
       </fieldset>
-      {saving && <p role="status">Adding job…</p>}
+      {saving && (
+        <p role="status">{insertBefore ? "Inserting job…" : "Adding job…"}</p>
+      )}
     </form>
   );
 }

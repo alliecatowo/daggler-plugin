@@ -1,13 +1,21 @@
-import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
+import { type GitHubView } from "@daggler/ci-contracts";
+import {
+  createWorkflowDiff,
+  readWorkflowStep,
+  type WorkflowEditCommand,
+} from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ArrowDownSm,
   ArrowUpSm,
   Branch,
   Code,
+  DotsVertical,
   FileCode,
   FolderOpen,
   ShieldCheck,
+  Trash,
+  X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
@@ -16,50 +24,119 @@ import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
+import {
+  RepositoryWorkspaceSelectors,
+  type RepositoryWorkspaceContext,
+} from "./repository-workspace-selectors";
+import { useSnapshotRun } from "./use-snapshot-run";
+import { LocalWorkspaceSelectors } from "./local-workspace-selectors";
+import { RunDestinations } from "./run-destinations";
+import { SandboxDispatchControl } from "./sandbox-controls";
+import { LocalRun } from "./local-run";
+import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
+import { WorkflowSimulation, ValidationSummary } from "./workflow-checks";
 import { WorkflowBlocks } from "./workflow-blocks";
+import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
-import type { DraftDecision, WorkflowDocument } from "./workflow-document";
-import { WorkflowGraph } from "./workflow-graph";
+import {
+  isRepositorySnapshot,
+  type DraftDecision,
+  type WorkflowDocument,
+} from "./workflow-document";
+import {
+  JOB_DRAG_TYPE,
+  WorkflowGraph,
+  type JobPlacement,
+} from "./workflow-graph";
 import { WorkflowSource } from "./workflow-source";
+import { useStepOrder } from "./workflow-step-order";
+import {
+  useWorkflowLint,
+  type WorkflowEnvironment,
+  type WorkflowTool,
+} from "./workflow-lint";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
-type View = "graph" | "blocks" | "source" | "diff";
+type View =
+  | "graph"
+  | "fields"
+  | "blocks"
+  | "source"
+  | "diff"
+  | "validate"
+  | "simulate"
+  | "local"
+  | "cloud";
 type StepDirection = "up" | "down";
 
+type ExactRun = Extract<GitHubView, { kind: "github-run" }>;
 type DocumentViewProps = {
+  execution?: ExactRun;
+  onReviewExecution?: () => void;
+  onReviewJob?: (jobId: number) => void;
+  openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
+  environment?: WorkflowEnvironment;
+  callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
   shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
+  onResolveFile: (choice: "buffer" | "file") => void;
+  onCreateFile: () => Promise<string>;
+  onExport?: () => Promise<string>;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
-  refreshDraft: () => Promise<string | undefined>;
+  refreshDraft: (
+    onCurrent?: (revision: number) => void,
+  ) => Promise<string | undefined>;
 };
 
 function WorkflowContent({
   document,
+  execution,
+  onReviewExecution,
+  onReviewJob,
+  openTool,
   theme,
   shareSelection,
+  environment,
+  callWorkflowTool,
   onEdit,
   onEditYaml,
   onSave,
+  onResolveFile,
+  onCreateFile,
+  onExport,
   onReview,
   refreshDraft,
 }: DocumentViewProps) {
-  const [view, setView] = useState<View>(document.openDiff ? "diff" : "graph");
-  const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
-    null,
-  );
+  const [view, setView] = useState<View>(document.initialView ?? "graph");
+  const [addingJob, setAddingJob] = useState<{
+    prerequisite?: string;
+    insertBefore?: string;
+    position?: JobPlacement["position"];
+    revision: number;
+  } | null>(null);
+  const addOrigin = useRef<HTMLElement | null>(null);
+  function beginAdd(options: NonNullable<typeof addingJob>) {
+    const origin = window.document.activeElement;
+    addOrigin.current =
+      origin instanceof HTMLElement && origin !== window.document.body
+        ? origin
+        : null;
+    setAddingJob(options);
+  }
+  const [placement, setPlacement] = useState<JobPlacement | null>(null);
   const [movingStep, setMovingStep] = useState(false);
   const stepsList = useRef<HTMLOListElement>(null);
   const moveFocus = useRef<{
     jobId: string;
     index: number;
-    direction: StepDirection;
+    direction?: StepDirection;
     trigger: HTMLButtonElement;
   } | null>(null);
   const [editingStep, setEditingStep] = useState<number | null>(null);
@@ -75,15 +152,70 @@ function WorkflowContent({
   const staleReview = staleRevision === document.revision;
   const confirmDiscard = discardRevision === document.revision;
   const discardButton = useRef<HTMLButtonElement>(null);
+  const jobHeading = useRef<HTMLHeadingElement>(null);
+  const focusJob = useRef<string | null>(null);
+  const addJobButton = useRef<HTMLButtonElement>(null);
+  const [localOpened, setLocalOpened] = useState(false);
+  const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
-  const { kind, jobs, diagnostics } = document.inspection;
+  const { kind, jobs } = document.inspection;
+  const lint = useWorkflowLint(
+    document,
+    environment,
+    callWorkflowTool,
+    view === "source" && kind !== "unsupported",
+  );
+  const diagnostics = lint.report?.result
+    ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
+    : document.inspection.diagnostics;
+  const diagnosed = lint.report?.result
+    ? { ...document, inspection: { ...document.inspection, diagnostics } }
+    : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
-  const yamlEditable =
-    document.sourceKind !== "draft" && !document.githubSnapshot;
+  const runnableSteps =
+    selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
+  const snapshot = isRepositorySnapshot(document);
+  const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
-    !document.githubSnapshot &&
-    !diagnostics.some(({ severity }) => severity === "error");
+    !snapshot &&
+    !document.inspection.diagnostics.some(
+      ({ severity }) => severity === "error",
+    );
+  const stepOrder = useStepOrder(
+    {
+      documentId: document.documentId,
+      revision: document.revision,
+      jobId: selectedJobId,
+    },
+    editable &&
+      view === "graph" &&
+      !addingJob &&
+      !movingStep &&
+      editingStep === null &&
+      (selectedJob?.steps.length ?? 0) > 1,
+    async (jobId, from, to) =>
+      updateSteps({ type: "step.move", jobId, from, to }, from, to),
+  );
+  const localFile =
+    environment?.transport === "stdio" &&
+    environment.localRun &&
+    !document.localOrigin?.ref &&
+    document.sourceKind === "provided" &&
+    !snapshot &&
+    document.path
+      ? /^[A-Za-z0-9_.-]+\.ya?ml$/.test(document.path)
+        ? ".github/workflows/" + document.path
+        : document.path
+      : null;
+  const dispatch =
+    document.sourceKind === "provided"
+      ? (document.dispatch ??
+        (execution?.sandboxControls?.dispatch?.ref === execution?.run.branch
+          ? execution?.sandboxControls?.dispatch
+          : undefined))
+      : undefined;
+  const cloudOrigin = document.githubSnapshot?.origin ?? document.fileOrigin;
   const prerequisites = document.inspection.edges
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
@@ -92,9 +224,25 @@ function WorkflowContent({
     .filter((edge) => edge.source === selectedJobId)
     .map((edge) => edge.target);
 
+  const contextJob =
+    (view === "graph" || view === "fields") && !addingJob
+      ? (selectedJob?.id ?? null)
+      : null;
   useEffect(() => {
-    shareSelection(document, selectedJob?.id ?? null);
-  }, [document, selectedJob?.id, shareSelection]);
+    shareSelection(document, contextJob);
+  }, [document, contextJob, shareSelection]);
+
+  useLayoutEffect(() => {
+    if (
+      focusJob.current &&
+      focusJob.current === selectedJob?.id &&
+      jobHeading.current &&
+      view === "graph"
+    ) {
+      focusJob.current = null;
+      jobHeading.current.focus();
+    }
+  }, [selectedJob?.id, addingJob, view]);
 
   useLayoutEffect(() => {
     const target = moveFocus.current;
@@ -105,11 +253,16 @@ function WorkflowContent({
     if (activeElement !== target.trigger && activeElement !== body) return;
     const row = stepsList.current?.children[target.index];
     const button =
+      (target.direction &&
+        row?.querySelector<HTMLButtonElement>(
+          `button[data-step-move="${target.direction}"]:enabled`,
+        )) ||
       row?.querySelector<HTMLButtonElement>(
-        `button[data-step-move="${target.direction}"]:enabled`,
-      ) ??
-      row?.querySelector<HTMLButtonElement>("button[data-step-move]:enabled");
-    button?.focus({ preventScroll: true });
+        target.direction
+          ? "button[data-step-move]:enabled"
+          : "button[data-step-remove]:enabled, button[data-step-edit]:enabled",
+      );
+    (button || jobHeading.current)?.focus({ preventScroll: true });
   }, [movingStep, document.revision, selectedJobId, view]);
 
   function select(id: string | null) {
@@ -121,32 +274,68 @@ function WorkflowContent({
   }
 
   async function commit(command: WorkflowEditCommand) {
+    if (
+      command.type === "job.add" &&
+      addingJob &&
+      addingJob.revision !== document.revision
+    ) {
+      setFeedback(
+        "This workflow changed. Reopen Add job to review its current dependencies.",
+      );
+      return false;
+    }
     const failure = await onEdit(command);
     setFeedback(failure);
-    if (!failure && command.type === "job.add") select(command.jobId);
+    if (!failure && command.type === "job.add") {
+      focusJob.current = command.jobId;
+      if (addingJob?.position)
+        setPlacement({ jobId: command.jobId, position: addingJob.position });
+      select(command.jobId);
+    }
     return !failure;
   }
 
-  async function moveStep(
+  async function updateSteps(
+    command: Extract<
+      WorkflowEditCommand,
+      { type: "step.move" | "step.remove" }
+    >,
+    from: number,
+    to: number,
+    trigger?: HTMLButtonElement,
+    direction?: StepDirection,
+  ) {
+    if (movingStep || editingStep !== null) return;
+    setMovingStep(true);
+    try {
+      const applied = await commit(command);
+      if (trigger) {
+        moveFocus.current = {
+          jobId: command.jobId,
+          index: applied ? to : from,
+          direction,
+          trigger,
+        };
+      }
+    } finally {
+      setMovingStep(false);
+    }
+  }
+
+  function moveStep(
     jobId: string,
     from: number,
     direction: StepDirection,
     trigger: HTMLButtonElement,
   ) {
-    if (movingStep || editingStep !== null) return;
     const to = from + (direction === "up" ? -1 : 1);
-    setMovingStep(true);
-    try {
-      const moved = await commit({ type: "step.move", jobId, from, to });
-      moveFocus.current = {
-        jobId,
-        index: moved ? to : from,
-        direction,
-        trigger,
-      };
-    } finally {
-      setMovingStep(false);
-    }
+    return updateSteps(
+      { type: "step.move", jobId, from, to },
+      from,
+      to,
+      trigger,
+      direction,
+    );
   }
 
   async function removeJob(id: string) {
@@ -163,7 +352,9 @@ function WorkflowContent({
   }
 
   async function refreshReview() {
-    const failure = await refreshDraft();
+    const failure = await refreshDraft((revision) =>
+      setAddingJob((form) => (form ? { ...form, revision } : null)),
+    );
     setFeedback(failure);
     if (!failure) setStaleRevision(null);
   }
@@ -194,6 +385,17 @@ function WorkflowContent({
           >
             <Branch aria-hidden="true" /> Graph
           </Button>
+          {kind === "workflow" && (
+            <Button
+              color="secondary"
+              variant={view === "fields" ? "soft" : "ghost"}
+              size="sm"
+              aria-pressed={view === "fields"}
+              onClick={() => setView("fields")}
+            >
+              Fields
+            </Button>
+          )}
           <Button
             color="secondary"
             variant={view === "blocks" ? "soft" : "ghost"}
@@ -227,7 +429,11 @@ function WorkflowContent({
             </Button>
           )}
         </div>
-        <div className="view-switch">
+        <div
+          className="workflow-commands"
+          role="group"
+          aria-label="Workflow actions"
+        >
           {document.sourceKind === "draft" && view !== "diff" && (
             <Button
               color="secondary"
@@ -238,30 +444,61 @@ function WorkflowContent({
               Refresh revision
             </Button>
           )}
-          {view === "diff" && document.diff && document.hostFile && (
-            <Button
-              color="primary"
-              size="sm"
-              onClick={() => void onSave().then(setFeedback)}
-            >
-              Save file
-            </Button>
+          {view === "diff" &&
+            document.diff &&
+            document.hostFile &&
+            !document.externalFile && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() => void onSave().then(setFeedback)}
+              >
+                Save file
+              </Button>
+            )}
+          {(view === "source" || view === "diff") && (
+            <>
+              {document.newFile &&
+                environment?.transport === "stdio" &&
+                environment.localRun && (
+                  <Button
+                    color="primary"
+                    size="sm"
+                    onClick={() => void onCreateFile().then(setFeedback)}
+                  >
+                    Create file
+                  </Button>
+                )}
+              {onExport && (
+                <Button
+                  color="secondary"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void onExport().then(setFeedback)}
+                >
+                  Download YAML
+                </Button>
+              )}
+            </>
           )}
-          {view === "diff" && document.diff && !document.hostFile && (
+          {((view === "diff" && document.diff && !document.hostFile) ||
+            (view === "source" && document.newFile)) && (
             <Button
               color="secondary"
               variant="outline"
               size="sm"
               onClick={() => {
-                void navigator.clipboard.writeText(document.source).then(
-                  () => setFeedback("Copied YAML."),
-                  () => {
-                    setView("source");
-                    setFeedback(
-                      "Clipboard unavailable. Select the YAML to copy it.",
-                    );
-                  },
-                );
+                void Promise.resolve()
+                  .then(() => navigator.clipboard.writeText(document.source))
+                  .then(
+                    () => setFeedback("Copied YAML."),
+                    () => {
+                      setView("source");
+                      setFeedback(
+                        "Clipboard unavailable. Select the YAML to copy it.",
+                      );
+                    },
+                  );
               }}
             >
               Copy YAML
@@ -272,14 +509,35 @@ function WorkflowContent({
               color="secondary"
               variant="outline"
               size="sm"
-              onClick={() => setAddingJob({})}
+              ref={addJobButton}
+              draggable
+              onDragStart={(event) => {
+                event.dataTransfer.setData(JOB_DRAG_TYPE, "job");
+                event.dataTransfer.effectAllowed = "copy";
+              }}
+              onClick={() => beginAdd({ revision: document.revision })}
             >
               Add job
             </Button>
           )}
-          <span className="evidence">
-            <ShieldCheck aria-hidden="true" /> Static analysis
-          </span>
+          <Button
+            color="secondary"
+            size="sm"
+            variant={view === "validate" ? "soft" : "ghost"}
+            aria-pressed={view === "validate"}
+            onClick={() => setView("validate")}
+          >
+            <ShieldCheck aria-hidden="true" /> Lint
+          </Button>
+          <RunDestinations
+            local={Boolean(localFile)}
+            cloud={Boolean(dispatch && cloudOrigin)}
+            select={(destination) => {
+              if (destination === "simulate") setSimulated(true);
+              if (destination === "local") setLocalOpened(true);
+              setView(destination);
+            }}
+          />
         </div>
       </div>
 
@@ -287,6 +545,151 @@ function WorkflowContent({
         <p className="edit-feedback" role="alert">
           {feedback}
         </p>
+      )}
+      {document.externalFile && (view === "diff" || view === "source") && (
+        <section className="file-conflict" aria-label="External file change">
+          <h2>File changed outside Daggler</h2>
+          <p>Compare the latest file with your unsaved buffer.</p>
+          <WorkflowDiff
+            label="Latest file to current buffer"
+            compact
+            diff={createWorkflowDiff(
+              document.externalFile.source,
+              document.source,
+              document.path ?? undefined,
+            )}
+          />
+          <div className="edit-actions">
+            <Button
+              size="sm"
+              color="secondary"
+              variant="outline"
+              onClick={() => {
+                onResolveFile("buffer");
+                setView("diff");
+                setFeedback("Review your changes against the latest file.");
+              }}
+            >
+              Keep my buffer
+            </Button>
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
+              onClick={() => {
+                onResolveFile("file");
+                setView("source");
+                setFeedback("Loaded the latest file.");
+              }}
+            >
+              Use latest file
+            </Button>
+          </div>
+        </section>
+      )}
+      {view === "validate" && (
+        <>
+          <ValidationSummary document={diagnosed} />
+          {environment && (
+            <section className="lint-engine" aria-label="actionlint">
+              <div>
+                <strong>
+                  actionlint
+                  {environment.actionlint.version
+                    ? " " + environment.actionlint.version
+                    : ""}
+                </strong>
+                <p role="status">
+                  {lint.pending
+                    ? "Checking this revision…"
+                    : (lint.report?.message ??
+                      (lint.report?.result
+                        ? "Checked revision " +
+                          document.revision +
+                          " · " +
+                          lint.report.result.diagnostics.length +
+                          " findings"
+                        : environment.actionlint.available
+                          ? environment.transport === "http"
+                            ? "Check this YAML on the connected server."
+                            : "Check this YAML locally."
+                          : environment.transport === "stdio"
+                            ? "Install with mise install actionlint@1.7.12."
+                            : "Unavailable on this server."))}
+                </p>
+              </div>
+              {environment.actionlint.available && (
+                <Button
+                  size="sm"
+                  color="secondary"
+                  variant="outline"
+                  disabled={lint.pending}
+                  onClick={lint.run}
+                >
+                  Run actionlint
+                </Button>
+              )}
+            </section>
+          )}
+        </>
+      )}
+      {view === "cloud" && dispatch && cloudOrigin && (
+        <section className="workflow-check" aria-label="Cloud run">
+          <h2>Run on GitHub</h2>
+          <p>
+            {cloudOrigin.owner}/{cloudOrigin.repo} · {dispatch.ref} ·{" "}
+            {cloudOrigin.headSha.slice(0, 8)}
+          </p>
+          <SandboxDispatchControl
+            initialOpen
+            dispatch={dispatch}
+            prepare={(inputs) =>
+              void openTool("prepare_run_action", {
+                owner: cloudOrigin.owner,
+                repo: cloudOrigin.repo,
+                action: "dispatch",
+                workflowId: dispatch.workflowId,
+                ref: dispatch.ref,
+                ...(document.fileOrigin && {
+                  sourcePath: document.fileOrigin.path,
+                }),
+                inputs,
+              })
+            }
+          />
+        </section>
+      )}
+      {localOpened && localFile && (
+        <div hidden={view !== "local"}>
+          <LocalRun
+            path={localFile}
+            source={document.source}
+            callTool={callWorkflowTool}
+          />
+        </div>
+      )}
+      {simulated && (
+        <div hidden={view !== "simulate"}>
+          <WorkflowSimulation
+            active={view === "simulate"}
+            document={document}
+            onValidate={() => setView("validate")}
+            onJob={(id) => {
+              focusJob.current = id;
+              select(id);
+              setView("graph");
+            }}
+          />
+        </div>
+      )}
+      {view === "fields" && (
+        <WorkflowFields
+          document={document}
+          jobId={selectedJobId}
+          onJob={select}
+          onEdit={editable ? onEdit : undefined}
+          onSource={() => setView("source")}
+        />
       )}
       {view === "blocks" && (
         <WorkflowBlocks
@@ -299,6 +702,16 @@ function WorkflowContent({
         <WorkflowYamlEditor
           path={document.path}
           source={document.source}
+          diagnostics={diagnostics}
+          engineStatus={
+            lint.pending
+              ? "Checking with actionlint…"
+              : (lint.report?.message ??
+                (lint.report?.result
+                  ? "actionlint " + lint.report.result.version
+                  : undefined))
+          }
+          revision={document.revision}
           visible={view === "source"}
           anchor={anchor}
           onEdit={onEditYaml}
@@ -406,11 +819,20 @@ function WorkflowContent({
         </section>
       )}
 
-      <div hidden={view !== "graph"} className="graph-workspace">
+      <div
+        hidden={view !== "graph"}
+        className="graph-workspace"
+        data-inspector={Boolean(addingJob || selectedJob)}
+      >
         {jobs.length > 0 && (
           <>
             <WorkflowGraph
-              inspection={document.inspection}
+              inspection={diagnosed.inspection}
+              source={document.source}
+              origin={document.githubSnapshot?.origin}
+              execution={execution}
+              onReviewExecution={onReviewExecution}
+              onReviewJob={onReviewJob}
               draftId={
                 document.sourceKind === "draft"
                   ? document.documentId
@@ -419,9 +841,35 @@ function WorkflowContent({
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
+              onCreateAt={
+                editable
+                  ? (position, prerequisite) =>
+                      beginAdd({
+                        position,
+                        prerequisite,
+                        revision: document.revision,
+                      })
+                  : undefined
+              }
+              placement={placement}
+              onPlacementApplied={() => setPlacement(null)}
               onAddDependent={
                 editable
-                  ? (prerequisite) => setAddingJob({ prerequisite })
+                  ? (prerequisite) =>
+                      beginAdd({
+                        prerequisite,
+                        revision: document.revision,
+                      })
+                  : undefined
+              }
+              onInsertBetween={
+                editable
+                  ? (prerequisite, insertBefore) =>
+                      beginAdd({
+                        prerequisite,
+                        insertBefore,
+                        revision: document.revision,
+                      })
                   : undefined
               }
               onDisconnect={
@@ -437,236 +885,336 @@ function WorkflowContent({
                   : undefined
               }
             />
-            <aside
-              className="inspector"
-              aria-label="Job details"
-              aria-live="polite"
-            >
-              {addingJob ? (
-                <AddJob
-                  key={addingJob.prerequisite ?? ""}
-                  prerequisite={addingJob.prerequisite}
-                  jobs={jobs}
-                  commit={commit}
-                  close={() => setAddingJob(null)}
-                />
-              ) : selectedJob ? (
-                <>
-                  <div className="inspector-title">
-                    <span className="inspector-label">Selected job</span>
-                    <h2>{selectedJob.name}</h2>
-                    <code>{selectedJob.id}</code>
-                  </div>
-                  <dl>
-                    <div>
-                      <dt>Runner</dt>
-                      <dd>{selectedJob.runsOn ?? "Unspecified"}</dd>
-                    </div>
-                    <div>
-                      <dt>Needs</dt>
-                      <dd>{prerequisites.join(", ") || "None"}</dd>
-                    </div>
-                  </dl>
-                  <h3>Steps</h3>
-                  {editingStep !== null && selectedJob.steps.length > 1 && (
-                    <p>Save or cancel the step edit before reordering.</p>
-                  )}
-                  {selectedJob.steps.length ? (
-                    <ol ref={stepsList}>
-                      {selectedJob.steps.map((step, index) => {
-                        const kind = step.kind;
-                        const value =
-                          editingStep === index && kind !== "unknown"
-                            ? readWorkflowStep(
-                                document.source,
-                                selectedJob.id,
-                                index,
-                                kind,
-                              )
-                            : undefined;
-                        return (
-                          <li key={index} className="inspector-step">
-                            <div className="inspector-step-row">
-                              <span>{step.name}</span>
-                              {editable && selectedJob.steps.length > 1 && (
-                                <div className="edit-actions">
-                                  <Button
-                                    color="secondary"
-                                    variant="ghost"
-                                    size="xs"
-                                    uniform
-                                    disabled={
-                                      movingStep ||
-                                      editingStep !== null ||
-                                      index === 0
-                                    }
-                                    data-step-move="up"
-                                    aria-label={`Move step ${index + 1} up: ${step.name}`}
-                                    onClick={(event) =>
-                                      void moveStep(
-                                        selectedJob.id,
-                                        index,
-                                        "up",
-                                        event.currentTarget,
-                                      )
-                                    }
-                                  >
-                                    <ArrowUpSm aria-hidden="true" />
-                                  </Button>
-                                  <Button
-                                    color="secondary"
-                                    variant="ghost"
-                                    size="xs"
-                                    uniform
-                                    disabled={
-                                      movingStep ||
-                                      editingStep !== null ||
-                                      index === selectedJob.steps.length - 1
-                                    }
-                                    data-step-move="down"
-                                    aria-label={`Move step ${index + 1} down: ${step.name}`}
-                                    onClick={(event) =>
-                                      void moveStep(
-                                        selectedJob.id,
-                                        index,
-                                        "down",
-                                        event.currentTarget,
-                                      )
-                                    }
-                                  >
-                                    <ArrowDownSm aria-hidden="true" />
-                                  </Button>
-                                </div>
-                              )}
-                              {editable && kind !== "unknown" ? (
-                                <Button
-                                  color="secondary"
-                                  variant="ghost"
-                                  size="xs"
-                                  aria-label={`Edit step ${index + 1}: ${step.name}`}
-                                  aria-expanded={editingStep === index}
-                                  disabled={movingStep}
-                                  onClick={() =>
-                                    setEditingStep(
-                                      editingStep === index ? null : index,
-                                    )
-                                  }
-                                >
-                                  Edit
-                                </Button>
-                              ) : (
-                                <code>{kind}</code>
-                              )}
-                            </div>
-                            {editable &&
-                              editingStep === index &&
-                              kind !== "unknown" &&
-                              (value === undefined ? (
-                                <p>
-                                  This step’s YAML structure does not support
-                                  editing here.
-                                </p>
-                              ) : (
-                                <EditStep
-                                  key={document.revision}
-                                  jobId={selectedJob.id}
-                                  index={index}
-                                  kind={kind}
-                                  value={value}
-                                  commit={commit}
-                                  close={() => setEditingStep(null)}
-                                />
-                              ))}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  ) : (
-                    <p>No steps listed.</p>
-                  )}
-                  {editable && (
-                    <div className="edit-actions">
-                      <Button
-                        color="secondary"
-                        variant="soft"
-                        size="sm"
-                        aria-expanded={editingJob}
-                        onClick={() => setEditingJob(!editingJob)}
-                      >
-                        Edit job
-                      </Button>
-                      {jobs.length > 1 && (
+            {(addingJob || selectedJob) && (
+              <aside
+                className="inspector"
+                aria-label="Job details"
+                aria-live="polite"
+              >
+                {addingJob ? (
+                  <AddJob
+                    key={JSON.stringify([
+                      addingJob.prerequisite,
+                      addingJob.insertBefore,
+                    ])}
+                    prerequisite={addingJob.prerequisite}
+                    insertBefore={addingJob.insertBefore}
+                    document={document}
+                    expectedRevision={addingJob.revision}
+                    jobs={jobs}
+                    commit={commit}
+                    close={() => {
+                      setAddingJob(null);
+                      window.requestAnimationFrame(() => {
+                        const trigger = addOrigin.current;
+                        (trigger?.isConnected
+                          ? trigger
+                          : addJobButton.current
+                        )?.focus();
+                      });
+                    }}
+                  />
+                ) : selectedJob ? (
+                  <>
+                    <div className="inspector-title">
+                      <div className="selected-job-heading">
+                        <span className="inspector-label">Selected job</span>
                         <Button
+                          type="button"
+                          size="xs"
                           color="secondary"
                           variant="ghost"
-                          size="sm"
-                          aria-expanded={reviewRemoval}
-                          onClick={() =>
-                            setRemovalRevision(
-                              reviewRemoval ? null : document.revision,
-                            )
-                          }
+                          uniform
+                          aria-label="Close job details"
+                          onClick={() => {
+                            select(null);
+                            window.requestAnimationFrame(() =>
+                              window.document
+                                .querySelector<HTMLElement>(
+                                  `.react-flow__node[data-id="${CSS.escape(selectedJob.id)}"]`,
+                                )
+                                ?.focus(),
+                            );
+                          }}
                         >
-                          Remove job
-                        </Button>
-                      )}
-                    </div>
-                  )}
-                  {editable && reviewRemoval && (
-                    <section
-                      className="edit-form"
-                      aria-label="Review job removal"
-                    >
-                      <h3>Remove {selectedJob.name}?</h3>
-                      {dependents.length > 0 ? (
-                        <p>
-                          The draft will also remove this prerequisite from{" "}
-                          {dependents.join(", ")}.
-                        </p>
-                      ) : (
-                        <p>No other job depends on this job.</p>
-                      )}
-                      <div className="edit-actions">
-                        <Button
-                          color="primary"
-                          size="sm"
-                          disabled={removingJob}
-                          onClick={() => void removeJob(selectedJob.id)}
-                        >
-                          Confirm removal
-                        </Button>
-                        <Button
-                          color="secondary"
-                          variant="ghost"
-                          size="sm"
-                          disabled={removingJob}
-                          onClick={() => setRemovalRevision(null)}
-                        >
-                          Cancel
+                          <X aria-hidden="true" />
                         </Button>
                       </div>
-                    </section>
-                  )}
-                  {editable && editingJob && (
-                    <EditJob
-                      key={selectedJob.id}
-                      jobId={selectedJob.id}
-                      runner={selectedJob.runsOn}
-                      prerequisites={prerequisites}
-                      availableJobs={jobs.map(({ id }) => id)}
-                      commit={commit}
-                    />
-                  )}
-                </>
-              ) : (
-                <div className="inspector-title">
-                  <h2>Job details</h2>
-                  <p>
-                    Select a job to see its runner, dependencies, and steps.
-                  </p>
-                </div>
-              )}
-            </aside>
+                      <h2 tabIndex={-1} ref={jobHeading}>
+                        {selectedJob.name}
+                      </h2>
+                      <code>{selectedJob.id}</code>
+                      <Button
+                        size="xs"
+                        color="secondary"
+                        variant="outline"
+                        onClick={() => setView("fields")}
+                      >
+                        Workflow fields
+                      </Button>
+                    </div>
+                    <dl>
+                      <div>
+                        <dt>Runner</dt>
+                        <dd>{selectedJob.runsOn ?? "Unspecified"}</dd>
+                      </div>
+                      <div>
+                        <dt>Needs</dt>
+                        <dd>{prerequisites.join(", ") || "None"}</dd>
+                      </div>
+                    </dl>
+                    <h3>Steps</h3>
+                    {editingStep !== null && selectedJob.steps.length > 1 && (
+                      <p>Save or cancel the step edit before reordering.</p>
+                    )}
+                    {selectedJob.steps.length ? (
+                      <ol ref={stepsList} {...stepOrder.list}>
+                        {selectedJob.steps.map((step, index) => {
+                          const kind = step.kind;
+                          const value =
+                            editingStep === index && kind !== "unknown"
+                              ? readWorkflowStep(
+                                  document.source,
+                                  selectedJob.id,
+                                  index,
+                                  kind,
+                                )
+                              : undefined;
+                          return (
+                            <li
+                              key={index}
+                              className="inspector-step"
+                              {...stepOrder.row(index)}
+                            >
+                              <div className="inspector-step-row">
+                                {editable &&
+                                  selectedJob.steps.length > 1 &&
+                                  !movingStep &&
+                                  editingStep === null && (
+                                    <span
+                                      className="step-drag-handle"
+                                      aria-hidden="true"
+                                      title="Drag to reorder"
+                                      {...stepOrder.handle(index)}
+                                    >
+                                      <DotsVertical />
+                                    </span>
+                                  )}
+                                <span className="inspector-step-label">
+                                  {step.name}
+                                </span>
+                                {editable && selectedJob.steps.length > 1 && (
+                                  <div className="edit-actions">
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      uniform
+                                      disabled={
+                                        movingStep ||
+                                        editingStep !== null ||
+                                        index === 0
+                                      }
+                                      data-step-move="up"
+                                      aria-label={`Move step ${index + 1} up: ${step.name}`}
+                                      onClick={(event) =>
+                                        void moveStep(
+                                          selectedJob.id,
+                                          index,
+                                          "up",
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      <ArrowUpSm aria-hidden="true" />
+                                    </Button>
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      uniform
+                                      disabled={
+                                        movingStep ||
+                                        editingStep !== null ||
+                                        index === selectedJob.steps.length - 1
+                                      }
+                                      data-step-move="down"
+                                      aria-label={`Move step ${index + 1} down: ${step.name}`}
+                                      onClick={(event) =>
+                                        void moveStep(
+                                          selectedJob.id,
+                                          index,
+                                          "down",
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      <ArrowDownSm aria-hidden="true" />
+                                    </Button>
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      uniform
+                                      data-step-remove
+                                      aria-label={`Remove step ${index + 1}: ${step.name}`}
+                                      disabled={
+                                        movingStep ||
+                                        editingStep !== null ||
+                                        runnableSteps <=
+                                          Number(kind !== "unknown")
+                                      }
+                                      onClick={(event) =>
+                                        void updateSteps(
+                                          {
+                                            type: "step.remove",
+                                            jobId: selectedJob.id,
+                                            index,
+                                          },
+                                          index,
+                                          Math.min(
+                                            index,
+                                            selectedJob.steps.length - 2,
+                                          ),
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      <Trash aria-hidden="true" />
+                                    </Button>
+                                  </div>
+                                )}
+                                {editable && kind !== "unknown" ? (
+                                  <Button
+                                    color="secondary"
+                                    variant="ghost"
+                                    size="xs"
+                                    aria-label={`Edit step ${index + 1}: ${step.name}`}
+                                    aria-expanded={editingStep === index}
+                                    data-step-edit
+                                    disabled={movingStep}
+                                    onClick={() =>
+                                      setEditingStep(
+                                        editingStep === index ? null : index,
+                                      )
+                                    }
+                                  >
+                                    Edit
+                                  </Button>
+                                ) : (
+                                  <code>{kind}</code>
+                                )}
+                              </div>
+                              {editable &&
+                                editingStep === index &&
+                                kind !== "unknown" &&
+                                (value === undefined ? (
+                                  <p>
+                                    This step’s YAML structure does not support
+                                    editing here.
+                                  </p>
+                                ) : (
+                                  <EditStep
+                                    key={document.revision}
+                                    jobId={selectedJob.id}
+                                    index={index}
+                                    kind={kind}
+                                    value={value}
+                                    commit={commit}
+                                    close={() => setEditingStep(null)}
+                                  />
+                                ))}
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    ) : (
+                      <p>No steps listed.</p>
+                    )}
+                    {editable && selectedJob.runsOn && (
+                      <AddStepBlock
+                        key={selectedJob.id}
+                        jobId={selectedJob.id}
+                        commit={commit}
+                      />
+                    )}
+                    {editable && (
+                      <div className="edit-actions">
+                        <Button
+                          color="secondary"
+                          variant="soft"
+                          size="sm"
+                          aria-expanded={editingJob}
+                          onClick={() => setEditingJob(!editingJob)}
+                        >
+                          Edit job
+                        </Button>
+                        {jobs.length > 1 && (
+                          <Button
+                            color="secondary"
+                            variant="ghost"
+                            size="sm"
+                            aria-expanded={reviewRemoval}
+                            onClick={() =>
+                              setRemovalRevision(
+                                reviewRemoval ? null : document.revision,
+                              )
+                            }
+                          >
+                            Remove job
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                    {editable && reviewRemoval && (
+                      <section
+                        className="edit-form"
+                        aria-label="Review job removal"
+                      >
+                        <h3>Remove {selectedJob.name}?</h3>
+                        {dependents.length > 0 ? (
+                          <p>
+                            The draft will also remove this prerequisite from{" "}
+                            {dependents.join(", ")}.
+                          </p>
+                        ) : (
+                          <p>No other job depends on this job.</p>
+                        )}
+                        <div className="edit-actions">
+                          <Button
+                            color="primary"
+                            size="sm"
+                            disabled={removingJob}
+                            onClick={() => void removeJob(selectedJob.id)}
+                          >
+                            Confirm removal
+                          </Button>
+                          <Button
+                            color="secondary"
+                            variant="ghost"
+                            size="sm"
+                            disabled={removingJob}
+                            onClick={() => setRemovalRevision(null)}
+                          >
+                            Cancel
+                          </Button>
+                        </div>
+                      </section>
+                    )}
+                    {editable && editingJob && (
+                      <EditJob
+                        key={selectedJob.id}
+                        jobId={selectedJob.id}
+                        runner={selectedJob.runsOn}
+                        prerequisites={prerequisites}
+                        availableJobs={jobs.map(({ id }) => id)}
+                        commit={commit}
+                      />
+                    )}
+                  </>
+                ) : null}
+              </aside>
+            )}
           </>
         )}
         {jobs.length === 0 && (
@@ -685,20 +1233,24 @@ function WorkflowContent({
         )}
       </div>
 
-      <WorkflowDiagnostics
-        document={document}
-        onSourceLine={(line) => {
-          setAnchor({ line });
-          setView("source");
-        }}
-        apply={async (command, expectedRevision) => {
-          if (document.revision !== expectedRevision) {
-            setFeedback("The workflow changed. Open the fix again.");
-            return;
-          }
-          if (await commit(command)) setView("diff");
-        }}
-      />
+      {view !== "fields" &&
+        (view !== "source" || !yamlEditable) &&
+        (diagnostics.length > 0 || view === "validate") && (
+          <WorkflowDiagnostics
+            document={diagnosed}
+            onSourceLine={(line) => {
+              setAnchor({ line });
+              setView("source");
+            }}
+            apply={async (command, expectedRevision) => {
+              if (document.revision !== expectedRevision) {
+                setFeedback("The workflow changed. Open the fix again.");
+                return;
+              }
+              if (await commit(command)) setView("diff");
+            }}
+          />
+        )}
     </>
   );
 }
@@ -708,18 +1260,28 @@ export function WorkflowViewer() {
     state,
     theme,
     changeTheme,
+    environment,
+    callWorkflowTool,
     showInlineCard,
     nativeWorkspace,
+    canPin,
+    pinRun,
+    isPinned,
     openWorkspace,
     askChatGPT,
     openLocalFile,
     openExample,
+    createWorkflow,
+    privateDraftsAvailable,
     shareSelection,
     editWorkflow,
     editYaml,
     reviewWorkflow,
     refreshDraft,
+    resolveFile,
     saveHostFile,
+    saveNewFile,
+    exportYaml,
     openGitHubTool,
     openGitHubLink,
     goBack,
@@ -728,11 +1290,51 @@ export function WorkflowViewer() {
   const picker = useRef<HTMLInputElement>(null);
   const document = state.kind === "ready" ? state.document : null;
   const retry = state.kind === "error" ? state.retry : undefined;
-  const origin = document?.githubSnapshot?.origin ?? document?.origin;
+  const origin =
+    document?.githubSnapshot?.origin ??
+    document?.origin ??
+    document?.fileOrigin;
+  const runOrigin = document?.githubSnapshot?.origin;
+  const execution = useSnapshotRun(runOrigin, callWorkflowTool);
   const draftOrigin = document?.githubSnapshot?.privateDrafts
     ? document.githubSnapshot.origin
     : undefined;
   const github = state.kind === "github" ? state.view : null;
+  let pickerContext: RepositoryWorkspaceContext | undefined;
+  if (document?.fileOrigin) pickerContext = document.fileOrigin;
+  else if (origin && "runId" in origin)
+    pickerContext = {
+      owner: origin.owner,
+      repo: origin.repo,
+      runId: origin.runId,
+      runNumber: execution?.run.runNumber,
+      workflowId: execution?.run.workflowId,
+      attempt: origin.attempt,
+      path: document?.path ?? undefined,
+      ref: execution?.run.branch
+        ? "refs/heads/" + execution.run.branch
+        : undefined,
+    };
+  else if (github && github.kind !== "github-repositories") {
+    const selected = "run" in github ? github.run : undefined;
+    const filters = "filters" in github ? github.filters : undefined;
+    const branch = selected?.branch ?? filters?.branch;
+    pickerContext = {
+      owner: github.repository.owner,
+      repo: github.repository.name,
+      expectedRepositoryId:
+        "expectedRepositoryId" in github
+          ? github.expectedRepositoryId
+          : undefined,
+      workflowId: selected?.workflowId ?? filters?.workflowId,
+      path: selected?.path,
+      runNumber: selected?.runNumber,
+      ref: branch ? "refs/heads/" + branch : undefined,
+      runId: selected?.id,
+      attempt: selected?.attempt,
+      pullRequestNumber: filters?.pullRequestNumber,
+    };
+  }
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt = nativeWorkspace
@@ -752,8 +1354,19 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
+  if (state.kind === "cancelled")
+    return (
+      <section className="viewer" data-theme={theme}>
+        <div className="viewer-message">
+          <p>Workflow creation cancelled.</p>
+          <NewWorkflow onCreate={createWorkflow} />
+        </div>
+      </section>
+    );
   if (
     showInlineCard &&
+    !document?.builder &&
+    document?.initialView !== "source" &&
     state.kind !== "run-action" &&
     state.kind !== "publish"
   ) {
@@ -761,6 +1374,8 @@ export function WorkflowViewer() {
       <InlineCard
         result={state}
         theme={theme}
+        openTool={openGitHubTool}
+        openLink={openGitHubLink}
         onOpen={openWorkspace}
         onAsk={askChatGPT}
       />
@@ -786,7 +1401,9 @@ export function WorkflowViewer() {
                   ? `${github.repository.owner}/${github.repository.name}`
                   : runAction
                     ? `${runAction.target.owner}/${runAction.target.repo}`
-                    : document?.inspection.name || "Workflow viewer"}
+                    : document?.path?.split("/").pop() ||
+                      document?.inspection.name ||
+                      "Workflow"}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -797,10 +1414,13 @@ export function WorkflowViewer() {
               {document?.sourceKind === "draft" && (
                 <>Draft revision {document.revision} · </>
               )}
-              {document?.sourceKind !== "draft" && Boolean(document?.diff) && (
-                <>Local draft · </>
-              )}
-              {document?.path ?? "GitHub Actions"}
+              {document?.sourceKind !== "draft" &&
+                Boolean(document?.diff || document?.newFile) && (
+                  <>Local draft · </>
+                )}
+              {document?.path?.includes("/")
+                ? document.path.slice(0, document.path.lastIndexOf("/"))
+                : "GitHub Actions"}
               {origin && (
                 <>
                   {" "}
@@ -814,6 +1434,53 @@ export function WorkflowViewer() {
           </div>
         </div>
         <div className="header-actions">
+          {pickerContext && (
+            <RepositoryWorkspaceSelectors
+              context={pickerContext}
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          )}
+          {document &&
+            !origin &&
+            environment?.transport === "stdio" &&
+            environment.localRun && (
+              <LocalWorkspaceSelectors
+                key={document.documentId}
+                document={document}
+                readTool={callWorkflowTool}
+                openTool={openGitHubTool}
+              />
+            )}
+          {privateDraftsAvailable && document?.newFile && (
+            <details className="share-draft">
+              <summary>Edit with ChatGPT</summary>
+              <div>
+                <p>
+                  Upload this YAML to a private Daggler draft. ChatGPT and the
+                  editor can then edit the same revision.
+                </p>
+                <Button
+                  size="sm"
+                  color="primary"
+                  onClick={() =>
+                    void openGitHubTool("create_workflow_draft", {
+                      path: document.path,
+                      source: document.source,
+                    })
+                  }
+                >
+                  Create private draft
+                </Button>
+              </div>
+            </details>
+          )}
+          {(document || github) && (
+            <NewWorkflow
+              launchKey={document?.builder ? document.documentId : undefined}
+              onCreate={createWorkflow}
+            />
+          )}
           {changeTheme && (
             <Button
               color="secondary"
@@ -839,7 +1506,7 @@ export function WorkflowViewer() {
               Back
             </Button>
           )}
-          {document?.sourceKind === "provided" || state.kind === "error" ? (
+          {state.kind === "error" ? (
             <Button
               color="secondary"
               variant="ghost"
@@ -849,17 +1516,22 @@ export function WorkflowViewer() {
               View example
             </Button>
           ) : null}
-          {draftOrigin &&
+          {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
             document &&
-            document.inspection.kind === "workflow" &&
-            !document.inspection.diagnostics.some(
-              ({ severity }) => severity === "error",
-            ) && (
+            document.inspection.kind === "workflow" && (
               <Button
                 color="primary"
                 size="sm"
                 onClick={() =>
-                  void openGitHubTool("create_run_workflow_draft", draftOrigin)
+                  draftOrigin
+                    ? void openGitHubTool(
+                        "create_run_workflow_draft",
+                        draftOrigin,
+                      )
+                    : void openGitHubTool(
+                        "create_repository_workflow_draft",
+                        document.fileOrigin!,
+                      )
                 }
               >
                 Create private draft
@@ -934,7 +1606,7 @@ export function WorkflowViewer() {
               >
                 Retry GitHub read
               </Button>
-              {retry.name !== "list_repositories" && (
+              {nativeWorkspace && retry.name !== "list_repositories" && (
                 <Button
                   color="secondary"
                   variant="outline"
@@ -950,6 +1622,19 @@ export function WorkflowViewer() {
       )}
       {github && (
         <GitHubViewer
+          readTool={callWorkflowTool}
+          canPin={canPin}
+          onPin={pinRun}
+          isPinned={isPinned}
+          onUnpin={async () => {
+            try {
+              await openWorkspace();
+              return true;
+            } catch {
+              return false;
+            }
+          }}
+          canChangeScope={nativeWorkspace}
           view={github}
           openTool={openGitHubTool}
           openLink={openGitHubLink}
@@ -970,6 +1655,8 @@ export function WorkflowViewer() {
       )}
       {publish && (
         <PublishApproval
+          readTool={callWorkflowTool}
+          openTool={openGitHubTool}
           view={publish}
           confirm={(approvalToken) =>
             void openGitHubTool(
@@ -984,14 +1671,54 @@ export function WorkflowViewer() {
       {document && (
         <WorkflowContent
           key={document.documentId}
+          execution={execution}
+          onReviewJob={
+            execution?.sandboxControls?.rerun && runOrigin
+              ? (jobId) =>
+                  void openGitHubTool("prepare_run_action", {
+                    owner: runOrigin.owner,
+                    repo: runOrigin.repo,
+                    action: "rerun",
+                    runId: runOrigin.runId,
+                    attempt: runOrigin.attempt,
+                    jobId,
+                  })
+              : undefined
+          }
+          onReviewExecution={
+            execution?.sandboxControls?.rerun && runOrigin
+              ? () =>
+                  void openGitHubTool("prepare_run_action", {
+                    owner: runOrigin.owner,
+                    repo: runOrigin.repo,
+                    action: "rerun",
+                    runId: runOrigin.runId,
+                    attempt: runOrigin.attempt,
+                  })
+              : execution && runOrigin
+                ? () =>
+                    void openGitHubTool("get_workflow_run", {
+                      owner: runOrigin.owner,
+                      repo: runOrigin.repo,
+                      runId: runOrigin.runId,
+                      attempt: runOrigin.attempt,
+                    })
+                : undefined
+          }
+          openTool={openGitHubTool}
+          environment={environment}
+          callWorkflowTool={callWorkflowTool}
           document={document}
           theme={theme}
           shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
+          onResolveFile={(choice) => resolveFile(document, choice)}
+          onCreateFile={() => saveNewFile(document)}
+          onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
-          refreshDraft={() => refreshDraft(document)}
+          refreshDraft={(onCurrent) => refreshDraft(document, onCurrent)}
         />
       )}
     </main>
