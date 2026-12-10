@@ -16,7 +16,7 @@ mise run bootstrap
 mise run dev
 ```
 
-Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview uses the same labeled example as the MCP tool. The dev task rebuilds the embedded widget on changes. Reopen the widget in the MCP host to load the updated HTML.
+Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview uses the same labeled example as the MCP tool. While `mise run dev` is running, the preview updates when UI or shared workflow code changes and reloads when MCP server code changes. The MCP server’s browser root at [127.0.0.1:8787](http://127.0.0.1:8787/) also opens the live preview. Reopen the embedded widget in the MCP host to load the latest rebuilt HTML.
 
 | Task                                   | Use                                                     |
 | -------------------------------------- | ------------------------------------------------------- |
