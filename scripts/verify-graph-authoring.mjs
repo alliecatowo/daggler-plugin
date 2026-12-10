@@ -2,6 +2,56 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { chromium } from "playwright-core";
 import { createDesignServer } from "./preview-design.mjs";
+import {
+  matchingGraphExecution,
+  projectJobEvidence,
+} from "../apps/chatgpt-ui/src/workflow-graph-evidence.ts";
+import { file, runOrigin } from "../docs/design/live/workflow-fixture.js";
+import { inspectWorkflow } from "../packages/workflow/src/index.ts";
+
+const exact = {
+  repository: { owner: runOrigin.owner, name: runOrigin.repo },
+  run: {
+    id: runOrigin.runId,
+    attempt: runOrigin.attempt,
+    headSha: runOrigin.headSha,
+  },
+  jobs: [
+    { name: "Test", status: "completed", conclusion: "success", steps: [] },
+  ],
+  jobsTruncated: false,
+};
+assert.equal(matchingGraphExecution(runOrigin, exact), exact);
+assert.equal(
+  matchingGraphExecution(runOrigin, {
+    ...exact,
+    run: { ...exact.run, attempt: exact.run.attempt + 1 },
+  }),
+  undefined,
+);
+assert.equal(
+  matchingGraphExecution(runOrigin, {
+    ...exact,
+    run: { ...exact.run, headSha: "2".repeat(40) },
+  }),
+  undefined,
+);
+const inspection = inspectWorkflow(file.source);
+const pickTest = (execution, hasRunOrigin) =>
+  projectJobEvidence(file.source, inspection, execution, hasRunOrigin).get(
+    "test",
+  );
+assert.equal(pickTest(exact).label, "Passed");
+assert.equal(pickTest({ ...exact, jobsTruncated: true }).label, "Unmapped");
+assert.equal(
+  pickTest({ ...exact, jobs: [...exact.jobs, ...exact.jobs] }).label,
+  "Unmapped",
+);
+assert.equal(
+  pickTest({ ...exact, jobs: [{ ...exact.jobs[0], name: "Test (24)" }] }).label,
+  "Unmapped",
+);
+assert.equal(pickTest(undefined, true).label, "No result");
 
 const server = createDesignServer();
 server.listen(0, "127.0.0.1");
@@ -291,6 +341,45 @@ try {
   assert.equal(
     await app.getByRole("button", { name: "Add job", exact: true }).count(),
     0,
+  );
+
+  const historicalGraph = app.locator(".graph");
+  await historicalGraph
+    .getByText("Run 89 · Attempt 2", { exact: true })
+    .waitFor();
+  const hasEvidence = (id) =>
+    app.getByTestId("rf__node-" + id).locator(".atlas-job-status");
+  await hasEvidence("typecheck").getByText("Failed", { exact: true }).waitFor();
+  assert.equal(
+    await hasEvidence("typecheck").getAttribute("data-source"),
+    "run",
+  );
+  assert.equal(await hasEvidence("build").innerText(), "Passed");
+  const failedStep = app.getByRole("listitem", { name: "Check types: Failed" });
+  await failedStep.waitFor();
+  assert.equal(await failedStep.getAttribute("data-outcome"), "failure");
+  await historicalGraph
+    .getByRole("button", { name: "Review rerun", exact: true })
+    .click();
+  const review = app.getByRole("region", { name: "Approve sandbox action" });
+  await review
+    .getByRole("heading", { name: "Rerun sandbox workflow" })
+    .waitFor();
+  assert.match(await review.innerText(), /89 · attempt 2/);
+
+  await page.goto(url + "/live/?scene=file");
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  await hasEvidence("build").getByText("No run", { exact: true }).waitFor();
+  assert.equal(await hasEvidence("typecheck").innerText(), "Lint warning");
+  assert.equal(
+    await hasEvidence("typecheck").getAttribute("data-source"),
+    "lint",
+  );
+  assert.equal(
+    await app
+      .getByRole("listitem", { name: "Check types: No result" })
+      .getAttribute("data-outcome"),
+    "unknown",
   );
 
   const touchPage = await browser.newPage({

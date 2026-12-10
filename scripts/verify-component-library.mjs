@@ -88,6 +88,16 @@ async function verifyVariant(base, theme, narrow) {
     const reader = app.getByRole("region", { name: "Redacted log reader" });
     await reader.waitFor();
     assert.match(await reader.innerText(), /TS2322/);
+    await activate(
+      app.getByRole("button", { name: "Workflow at this commit", exact: true }),
+    );
+    await activate(app.getByRole("button", { name: "Graph", exact: true }));
+    const execution = app.locator(".graph");
+    await execution.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
+    await execution
+      .getByRole("listitem", { name: "Check types: Failed" })
+      .waitFor();
+    await shot("execution", execution);
     await open("history");
     await activate(app.getByRole("button", { name: "Explore runs" }));
     const runs = app.getByRole("region", { name: "Workflow runs" });
@@ -113,6 +123,12 @@ async function verifyVariant(base, theme, narrow) {
 
     await open("file");
     await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
+    const fileEditor = app.getByRole("region", { name: "YAML editor" });
+    await fileEditor.locator(".lint-engine-status").waitFor();
+    await fileEditor
+      .getByText(/Checking with actionlint/)
+      .waitFor({ state: "hidden" });
+    await shot("file", fileEditor);
     await activate(app.getByRole("button", { name: "Graph", exact: true }));
     const job = app.getByLabel("Inspect Build job", { exact: true });
     await job.waitFor();
@@ -268,6 +284,10 @@ async function verifyGallery(base) {
       .locator('.atlas-job[data-selected="true"]')
       .getByText("Build", { exact: true })
       .first()
+      .waitFor();
+    await page.getByRole("button", { name: "Run outcome canvas" }).click();
+    await inner
+      .getByRole("listitem", { name: "Check types: Failed" })
       .waitFor();
     await page.getByRole("button", { name: "Run and attempt row" }).click();
     await inner.locator(".atlas-run-row").first().waitFor();

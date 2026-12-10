@@ -786,7 +786,11 @@ function WorkflowContent({
         {jobs.length > 0 && (
           <>
             <WorkflowGraph
-              inspection={document.inspection}
+              inspection={diagnosed.inspection}
+              source={document.source}
+              origin={document.githubSnapshot?.origin}
+              execution={execution}
+              onReviewExecution={onReviewExecution}
               draftId={
                 document.sourceKind === "draft"
                   ? document.documentId
