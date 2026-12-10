@@ -93,6 +93,14 @@ function deepLinkTool(path: string): GitHubReadRequest | undefined {
   }
 }
 
+function interruptedReadView(retry: GitHubReadRequest): ViewerState {
+  return {
+    kind: "error",
+    message: "Retry your previous GitHub read to check the current connection.",
+    retry,
+  };
+}
+
 function toolView(
   result: CallToolResult,
   retry?: GitHubReadRequest,
@@ -194,6 +202,13 @@ export function useWorkflowHost() {
     let activeLink: string | undefined;
     let interruptedRead = readPendingGitHubRead();
 
+    function takeInterruptedRead(entrypoint: string) {
+      const pending = interruptedRead;
+      interruptedRead = undefined;
+      if (pending?.entrypoint === entrypoint) return pending.request;
+      if (pending) savePendingGitHubRead(undefined);
+    }
+
     const applyHostContext = (context?: McpUiHostContext) => {
       if (context?.theme) {
         setTheme(context.theme);
@@ -222,6 +237,11 @@ export function useWorkflowHost() {
         : linkedRead;
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
+        return;
+      }
+      const retry = takeInterruptedRead(link);
+      if (retry) {
+        setState(interruptedReadView(retry));
         return;
       }
       setState({ kind: "loading" });
@@ -305,26 +325,22 @@ export function useWorkflowHost() {
     });
 
     app.addEventListener("toolresult", (result) => {
-      if (disposed || fileEntrypoint || activeLink) return;
+      const link = extensions.deepLink.getCurrent()?.url;
+      if (disposed || fileEntrypoint || activeLink || (link && link !== "/"))
+        return;
       ++requestId.current;
       try {
         history.current = [];
         setInlineDetails(false);
         const next = toolView(result);
-        const retry = interruptedRead;
-        interruptedRead = undefined;
+        const retry = takeInterruptedRead("/");
         if (
           retry &&
           (next.kind === "error" ||
             next.kind === "github" ||
             (next.kind === "ready" && next.document.sourceKind === "example"))
         ) {
-          setState({
-            kind: "error",
-            message:
-              "Retry your previous GitHub read to check the current connection.",
-            retry,
-          });
+          setState(interruptedReadView(retry));
         } else {
           setState(next);
         }
@@ -444,7 +460,14 @@ export function useWorkflowHost() {
     const retry = parsed.success ? parsed.data : undefined;
     const id = ++requestId.current;
     if (retainPrevious) history.current.push(state);
-    savePendingGitHubRead(retry);
+    savePendingGitHubRead(
+      retry
+        ? {
+            entrypoint: host.extensions.deepLink.getCurrent()?.url ?? "/",
+            request: retry,
+          }
+        : undefined,
+    );
     setState({ kind: "loading" });
     try {
       const result = await host.app.callServerTool(tool);

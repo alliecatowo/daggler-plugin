@@ -723,9 +723,6 @@ try {
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [requestDefault, openOther]);
 
-  await page.goto(`${url}/?mode=fullscreen&github&recoverGitHub`);
-  await browseGitHub.click();
-  await app.getByRole("button", { name: "Inspect", exact: true }).click();
   const exactRead = {
     name: "get_workflow_run",
     arguments: {
@@ -735,59 +732,76 @@ try {
       attempt: recoveryRun.attempt,
     },
   };
-  await app
-    .getByRole("alert")
-    .filter({ hasText: "Connect GitHub to inspect this run." })
-    .waitFor();
-  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
-    privateContent: { pendingGitHubRead: exactRead },
-  });
-  await page.evaluate(() => window.reloadAfterGitHubSignIn());
-  await app
-    .getByRole("alert")
-    .filter({ hasText: "Retry your previous GitHub read" })
-    .waitFor();
-  assert.deepEqual(await githubToolCalls(), [
-    requestDefault,
-    openDefault,
-    exactRead,
-  ]);
-  await app.getByRole("button", { name: "View example", exact: true }).click();
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
-  await app.getByRole("button", { name: "Back", exact: true }).click();
-  await app.getByRole("button", { name: "Retry GitHub read" }).click();
-  await app
-    .getByRole("region", { name: "Run details" })
-    .getByText("Run 718 · Attempt 3", { exact: true })
-    .waitFor();
-  assert.deepEqual(await githubToolCalls(), [
-    requestDefault,
-    openDefault,
-    exactRead,
-    exactRead,
-  ]);
-  assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
-    privateContent: {},
-  });
-  await page.evaluate(() => {
-    window.testWidgetState = {
-      privateContent: {
-        pendingGitHubRead: { name: "confirm_run_action", arguments: {} },
-      },
-    };
-    window.reloadAfterGitHubSignIn();
-  });
-  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
-  assert.equal(
-    await app.getByRole("button", { name: "Retry GitHub read" }).count(),
-    0,
-  );
-  assert.deepEqual(await githubToolCalls(), [
-    requestDefault,
-    openDefault,
-    exactRead,
-    exactRead,
-  ]);
+  const pipelineLink = "/repositories/Acme/pipeline";
+  const openLinkedRuns = {
+    name: "list_workflow_runs",
+    arguments: { owner: "Acme", repo: "pipeline" },
+  };
+  const inspectRun = app.getByRole("button", { name: "Inspect", exact: true });
+  const retryRead = app.getByRole("button", { name: "Retry GitHub read" });
+  for (const entrypoint of ["/", pipelineLink]) {
+    await page.goto(
+      `${url}/?mode=fullscreen&github&recoverGitHub&path=${encodeURIComponent(entrypoint)}`,
+    );
+    if (entrypoint === "/") await browseGitHub.click();
+    const initialCalls =
+      entrypoint === "/" ? [requestDefault, openDefault] : [openLinkedRuns];
+    await inspectRun.click();
+    await app
+      .getByRole("alert")
+      .filter({ hasText: "Connect GitHub to inspect this run." })
+      .waitFor();
+    assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+      privateContent: { pendingGitHubRead: { entrypoint, request: exactRead } },
+    });
+    await page.evaluate(() => window.reloadAfterGitHubSignIn());
+    await app
+      .getByRole("alert")
+      .filter({ hasText: "Retry your previous GitHub read" })
+      .waitFor();
+    assert.deepEqual(await githubToolCalls(), [...initialCalls, exactRead]);
+    await app
+      .getByRole("button", { name: "View example", exact: true })
+      .click();
+    await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
+    await app.getByRole("button", { name: "Back", exact: true }).click();
+    await retryRead.click();
+    await app
+      .getByRole("region", { name: "Run details" })
+      .getByText("Run 718 · Attempt 3", { exact: true })
+      .waitFor();
+    assert.deepEqual(await githubToolCalls(), [
+      ...initialCalls,
+      exactRead,
+      exactRead,
+    ]);
+    assert.deepEqual(await page.evaluate(() => window.testWidgetState), {
+      privateContent: {},
+    });
+  }
+  const allowedCalls = [openLinkedRuns, exactRead, exactRead];
+  for (const saved of [
+    {
+      entrypoint: pipelineLink,
+      request: { name: "confirm_run_action", arguments: {} },
+    },
+    { entrypoint: "/", request: exactRead },
+  ]) {
+    await page.evaluate((pendingGitHubRead) => {
+      window.testWidgetState = { privateContent: { pendingGitHubRead } };
+      window.reloadAfterGitHubSignIn();
+    }, saved);
+    allowedCalls.push(openLinkedRuns);
+    await page.waitForFunction(
+      (count) =>
+        window.requests.filter(({ method }) => method === "tools/call")
+          .length >= count,
+      allowedCalls.length,
+    );
+    await inspectRun.waitFor();
+    assert.equal(await retryRead.count(), 0);
+    assert.deepEqual(await githubToolCalls(), allowedCalls);
+  }
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
