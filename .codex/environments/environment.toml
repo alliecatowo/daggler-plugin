@@ -1,0 +1,20 @@
+version = 1
+name = "Daggler"
+
+[setup]
+script = "mise run bootstrap"
+
+[[actions]]
+name = "Run"
+icon = "run"
+command = "mise run dev"
+
+[[actions]]
+name = "Check"
+icon = "tool"
+command = "mise run check"
+
+[[actions]]
+name = "Browser smoke"
+icon = "tool"
+command = "mise run browser:install && mise run browser:smoke"

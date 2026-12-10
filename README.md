@@ -27,6 +27,8 @@ Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP se
 | `mise run check`                       | Run the full pull request check locally                 |
 | `mise run plugin:pack`                 | Build the local plugin directory and `dist/daggler.zip` |
 
+In Codex Desktop, choose **Worktree** and select the **Daggler** local environment to run bootstrap during setup. Its **Run**, **Check**, and **Browser smoke** actions use the same mise tasks.
+
 The packing task uses Node 24 and the system `zip` command. To reproduce the credential-free widget smoke check from GitHub Actions, run `mise run browser:install` once, then `mise run browser:smoke`.
 
 ## Open the plugin
@@ -43,7 +45,7 @@ Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `op
 
 ## Collaborate
 
-Branch from `main`, keep PRs focused, and run `mise run check` before opening a PR. CI runs the same task.
+Follow [AGENTS.md](AGENTS.md) for issue state, worktree ownership, and verification before handoff.
 
 - `apps/chatgpt-ui` owns the graph, inspector and native host bridge.
 - `apps/mcp-server` owns tool registration and MCP transports.
