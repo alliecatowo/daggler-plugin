@@ -212,7 +212,9 @@ function toolView(
 }
 
 export function useWorkflowHost() {
-  const [environment] = useState<WorkflowEnvironment | undefined>(() => {
+  const [environment, setEnvironment] = useState<
+    WorkflowEnvironment | undefined
+  >(() => {
     const content = window.document.querySelector<HTMLMetaElement>(
       'meta[name="daggler-environment"]',
     )?.content;
@@ -223,6 +225,7 @@ export function useWorkflowHost() {
       return undefined;
     }
   });
+  const resourceEnvironment = useRef(environment);
   const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
   const requestId = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
@@ -257,6 +260,28 @@ export function useWorkflowHost() {
     let stopWatching: (() => void) | undefined;
     let activeLink: string | undefined;
     let interruptedRead = readPendingGitHubRead();
+    let requestedEnvironment = Boolean(resourceEnvironment.current);
+
+    function refreshHomeEnvironment() {
+      if (requestedEnvironment) return;
+      requestedEnvironment = true;
+      void connected
+        .then(() => {
+          if (!disposed)
+            return app.callServerTool({
+              name: "get_workflow_environment",
+              arguments: {},
+            });
+        })
+        .then((result) => {
+          if (disposed || !result || result.isError) return;
+          const reported = environmentSchema.safeParse(
+            result.structuredContent,
+          );
+          if (reported.success) setEnvironment(reported.data);
+        })
+        .catch(() => {});
+    }
 
     function takeInterruptedRead(entrypoint: string) {
       const pending = interruptedRead;
@@ -293,8 +318,16 @@ export function useWorkflowHost() {
       const link = extensions.deepLink.getCurrent()?.url;
       if (disposed || fileEntrypoint || !link || link === activeLink) return;
       const home = link === "/";
-      // A default entrypoint already receives its tool result from the host.
-      if (home && !activeLink) return;
+      if (home) refreshHomeEnvironment();
+      if (home && !activeLink) {
+        // Native root links can open the app before delivering a tool result.
+        setState((current) =>
+          current.kind === "loading"
+            ? { kind: "home", githubAvailable: false }
+            : current,
+        );
+        return;
+      }
       activeLink = home ? undefined : link;
       const id = ++requestId.current;
       history.current = [];
@@ -419,6 +452,7 @@ export function useWorkflowHost() {
         )
           setPrivateDraftsAvailable(true);
         const next = toolView(result);
+        if (next.kind === "home") refreshHomeEnvironment();
         const retry = takeInterruptedRead("/");
         if (
           retry &&

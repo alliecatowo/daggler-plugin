@@ -7,6 +7,7 @@ import { z } from "zod";
 export const environmentSchema = z.object({
   transport: z.enum(["http", "stdio"]),
   localRun: z.boolean(),
+  githubAvailable: z.boolean().optional(),
   actionlint: z.object({
     available: z.boolean(),
     version: z.string().optional(),

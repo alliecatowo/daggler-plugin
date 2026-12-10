@@ -154,6 +154,8 @@ try {
 <iframe src="/widget" title="Daggler widget" style="width:100%;height:820px;border:0"></iframe>
 <script>
   const frame = document.querySelector("iframe").contentWindow;
+  const scene = new URL(location.href).searchParams;
+  const nativeHome = scene.has("native-home");
   const send = (message) => frame.postMessage({ jsonrpc: "2.0", ...message }, location.origin);
   window.repairMessages = [];
   addEventListener("message", async ({ origin, source: sender, data: { id, method, params } }) => {
@@ -167,11 +169,15 @@ try {
           message: { text: {} },
           experimental: { "openai/resource": {}, "openai/message": {} },
         },
-        hostContext: { theme: "dark", displayMode: "inline", availableDisplayModes: ["inline"] },
+        hostContext: {
+          theme: "dark",
+          displayMode: nativeHome ? "fullscreen" : "inline",
+          availableDisplayModes: nativeHome ? ["fullscreen"] : ["inline"],
+          ...(nativeHome && { "openai/deepLink": { url: "/" } }),
+        },
       } });
     }
-    if (method === "ui/notifications/initialized") {
-      const scene = new URL(location.href).searchParams;
+    if (method === "ui/notifications/initialized" && !nativeHome) {
       if (scene.has("generated")) {
         send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(generated)} });
       } else if (scene.has("home")) {
@@ -195,10 +201,21 @@ try {
   });
 </script>`;
   hostServer = createServer((request, response) => {
-    const { pathname } = new URL(request.url, "http://localhost");
-    if (pathname === "/" || pathname === "/widget") {
+    const { pathname, searchParams } = new URL(request.url, "http://localhost");
+    if (pathname === "/widget") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(pathname === "/widget" ? widget : host);
+      response.end(
+        searchParams.has("missing-meta")
+          ? widget.replace(/<meta name="daggler-environment"[^>]*>/, "")
+          : widget,
+      );
+    } else if (pathname === "/") {
+      response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      response.end(
+        searchParams.has("native-home")
+          ? host.replace('src="/widget"', 'src="/widget?missing-meta"')
+          : host,
+      );
     } else {
       response.writeHead(404).end();
     }
@@ -264,8 +281,34 @@ try {
   assert.match(output, /Job succeeded/);
   assert.equal(calls.filter((name) => name === "execute_local_run").length, 1);
   assert.ok(calls.includes("get_local_run"));
-  await page.goto(hostUrl + "?home");
+  const callsBeforeNativeHome = calls.length;
   const checkout = app.getByRole("region", { name: "Paired checkout" });
+  await page.goto(hostUrl + "?native-home");
+  await checkout
+    .getByRole("heading", { name: "acme/workflow-checks" })
+    .waitFor();
+  await checkout
+    .getByText("Local checkout · " + branch, { exact: true })
+    .waitFor();
+  const fileItem = checkout.getByRole("button", {
+    name: "project-checks.yml",
+    exact: true,
+  });
+  await fileItem.waitFor();
+  assert.equal(
+    calls
+      .slice(callsBeforeNativeHome)
+      .filter((name) => name === "get_workflow_environment").length,
+    1,
+  );
+  await checkout
+    .getByRole("combobox", { name: "Branch" })
+    .selectOption("refs/remotes/origin/qa");
+  await fileItem.click();
+  await app
+    .getByRole("heading", { name: "project-checks.yml", exact: true })
+    .waitFor();
+  await page.goto(hostUrl + "?home");
   await checkout
     .getByRole("heading", { name: "acme/workflow-checks" })
     .waitFor();
@@ -409,7 +452,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio showed live act/Docker Info, Warning, Error and free-form output with job and step context, verified paired file repair and live graph updates, and saved the edited generated workflow only after approval.",
+    "Packaged stdio verified native-style Home, branch browsing, live act/Docker output, paired file repair, live graph updates, and explicit saving of generated YAML.",
   );
 } finally {
   await browser?.close();
