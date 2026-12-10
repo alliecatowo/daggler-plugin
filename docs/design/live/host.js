@@ -13,6 +13,13 @@ const run = {
   updatedAt: "2026-12-10T10:02:17Z",
   url: "https://github.com/sample/sandbox/actions/runs/89",
 };
+const active = {
+  ...run,
+  id: 90,
+  status: "queued",
+  conclusion: null,
+  url: "https://github.com/sample/sandbox/actions/runs/90",
+};
 const passed = { ...run, id: 88, attempt: 1, conclusion: "success" };
 const steps = ["Checkout", "Install", "Check types"].map((name, i) => ({
   number: i + 1,
@@ -45,13 +52,15 @@ function details(run) {
     repository,
     run,
     jobs:
-      run.conclusion === "success"
-        ? jobs.map((j) => ({
-            ...j,
-            conclusion: "success",
-            steps: j.steps.map((s) => ({ ...s, conclusion: "success" })),
-          }))
-        : jobs,
+      run.status !== "completed"
+        ? []
+        : run.conclusion === "success"
+          ? jobs.map((j) => ({
+              ...j,
+              conclusion: "success",
+              steps: j.steps.map((s) => ({ ...s, conclusion: "success" })),
+            }))
+          : jobs,
     jobsTruncated: false,
     sandboxControls: run.id === 89 && run.attempt === 2 ? controls : undefined,
   };
@@ -150,6 +159,7 @@ function history({
 const prompts = {
   failure: "What failed on main?",
   passed: "Did the previous run pass?",
+  active: "Track my active CI attempt.",
   checks: "Which checks reported on this commit?",
   history: "Show recent runs.",
   scoped: "Show CI for pull request #17.",
@@ -164,6 +174,8 @@ const query = new URLSearchParams(location.search);
 const scene = Object.hasOwn(prompts, query.get("scene"))
   ? query.get("scene")
   : (document.body.dataset.scene ?? "failure");
+const monitorFixture = query.get("monitor");
+let monitorReads = 0;
 picker.value = scene;
 picker.onchange = () => {
   query.set("scene", picker.value);
@@ -190,10 +202,16 @@ const draftTools = new Set([
   "preview_workflow_diff",
   "review_workflow_draft",
   "validate_workflow",
+  "get_workflow_environment",
+  "lint_workflow_actionlint",
 ]);
 async function readTool(name, args, meta) {
   if (draftTools.has(name)) {
-    const response = await fetch("/fixture/draft-tool", {
+    const endpoint =
+      scene === "file"
+        ? "/fixture/draft-tool?transport=stdio"
+        : "/fixture/draft-tool";
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -238,6 +256,17 @@ async function readTool(name, args, meta) {
     case "list_workflow_runs":
       return result(history(args));
     case "get_workflow_run":
+      if (args.runId === active.id && args.attempt === active.attempt)
+        return result(
+          details({
+            ...active,
+            ...(monitorFixture === "mismatch"
+              ? { attempt: active.attempt + 1 }
+              : ++monitorReads === 1
+                ? { status: "in_progress" }
+                : { status: "completed", conclusion: "success" }),
+          }),
+        );
       return result(details(selected));
     case "get_commit_checks":
       return result(checks);
@@ -366,7 +395,10 @@ window.addEventListener("message", async (e) => {
               url: "/repositories/sample/sandbox?workflowId=34&pullRequestNumber=17&branch=main",
             },
           }),
-          availableDisplayModes: ["inline", "fullscreen"],
+          availableDisplayModes:
+            scene === "active" && monitorFixture !== "absent"
+              ? ["inline", "fullscreen", "pip"]
+              : ["inline", "fullscreen"],
         },
       },
     });
@@ -390,7 +422,9 @@ window.addEventListener("message", async (e) => {
           ? checks
           : scene === "history"
             ? history()
-            : details(scene === "passed" ? passed : run),
+            : details(
+                scene === "active" ? active : scene === "passed" ? passed : run,
+              ),
       ),
     });
   }
@@ -426,6 +460,8 @@ window.addEventListener("message", async (e) => {
   )
     frame.style.height = Math.max(200, params.height + 6) + "px";
   if (method === "ui/request-display-mode") {
+    if (params.mode === "pip" && monitorFixture === "denied")
+      return send({ id, result: { mode } });
     mode = params.mode;
     frame.style.height = "";
     layout();
@@ -458,4 +494,4 @@ window.addEventListener("message", async (e) => {
   if (id !== undefined) send({ id, result: {} });
 });
 layout();
-frame.src = "/widget";
+frame.src = scene === "file" ? "/widget?transport=stdio" : "/widget";

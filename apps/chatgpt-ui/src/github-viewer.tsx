@@ -3,6 +3,7 @@ import {
   type GitHubView,
   type LiveRun,
 } from "@daggler/ci-contracts";
+import { useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
@@ -17,8 +18,13 @@ import { SandboxRunControls } from "./sandbox-controls";
 import { CheckList } from "./check-list";
 import { LogReader } from "./log-reader";
 import "./investigation.css";
+import {
+  RunMonitor,
+  type RunMonitorHost,
+  type TrackedRun,
+} from "./run-monitor";
 
-type GitHubProps = {
+type GitHubProps = RunMonitorHost & {
   view: GitHubView;
   canChangeScope: boolean;
   openTool: (
@@ -37,11 +43,27 @@ const runFilters = [
 ] as const;
 
 export function GitHubViewer({
-  view,
+  view: selectedView,
   canChangeScope,
   openTool,
   openLink,
+  ...monitorHost
 }: GitHubProps) {
+  const [tracked, setTracked] = useState<TrackedRun>();
+  const view =
+    selectedView.kind === "github-run" &&
+    tracked &&
+    selectedView.repository.owner.toLowerCase() ===
+      tracked.repository.owner.toLowerCase() &&
+    selectedView.repository.name.toLowerCase() ===
+      tracked.repository.name.toLowerCase() &&
+    selectedView.run.id === tracked.run.id &&
+    selectedView.run.attempt === tracked.run.attempt &&
+    selectedView.run.headSha.toLowerCase() ===
+      tracked.run.headSha.toLowerCase() &&
+    selectedView.run.updatedAt <= tracked.run.updatedAt
+      ? tracked
+      : selectedView;
   if (view.kind === "github-workflows")
     return (
       <WorkflowBrowser
@@ -234,165 +256,179 @@ export function GitHubViewer({
       className="ci-view"
       aria-label={view.kind === "github-run" ? "Run details" : "Job log"}
     >
-      <header className="ci-section-title">
-        <div className="ci-row-name">
-          <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
-          <RunMeta run={run} />
-        </div>
-        <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
-      </header>
-      <div className="ci-actions">
-        {canChangeScope && view.kind === "github-run" && (
-          <Button
-            color="secondary"
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              void openTool("list_workflow_runs", repository, {
-                restoreRuns: true,
-              })
-            }
-          >
-            Run history
-          </Button>
-        )}
-        {view.kind === "github-run" && run.attempt > 1 && (
-          <Button
-            color="secondary"
-            variant="ghost"
-            size="sm"
-            onClick={() =>
-              void openTool("get_workflow_run", {
-                ...runInput,
-                attempt: run.attempt - 1,
-              })
-            }
-          >
-            Attempt {run.attempt - 1}
-          </Button>
-        )}
-        <Button
-          color="secondary"
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            openLink(
-              `https://github.com/${owner}/${name}/actions/runs/${run.id}/attempts/${run.attempt}`,
-            )
-          }
-        >
-          Open on GitHub
-        </Button>
-        <Button
-          color="secondary"
-          variant="ghost"
-          size="sm"
-          onClick={() => void openTool("open_run_workflow", runInput)}
-        >
-          Workflow at this commit
-        </Button>
-        <Button
-          color="secondary"
-          variant="ghost"
-          size="sm"
-          onClick={() => void openTool("get_commit_checks", runInput)}
-        >
-          Commit checks
-        </Button>
-      </div>
       {view.kind === "github-run" && (
-        <SandboxRunControls
-          key={[owner, name, run.id, run.attempt].join("/")}
-          view={view}
-          openTool={openTool}
+        <RunMonitor
+          key={`${owner}/${name}/${run.id}/${run.attempt}/${run.headSha}`}
+          owner={owner}
+          repo={name}
+          run={run}
+          onRefresh={setTracked}
+          {...monitorHost}
         />
       )}
-      {view.kind === "github-run" ? (
+      {!monitorHost.isPinned && (
         <>
-          <ul className="ci-rows">
-            {view.jobs.map((job) => {
-              const canReadLog =
-                job.status === "completed" && job.conclusion !== "skipped";
-              const failedSteps = job.steps.filter((step) =>
-                hasFailureConclusion(step.conclusion),
-              );
-              const otherSteps = job.steps.filter(
-                (step) =>
-                  !hasFailureConclusion(step.conclusion) &&
-                  step.status === "completed" &&
-                  step.conclusion !== "skipped",
-              );
-              return (
-                <li key={job.id} className="ci-job">
-                  <div className="ci-job-heading">
-                    <div className="ci-row-name">
-                      <strong>{job.name}</strong>
-                      <span>
-                        {job.steps.length}{" "}
-                        {job.steps.length === 1 ? "step" : "steps"}
-                      </span>
-                    </div>
-                    <RunStatus {...job} />
-                    {canReadLog && (
-                      <Button
-                        color="secondary"
-                        variant="soft"
-                        size="sm"
-                        onClick={() => readLog(job.id)}
-                      >
-                        Job log
-                      </Button>
-                    )}
-                  </div>
-                  {canReadLog && failedSteps.length > 0 && (
-                    <div className="ci-failed-steps">
-                      {failedSteps.map((step) => (
-                        <div className="ci-job-heading" key={step.number}>
-                          <span className="ci-row-name">{step.name}</span>
+          <header className="ci-section-title">
+            <div className="ci-row-name">
+              <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
+              <RunMeta run={run} />
+            </div>
+            <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
+          </header>
+          <div className="ci-actions">
+            {canChangeScope && view.kind === "github-run" && (
+              <Button
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void openTool("list_workflow_runs", repository, {
+                    restoreRuns: true,
+                  })
+                }
+              >
+                Run history
+              </Button>
+            )}
+            {view.kind === "github-run" && run.attempt > 1 && (
+              <Button
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void openTool("get_workflow_run", {
+                    ...runInput,
+                    attempt: run.attempt - 1,
+                  })
+                }
+              >
+                Attempt {run.attempt - 1}
+              </Button>
+            )}
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() =>
+                openLink(
+                  `https://github.com/${owner}/${name}/actions/runs/${run.id}/attempts/${run.attempt}`,
+                )
+              }
+            >
+              Open on GitHub
+            </Button>
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              onClick={() => void openTool("open_run_workflow", runInput)}
+            >
+              Workflow at this commit
+            </Button>
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              onClick={() => void openTool("get_commit_checks", runInput)}
+            >
+              Commit checks
+            </Button>
+          </div>
+          {view.kind === "github-run" && (
+            <SandboxRunControls
+              key={[owner, name, run.id, run.attempt].join("/")}
+              view={view}
+              openTool={openTool}
+            />
+          )}
+          {view.kind === "github-run" ? (
+            <>
+              <ul className="ci-rows">
+                {view.jobs.map((job) => {
+                  const canReadLog =
+                    job.status === "completed" && job.conclusion !== "skipped";
+                  const failedSteps = job.steps.filter((step) =>
+                    hasFailureConclusion(step.conclusion),
+                  );
+                  const otherSteps = job.steps.filter(
+                    (step) =>
+                      !hasFailureConclusion(step.conclusion) &&
+                      step.status === "completed" &&
+                      step.conclusion !== "skipped",
+                  );
+                  return (
+                    <li key={job.id} className="ci-job">
+                      <div className="ci-job-heading">
+                        <div className="ci-row-name">
+                          <strong>{job.name}</strong>
+                          <span>
+                            {job.steps.length}{" "}
+                            {job.steps.length === 1 ? "step" : "steps"}
+                          </span>
+                        </div>
+                        <RunStatus {...job} />
+                        {canReadLog && (
                           <Button
                             color="secondary"
-                            variant="ghost"
+                            variant="soft"
                             size="sm"
-                            aria-label={`Read log for ${step.name}`}
-                            onClick={() => readLog(job.id, step.number)}
+                            onClick={() => readLog(job.id)}
                           >
-                            Step log
+                            Job log
                           </Button>
+                        )}
+                      </div>
+                      {canReadLog && failedSteps.length > 0 && (
+                        <div className="ci-failed-steps">
+                          {failedSteps.map((step) => (
+                            <div className="ci-job-heading" key={step.number}>
+                              <span className="ci-row-name">{step.name}</span>
+                              <Button
+                                color="secondary"
+                                variant="ghost"
+                                size="sm"
+                                aria-label={`Read log for ${step.name}`}
+                                onClick={() => readLog(job.id, step.number)}
+                              >
+                                Step log
+                              </Button>
+                            </div>
+                          ))}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                  {canReadLog && otherSteps.length > 0 && (
-                    <details className="step-log-list">
-                      <summary>Step logs ({otherSteps.length})</summary>
-                      {otherSteps.map((step) => (
-                        <button
-                          type="button"
-                          key={step.number}
-                          onClick={() => readLog(job.id, step.number)}
-                        >
-                          {step.number}. {step.name}
-                          <span>Read log ↗</span>
-                        </button>
-                      ))}
-                    </details>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {view.jobs.length === 0 && (
-            <p>GitHub has not returned any jobs for this attempt.</p>
+                      )}
+                      {canReadLog && otherSteps.length > 0 && (
+                        <details className="step-log-list">
+                          <summary>Step logs ({otherSteps.length})</summary>
+                          {otherSteps.map((step) => (
+                            <button
+                              type="button"
+                              key={step.number}
+                              onClick={() => readLog(job.id, step.number)}
+                            >
+                              {step.number}. {step.name}
+                              <span>Read log ↗</span>
+                            </button>
+                          ))}
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+              {view.jobs.length === 0 && (
+                <p>GitHub has not returned any jobs for this attempt.</p>
+              )}
+              {view.jobsTruncated && <p>More jobs are available on GitHub.</p>}
+            </>
+          ) : (
+            <LogReader
+              key={[run.id, run.attempt, view.job.id, view.log.stepNumber].join(
+                "/",
+              )}
+              view={view}
+            />
           )}
-          {view.jobsTruncated && <p>More jobs are available on GitHub.</p>}
         </>
-      ) : (
-        <LogReader
-          key={[run.id, run.attempt, view.job.id, view.log.stepNumber].join(
-            "/",
-          )}
-          view={view}
-        />
       )}
     </section>
   );

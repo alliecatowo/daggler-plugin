@@ -10,6 +10,10 @@ import {
 } from "../apps/mcp-server/dist/drafts/index.js";
 import { file, runOrigin } from "../docs/design/live/workflow-fixture.js";
 
+const environmentTools = new Set([
+  "get_workflow_environment",
+  "lint_workflow_actionlint",
+]);
 const allowed = new Set([
   "create_run_workflow_draft",
   "get_workflow_draft",
@@ -22,8 +26,8 @@ const allowed = new Set([
 // Each preview process owns an ephemeral database. Each tab has a separate fixture identity.
 export function createDraftBridge() {
   const store = new WorkflowDraftStore(":memory:");
-  async function call(owner, params) {
-    const server = createMcpServer();
+  async function withClient(owner, local, run) {
+    const server = createMcpServer({ local });
     const client = new Client({
       name: "daggler-design-fixture",
       version: "1.0.0",
@@ -39,34 +43,44 @@ export function createDraftBridge() {
           scopes: ["ci:read"],
         },
       });
-    registerDraftTools(server, {
-      store,
-      authorize: async (auth) =>
-        auth?.token === "local-fixture" ? owner : undefined,
-      resourceMetadataUrl: "http://127.0.0.1/fixture",
-      workflowResourceUri: WORKFLOW_RESOURCE_URI,
-      githubRunSource: async (_auth, origin) => {
-        if (
-          origin.owner !== runOrigin.owner ||
-          origin.repo !== runOrigin.repo ||
-          origin.runId !== runOrigin.runId ||
-          origin.attempt !== runOrigin.attempt
-        )
-          throw new Error("No fixture matches this run attempt.");
-        return { ...file, headSha: runOrigin.headSha };
-      },
-    });
+    if (owner)
+      registerDraftTools(server, {
+        store,
+        authorize: async (auth) =>
+          auth?.token === "local-fixture" ? owner : undefined,
+        resourceMetadataUrl: "http://127.0.0.1/fixture",
+        workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        githubRunSource: async (_auth, origin) => {
+          if (
+            origin.owner !== runOrigin.owner ||
+            origin.repo !== runOrigin.repo ||
+            origin.runId !== runOrigin.runId ||
+            origin.attempt !== runOrigin.attempt
+          )
+            throw new Error("No fixture matches this run attempt.");
+          return { ...file, headSha: runOrigin.headSha };
+        },
+      });
     try {
       await server.connect(serverTransport);
       await client.connect(clientTransport);
-      return await client.callTool(params);
+      return await run(client);
     } finally {
       await client.close();
       await server.close();
     }
   }
   return {
-    async handle(req, res) {
+    async readLocalWidget() {
+      const result = await withClient(undefined, true, (client) =>
+        client.readResource({ uri: WORKFLOW_RESOURCE_URI }),
+      );
+      const text = result.contents[0]?.text;
+      if (typeof text !== "string")
+        throw new Error("Expected the workflow widget HTML.");
+      return text;
+    },
+    async handle(req, res, local) {
       const owner = req.headers["x-daggler-fixture"];
       const origin = req.headers.origin;
       if (
@@ -101,11 +115,16 @@ export function createDraftBridge() {
         res.writeHead(400).end();
         return;
       }
-      if (!allowed.has(params?.name)) {
+      if (
+        !allowed.has(params?.name) &&
+        !(local && environmentTools.has(params?.name))
+      ) {
         res.writeHead(404).end();
         return;
       }
-      const result = await call(owner, params);
+      const result = await withClient(owner, local, (client) =>
+        client.callTool(params),
+      );
       res
         .writeHead(200, {
           "content-type": "application/json",

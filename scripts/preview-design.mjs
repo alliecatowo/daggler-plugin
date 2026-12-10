@@ -17,10 +17,11 @@ export function createDesignServer() {
   const drafts = createDraftBridge();
   const server = createServer(async (req, res) => {
     try {
-      const path = decodeURIComponent(
-        new URL(req.url, "http://localhost").pathname,
-      );
-      if (path === "/fixture/draft-tool") return await drafts.handle(req, res);
+      const url = new URL(req.url, "http://localhost");
+      const path = decodeURIComponent(url.pathname);
+      const local = url.searchParams.get("transport") === "stdio";
+      if (path === "/fixture/draft-tool")
+        return await drafts.handle(req, res, local);
       const file =
         path === "/widget"
           ? fileURLToPath(widget)
@@ -32,7 +33,10 @@ export function createDesignServer() {
         res.writeHead(404).end();
         return;
       }
-      const body = await readFile(file);
+      const body =
+        path === "/widget" && local
+          ? await drafts.readLocalWidget()
+          : await readFile(file);
       res
         .writeHead(200, {
           "content-type": mime[extname(file)] ?? "application/octet-stream",
