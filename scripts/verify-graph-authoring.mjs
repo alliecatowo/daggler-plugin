@@ -241,6 +241,47 @@ try {
       Math.abs(independent.y - (independentDrop.world.y - 45)) < 4,
     "Independent job should be centered at the drop",
   );
+  await page.goto(url + "/live/?scene=file");
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  await app.getByLabel("Inspect Typecheck job", { exact: true }).click();
+  const rows = app.locator(".inspector-step");
+  const rowNames = () =>
+    rows.locator(".inspector-step-label").allTextContents();
+  assert.deepEqual(await rowNames(), ["Checkout", "Install", "Check types"]);
+  const handle = rows.nth(2).locator(".step-drag-handle");
+  const target = rows.first();
+  await handle.dragTo(target, { targetPosition: { x: 15, y: 3 } });
+  await target.getByText("Check types", { exact: true }).waitFor();
+  assert.deepEqual(await rowNames(), ["Check types", "Checkout", "Install"]);
+  const down = app.getByRole("button", {
+    name: "Move step 1 down: Check types",
+  });
+  await down.press("Enter");
+  const moved = app.getByRole("button", {
+    name: "Move step 2 down: Check types",
+  });
+  await moved.waitFor();
+  assert.equal(
+    await moved.evaluate((el) => el === el.ownerDocument.activeElement),
+    true,
+  );
+  await app.getByRole("button", { name: "Remove step 2: Check types" }).click();
+  await rows.nth(1).getByText("Install", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Remove step 1: Checkout" }).click();
+  await rows.first().getByText("Install", { exact: true }).waitFor();
+  assert.deepEqual(await rowNames(), ["Install"]);
+  assert.equal(
+    await app.getByRole("button", { name: /Remove step/ }).count(),
+    0,
+  );
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  const stepSource = await app
+    .getByRole("textbox", { name: "Workflow YAML" })
+    .innerText();
+  assert.match(stepSource, /run: npm ci/);
+  assert.doesNotMatch(stepSource, /npm run typecheck|actions\/checkout@v7/);
+  assert.match(stepSource, /run: echo "Test"/);
+
   await page.goto(url + "/live/?scene=failure");
   await app.getByRole("button", { name: "Read failed step" }).click();
   await app.getByRole("button", { name: "Workflow at this commit" }).click();
@@ -321,7 +362,7 @@ try {
     "Test must remain readable at 320px with the inspector open",
   );
   console.log(
-    "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, YAML and immutable commit graphs.",
+    "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, step drag/keyboard/removal, YAML and immutable commit graphs.",
   );
 } finally {
   await browser.close();
