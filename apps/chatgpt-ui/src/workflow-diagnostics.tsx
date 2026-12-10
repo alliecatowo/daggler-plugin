@@ -4,7 +4,7 @@ import {
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { WorkflowDocument } from "./workflow-document";
 
 export function WorkflowDiff({
@@ -33,6 +33,43 @@ export function WorkflowDiff({
           {"\n"}
         </span>
       ))}
+    </pre>
+  );
+}
+
+export function WorkflowSource({
+  source,
+  anchor,
+}: {
+  source: string;
+  anchor: { line: number } | null;
+}) {
+  const target = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!anchor) return;
+    target.current?.focus({ preventScroll: true });
+    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [anchor, source]);
+
+  const line = anchor ? anchor.line - 1 : -1;
+  const lines = anchor ? source.split("\n") : [];
+  return (
+    <pre className="source-view" tabIndex={0} aria-label="Workflow YAML">
+      <code>
+        {line < 0 || line >= lines.length ? (
+          source
+        ) : (
+          <>
+            {line > 0 ? lines.slice(0, line).join("\n") + "\n" : ""}
+            <span ref={target} className="source-anchor" tabIndex={-1}>
+              {lines[line]}
+            </span>
+            {line < lines.length - 1
+              ? "\n" + lines.slice(line + 1).join("\n")
+              : ""}
+          </>
+        )}
+      </code>
     </pre>
   );
 }
@@ -128,9 +165,11 @@ function RepairDisclosure({
 export function WorkflowDiagnostics({
   document,
   apply,
+  onSourceLine,
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
+  onSourceLine: (line: number) => void;
 }) {
   const { diagnostics } = document.inspection;
   return (
@@ -140,35 +179,42 @@ export function WorkflowDiagnostics({
       </h2>
       {diagnostics.length ? (
         <ul>
-          {diagnostics.map((diagnostic, index) => (
-            <li key={`${document.revision}:${index}`}>
-              <strong data-severity={diagnostic.severity}>
-                {diagnostic.severity}
-              </strong>
-              <div className="diagnostic-content">
-                <div className="diagnostic-heading">
-                  <div>
-                    {diagnostic.message} <code>{diagnostic.code}</code>
-                    {diagnostic.line && (
-                      <small>
-                        Line {diagnostic.line}
-                        {diagnostic.column
-                          ? `, column ${diagnostic.column}`
-                          : ""}
-                      </small>
+          {diagnostics.map((diagnostic, index) => {
+            const line = diagnostic.line;
+            return (
+              <li key={`${document.revision}:${index}`}>
+                <strong data-severity={diagnostic.severity}>
+                  {diagnostic.severity}
+                </strong>
+                <div className="diagnostic-content">
+                  <div className="diagnostic-heading">
+                    <div>
+                      {diagnostic.message} <code>{diagnostic.code}</code>
+                      {line && (
+                        <button
+                          className="diagnostic-source-link"
+                          type="button"
+                          onClick={() => onSourceLine(line)}
+                        >
+                          YAML line {line}
+                          {diagnostic.column
+                            ? `, column ${diagnostic.column}`
+                            : ""}
+                        </button>
+                      )}
+                    </div>
+                    {diagnostic.repair && (
+                      <RepairDisclosure
+                        document={document}
+                        diagnostic={diagnostic}
+                        apply={apply}
+                      />
                     )}
                   </div>
-                  {diagnostic.repair && (
-                    <RepairDisclosure
-                      document={document}
-                      diagnostic={diagnostic}
-                      apply={apply}
-                    />
-                  )}
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <p>No diagnostics from static analysis.</p>
