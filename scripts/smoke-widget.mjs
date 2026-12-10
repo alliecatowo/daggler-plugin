@@ -3,7 +3,10 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { chromium } from "playwright-core";
-import { createWorkflowDiff } from "../packages/workflow/dist/index.js";
+import {
+  applyWorkflowEdit,
+  createWorkflowDiff,
+} from "../packages/workflow/dist/index.js";
 import { WORKFLOW_EXAMPLE } from "../packages/workflow/dist/example.js";
 
 const widget = await readFile(
@@ -56,6 +59,30 @@ const draftResults = draftSources.map((source, revision) => ({
   },
   _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
 }));
+const addJobCommand = {
+  type: "job.add",
+  jobId: "pending_job",
+  name: "Deferred build",
+  runsOn: "ubuntu-latest",
+  needs: ["build"],
+  steps: [{ type: "run", run: "echo submitted command" }],
+};
+const addJobEdit = applyWorkflowEdit(
+  { source: draftSources[2], revision: 2 },
+  { expectedRevision: 2, commands: [addJobCommand] },
+);
+assert.ok(addJobEdit.ok);
+const addedJobDraft = {
+  ...draftResults[2],
+  structuredContent: {
+    ...draftResults[2].structuredContent,
+    revision: addJobEdit.revision,
+  },
+  _meta: {
+    source: addJobEdit.source,
+    diff: createWorkflowDiff(draftBase, addJobEdit.source, example.path),
+  },
+};
 const scalarDraftInitial = {
   ...draftResults[0],
   _meta: { source: example.source, diff: "" },
@@ -193,6 +220,7 @@ const hostHtml = `<!doctype html>
     widget.location.reload();
   };
   const failDefault = query.has("failDefault");
+  const lostDefault = query.has("lostDefault");
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
@@ -268,6 +296,20 @@ const hostHtml = `<!doctype html>
       const args = params.arguments;
       if (args.draftId !== currentDraft.structuredContent.draftId) return;
       if (params.name === "get_workflow_draft") send({id, result: currentDraft});
+      if (params.name === "apply_workflow_edit" && args.commands[0].type === "job.add") {
+        window.completeAddJob = () => {
+          if (args.expectedRevision !== currentDraft.structuredContent.revision) {
+            send({id, result: {
+              isError: true,
+              content: [{type: "text", text: "The workflow changed before this edit. Refresh it and try again."}],
+              _meta: {code: "REVISION_CONFLICT"},
+            }});
+            return;
+          }
+          currentDraft = ${JSON.stringify(addedJobDraft)};
+          send({id, result: currentDraft});
+        };
+      }
       if (params.name === "apply_workflow_edit" &&
           args.commands[0].type === "yaml.setScalar" &&
           args.expectedRevision === currentDraft.structuredContent.revision) {
@@ -317,12 +359,17 @@ const hostHtml = `<!doctype html>
       const repositories = ["pipeline", "other"].map((name, index) => ({
         id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
         url: "https://github.com/Acme/" + name
-      }));
-      const defaultRepository = params.arguments.includeDefault
+      })).filter(({name}) => !lostDefault || name !== "pipeline");
+      const defaultRepository = params.arguments.includeDefault && !lostDefault
         ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
         : undefined;
       send({id, result: {
-        content: [], structuredContent: {kind: "github-repositories", repositories, defaultRepository}
+        content: [], structuredContent: {
+          kind: "github-repositories",
+          repositories,
+          defaultRepository,
+          ...(params.arguments.includeDefault && lostDefault && {defaultRepositoryUnavailable: true})
+        }
       }});
     }
     if (github && method === "tools/call" && params.name === "list_workflow_runs") {
@@ -600,12 +647,11 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&github&failDefault`);
   await browseGitHub.click();
-  await app
-    .getByRole("status")
-    .getByText(
+  const defaultUnavailable = app.getByRole("status").filter({
+    hasText:
       "Couldn’t open your default repository. Choose a connected repository.",
-    )
-    .waitFor();
+  });
+  await defaultUnavailable.waitFor();
   await chooseOther.click();
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [
@@ -613,6 +659,20 @@ try {
     openDefault,
     openOther,
   ]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&lostDefault`);
+  await browseGitHub.click();
+  await defaultUnavailable.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault]);
+  assert.equal(
+    await app
+      .getByRole("button", { name: "View runs for Acme/pipeline" })
+      .count(),
+    0,
+  );
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [requestDefault, openOther]);
 
   const exactRead = {
     name: "get_workflow_run",
@@ -693,7 +753,6 @@ try {
     assert.equal(await retryRead.count(), 0);
     assert.deepEqual(await githubToolCalls(), allowedCalls);
   }
-
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
   const exampleHeading = app.getByRole("heading", {
     name: "Pull request checks",
@@ -851,7 +910,10 @@ try {
     ),
     false,
   );
-  await raw.fill(savedYaml.replace("echo last step", "echo second save"));
+  await raw.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    savedYaml.replace("echo last step", "echo second save"),
+  );
   await page.evaluate(() => window.confirmFileSave());
   await app
     .getByRole("alert")
@@ -959,6 +1021,12 @@ try {
 
   const accept = draftReview.getByRole("button", { name: "Accept draft" });
   await page.evaluate(() => window.rejectNextDraftReview());
+  const warning = page.waitForEvent(
+    "console",
+    (message) =>
+      message.type() === "warning" &&
+      message.text().startsWith("Daggler draft review bridge rejected"),
+  );
   await accept.press("Enter");
   const bridgeError = app
     .getByRole("alert")
@@ -972,6 +1040,12 @@ try {
       )?.params._meta?.["daggler/reviewTrace"],
   );
   assert.match(traceId, /^[0-9a-f-]{36}$/);
+  const warningMessage = await warning;
+  assert.equal(warningMessage.args().length, 1);
+  assert.equal(
+    warningMessage.text(),
+    `Daggler draft review bridge rejected. Review reference ${traceId}. RPC code -32601.`,
+  );
   assert.ok((await bridgeError.innerText()).includes(traceId));
   assert.ok(
     !(await bridgeError.innerText()).includes("Internal host diagnostic"),
@@ -1011,11 +1085,98 @@ try {
     })),
   );
 
-  await page.goto(`${url}/?mode=fullscreen`);
-  await app.getByRole("group", { name: "Inspect Build job" }).click();
+  const openAddJobAfterBuild = async () => {
+    await app.getByRole("group", { name: "Inspect Build job" }).click();
+    await app
+      .getByRole("button", { name: "Add job after Build", exact: true })
+      .click();
+  };
+  await page.goto(`${url}/?mode=fullscreen&draft`);
+  await openAddJobAfterBuild();
+  const pendingForm = app.getByRole("complementary", { name: "Job details" });
+  const jobIdInput = pendingForm.getByLabel("Job ID");
+  const commandInput = pendingForm.getByRole("textbox", {
+    name: "Command",
+    exact: true,
+  });
+  const submitJob = pendingForm.getByRole("button", {
+    name: "Add job",
+    exact: true,
+  });
+  const pendingStatus = pendingForm
+    .getByRole("status")
+    .filter({ hasText: "Adding job…" });
+  await jobIdInput.fill(addJobCommand.jobId);
+  await pendingForm.getByLabel("Display name").fill(addJobCommand.name);
+  await commandInput.fill(addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  assert.equal(await commandInput.isDisabled(), true);
+  assert.equal(await jobIdInput.isDisabled(), true);
+  assert.equal(await pendingForm.getByLabel("Job template").isDisabled(), true);
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Add step", exact: true })
+      .isDisabled(),
+    true,
+  );
+  assert.equal(
+    await pendingForm
+      .getByRole("button", { name: "Cancel", exact: true })
+      .isDisabled(),
+    true,
+  );
+  await commandInput.evaluate((input) => input.focus());
+  await page.keyboard.type("do not save this");
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+
+  await page.evaluate(() => {
+    window.applyChatDraftEdit();
+    window.completeAddJob();
+    delete window.completeAddJob;
+  });
   await app
-    .getByRole("button", { name: "Add job after Build", exact: true })
+    .getByRole("alert")
+    .filter({
+      hasText:
+        "The workflow changed before this edit. Refresh it and try again.",
+    })
+    .waitFor();
+  assert.equal(await commandInput.isEnabled(), true);
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  assert.equal(await jobIdInput.inputValue(), addJobCommand.jobId);
+  await app
+    .getByRole("button", { name: "Refresh revision", exact: true })
     .click();
+  await app.getByText("Draft revision 2", { exact: false }).waitFor();
+  assert.equal(await commandInput.inputValue(), addJobCommand.steps[0].run);
+  await submitJob.press("Enter");
+  await pendingStatus.waitFor();
+  await page.waitForFunction(() => typeof window.completeAddJob === "function");
+  await page.evaluate(() => window.completeAddJob());
+  await app
+    .getByRole("group", { name: "Inspect Deferred build job", exact: true })
+    .waitFor();
+  const addJobRequests = await page.evaluate(() =>
+    window.requests
+      .filter(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "apply_workflow_edit",
+      )
+      .map(({ params }) => params.arguments),
+  );
+  assert.deepEqual(
+    addJobRequests.map(({ expectedRevision }) => expectedRevision),
+    [0, 2],
+  );
+  for (const { commands } of addJobRequests)
+    assert.deepEqual(commands, [addJobCommand]);
+  await yaml.click();
+  assert.equal(await yamlSource.textContent(), addedJobDraft._meta.source);
+
+  await page.goto(`${url}/?mode=fullscreen`);
+  await openAddJobAfterBuild();
   const templateForm = app.getByRole("complementary", { name: "Job details" });
   await templateForm.getByLabel("Job ID").fill("node_checks");
   await templateForm.getByLabel("Job template").selectOption("node-checks");
