@@ -55,7 +55,7 @@ depends = ["build"]
 run = "node scripts/pack-plugin.mjs"
 
 [tasks.check]
-description = "Run the same checks as GitHub Actions"
+description = "Build, typecheck, test and smoke the packaged plugin"
 depends = ["typecheck", "test", "format:check", "plugin:smoke"]
 
 [tasks."plugin:smoke"]
@@ -71,3 +71,7 @@ run = "pnpm exec playwright-core install --only-shell chromium"
 description = "Exercise the widget in Chromium against a simulated MCP Apps host"
 depends = ["build"]
 run = "node scripts/smoke-widget.mjs"
+
+[tasks.ci]
+description = "Run the full GitHub Actions check with a single shared build"
+depends = ["check", "browser:smoke"]
