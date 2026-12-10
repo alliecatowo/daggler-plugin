@@ -277,8 +277,17 @@
   color: var(--atlas-accent);
 }
 .graph .atlas-node-heading strong {
-  font: 650 20px/1.18 var(--font-sans, system-ui);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--font-weight-semibold) 20px/1.18 var(--font-sans, system-ui);
   letter-spacing: -0.025em;
+}
+@media (max-width: 340px) {
+  .graph[data-vertical="true"] .atlas-node-heading strong {
+    font-size: 22px;
+  }
 }
 .atlas-node-path {
   display: block;
@@ -301,6 +310,11 @@
   width: 12px;
   height: 12px;
   color: var(--atlas-muted);
+}
+.atlas-node-outline span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .job-tile .atlas-node-outline span,
 .atlas-node-outline small {
@@ -405,11 +419,7 @@
   margin: 2px;
 }
 @media (hover: none), (pointer: coarse) {
-  .atlas-outlet {
-    opacity: 1;
-  }
   .atlas-outlet .atlas-stem-action {
-    pointer-events: auto;
     min-width: 32px;
     min-height: 32px;
   }

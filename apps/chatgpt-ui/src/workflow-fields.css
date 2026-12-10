@@ -229,3 +229,22 @@
     max-width: 29%;
   }
 }
+.matrix-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 5px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.matrix-preview li {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 5px;
+  padding: 2px 5px;
+  color: var(--atlas-accent);
+  background: var(--atlas-tint);
+  font: 11px/1.25 var(--atlas-mono);
+}

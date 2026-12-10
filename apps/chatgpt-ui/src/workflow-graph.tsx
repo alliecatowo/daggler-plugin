@@ -137,7 +137,7 @@ function clientPoint(event: MouseEvent | TouchEvent) {
 
 const edgeTypes = { dependency: DependencyEdge };
 const nodeTypes = { job: JobTile };
-const fitOptions = { padding: 0.18, maxZoom: 1.15 };
+const fitOptions = { padding: 0.18, maxZoom: 1.1 };
 const edgeOptions = {
   type: "dependency",
   markerEnd: {
@@ -153,7 +153,14 @@ function GraphControls({ dragging }: { dragging: boolean }) {
   const height = useStore((state) => state.height);
   const lastSize = useRef({ width: 0, height: 0 });
   useEffect(() => {
-    if (!initialized || dragging || width < 2 || height < 2) return;
+    if (
+      !initialized ||
+      !flow.viewportInitialized ||
+      dragging ||
+      width < 2 ||
+      height < 2
+    )
+      return;
     if (width === lastSize.current.width && height === lastSize.current.height)
       return;
     // Hosts can mount the graph while its enclosing sheet is still collapsed.
@@ -547,8 +554,6 @@ export function WorkflowGraph({
         colorMode={theme}
         minZoom={0.05}
         maxZoom={2}
-        fitView
-        fitViewOptions={fitOptions}
         deleteKeyCode={null}
         nodesConnectable={Boolean(onConnect)}
         isValidConnection={({ source, target }) =>

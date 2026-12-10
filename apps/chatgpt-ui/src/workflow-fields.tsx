@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   applyWorkflowEdit,
   fieldBinding,
   fieldFragment,
   fieldScopes,
+  fieldValueError,
   readFieldValues,
   resolveFieldPath,
   valueAtPath,
@@ -75,6 +76,59 @@ function displayScalar(value: FieldScalar) {
   if (typeof value === "string" && typed(value) !== value)
     return JSON.stringify(value);
   return String(value);
+}
+
+function registryPasswordIsLiteral(value: unknown) {
+  return (
+    value !== undefined &&
+    !(
+      typeof value === "string" &&
+      /^\s*\$\{\{\s*secrets(?:\.[A-Za-z_][A-Za-z0-9_]*|\[['"][A-Za-z_][A-Za-z0-9_]*['"]\])\s*\}\}\s*$/.test(
+        value,
+      )
+    )
+  );
+}
+
+function hasLiteralRegistryPassword(model: Record<string, unknown>) {
+  const jobs = model.jobs;
+  if (!isMapValue(jobs)) return false;
+  return Object.values(jobs).some((job) => {
+    const services = valueAtPath(job, ["services"]);
+    const containers = [
+      valueAtPath(job, ["container"]),
+      ...(isMapValue(services) ? Object.values(services) : []),
+    ];
+    return containers.some((container) =>
+      registryPasswordIsLiteral(
+        valueAtPath(container, ["credentials", "password"]),
+      ),
+    );
+  });
+}
+
+function editableFormValue(spec: FieldSpec, value: FieldValue): FieldValue {
+  if (
+    typeof value === "string" &&
+    (spec.path === "on" || spec.path.endsWith(".needs"))
+  )
+    return [value];
+  return value;
+}
+
+function existingFieldIssue(spec: FieldSpec, existing: unknown) {
+  if (existing === undefined) return;
+  if (
+    spec.path.endsWith(".credentials.password") &&
+    registryPasswordIsLiteral(existing)
+  )
+    return "Replace the registry password with a GitHub secret reference in YAML.";
+  const parsed = workflowFieldValue.safeParse(existing);
+  if (
+    !parsed.success ||
+    fieldValueError(spec, editableFormValue(spec, parsed.data))
+  )
+    return "Edit this YAML value in the source editor.";
 }
 
 function MapControl({
@@ -318,7 +372,14 @@ function FieldControl({
         <label className="atlas-field-control">
           <span>{spec.label}</span>
           <input
-            type={spec.type === "integer" ? "number" : "text"}
+            type={
+              spec.path.endsWith(".credentials.password") &&
+              registryPasswordIsLiteral(value)
+                ? "password"
+                : spec.type === "integer"
+                  ? "number"
+                  : "text"
+            }
             min={spec.type === "integer" ? 1 : undefined}
             value={value === null ? "" : String(value)}
             onChange={(e) => {
@@ -344,6 +405,7 @@ function FieldDraft({
   document,
   onEdit,
   onSource,
+  renderPlacement,
 }: {
   spec: FieldSpec;
   target: FieldTarget;
@@ -351,21 +413,16 @@ function FieldDraft({
   document: WorkflowDocument;
   onEdit: Props["onEdit"];
   onSource: () => void;
+  renderPlacement: (matrix?: string[]) => ReactNode;
 }) {
   const path = resolveFieldPath(spec, target);
   const existing = valueAtPath(model, path);
   const initial = workflowFieldValue.safeParse(existing);
-  const initialValue = initial.success ? initial.data : spec.value;
-  function editableFormValue(value: FieldValue) {
-    if (
-      ["tokens", "multi", "typedList"].includes(spec.type) &&
-      typeof value === "string"
-    )
-      return [value];
-    return value;
-  }
+  const existingIssue = existingFieldIssue(spec, existing);
+  const initialValue =
+    initial.success && !existingIssue ? initial.data : spec.value;
   const [value, setValue] = useState<FieldValue>(() =>
-    editableFormValue(initialValue),
+    editableFormValue(spec, initialValue),
   );
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
@@ -377,9 +434,9 @@ function FieldDraft({
   useEffect(() => {
     if (!dirty && !pending && atRevision !== document.revision) {
       setAtRevision(document.revision);
-      setValue(editableFormValue(initialValue));
+      setValue(editableFormValue(spec, initialValue));
     }
-  }, [dirty, pending, atRevision, document.revision, initialValue]);
+  }, [dirty, pending, atRevision, document.revision, initialValue, spec]);
   const stale = dirty && atRevision !== document.revision;
   const command: WorkflowEditCommand = {
     type: "field.set",
@@ -387,19 +444,26 @@ function FieldDraft({
     ...target,
     value,
   };
+  const literalInput =
+    spec.path.endsWith(".credentials.password") &&
+    registryPasswordIsLiteral(value);
   const preview = useMemo(
     () =>
-      applyWorkflowEdit(
-        {
-          source: document.source,
-          revision: document.revision,
-          path: document.path ?? undefined,
-        },
-        {
-          expectedRevision: document.revision,
-          commands: [{ type: "field.set", field: spec.id, ...target, value }],
-        },
-      ),
+      existingIssue || literalInput
+        ? undefined
+        : applyWorkflowEdit(
+            {
+              source: document.source,
+              revision: document.revision,
+              path: document.path ?? undefined,
+            },
+            {
+              expectedRevision: document.revision,
+              commands: [
+                { type: "field.set", field: spec.id, ...target, value },
+              ],
+            },
+          ),
     [
       document.source,
       document.revision,
@@ -409,15 +473,20 @@ function FieldDraft({
       target.stepIndex,
       target.binding,
       value,
+      existingIssue,
+      literalInput,
     ],
   );
   const issue =
+    existingIssue ||
+    (literalInput &&
+      "Use a GitHub secret reference for the registry password.") ||
     error ||
     (stale
       ? "The workflow changed while this field was open."
-      : preview.ok
-        ? undefined
-        : preview.message);
+      : preview?.ok === false
+        ? preview.message
+        : undefined);
   const pathText = path
     .map((s, i) => (typeof s === "number" ? "[" + s + "]" : (i ? "." : "") + s))
     .join("");
@@ -425,7 +494,7 @@ function FieldDraft({
     .map((j) => j.id)
     .filter((id) => id !== target.jobId);
   async function apply() {
-    if (!onEdit || issue || !preview.ok || !preview.changed || pending) return;
+    if (!onEdit || issue || !preview?.ok || !preview.changed || pending) return;
     setPending(true);
     try {
       const failure = await onEdit(command);
@@ -438,69 +507,86 @@ function FieldDraft({
       setPending(false);
     }
   }
+  const axisPreview =
+    !existingIssue &&
+    spec.scope === "Matrix" &&
+    (spec.type === "typedList" || spec.type === "tokens") &&
+    Array.isArray(value)
+      ? value.map((v) => displayScalar(v as FieldScalar))
+      : undefined;
+  const hidesDiff = useMemo(() => hasLiteralRegistryPassword(model), [model]);
   return (
-    <FieldPanel
-      path={pathText}
-      title={spec.label}
-      hint={spec.hint}
-      actions={
-        <>
-          {onEdit && (
-            <Button
-              size="sm"
-              color="primary"
-              disabled={pending || !!issue || !preview.ok || !preview.changed}
-              onClick={() => void apply()}
-            >
-              {existing === undefined ? "Add field" : "Apply change"}
-            </Button>
-          )}
-          {stale && (
-            <button
-              type="button"
-              onClick={() => {
-                setDirty(false);
-                setError(undefined);
+    <>
+      {renderPlacement(axisPreview)}
+      <FieldPanel
+        path={pathText}
+        title={spec.label}
+        hint={spec.hint}
+        actions={
+          <>
+            {onEdit && !existingIssue && (
+              <Button
+                size="sm"
+                color="primary"
+                disabled={
+                  pending || !!issue || !preview?.ok || !preview.changed
+                }
+                onClick={() => void apply()}
+              >
+                {existing === undefined ? "Add field" : "Apply change"}
+              </Button>
+            )}
+            {stale && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDirty(false);
+                  setError(undefined);
+                  setReceipt(undefined);
+                }}
+              >
+                Reload field
+              </button>
+            )}
+            <button type="button" onClick={onSource}>
+              Open YAML
+            </button>
+          </>
+        }
+      >
+        {!existingIssue && (
+          <fieldset disabled={!onEdit || pending} className="field-input-set">
+            <FieldControl
+              key={atRevision}
+              spec={spec}
+              value={value}
+              options={spec.path.endsWith(".needs") ? otherJobs : spec.options}
+              change={(v, err) => {
+                setDirty(true);
+                setValue(v);
+                setError(err);
                 setReceipt(undefined);
               }}
-            >
-              Reload field
-            </button>
-          )}
-          <button type="button" onClick={onSource}>
-            Open YAML
-          </button>
-        </>
-      }
-    >
-      <fieldset disabled={!onEdit || pending} className="field-input-set">
-        <FieldControl
-          key={atRevision}
-          spec={spec}
-          value={value}
-          options={spec.path.endsWith(".needs") ? otherJobs : spec.options}
-          change={(v, err) => {
-            setDirty(true);
-            setValue(v);
-            setError(err);
-            setReceipt(undefined);
-          }}
-        />
-      </fieldset>
-      <YamlFragment source={fieldFragment(path, value)} />
-      {issue && (
-        <p className="field-issue" role="status">
-          {issue}
-        </p>
-      )}
-      {receipt && !issue && <p role="status">{receipt}</p>}
-      {preview.ok && preview.changed && (
-        <details className="field-diff">
-          <summary>Review diff</summary>
-          <pre>{preview.diff}</pre>
-        </details>
-      )}
-    </FieldPanel>
+            />
+          </fieldset>
+        )}
+        {!existingIssue && !literalInput && (
+          <YamlFragment source={fieldFragment(path, value)} />
+        )}
+        {issue && (
+          <p className="field-issue" role="status">
+            {issue}
+          </p>
+        )}
+        {receipt && !issue && <p role="status">{receipt}</p>}
+        {!hidesDiff && preview?.ok && preview.changed && (
+          <details className="field-diff">
+            <summary>Review diff</summary>
+            <pre>{preview.diff}</pre>
+          </details>
+        )}
+      </FieldPanel>
+    </>
   );
 }
 
@@ -563,6 +649,84 @@ export function WorkflowFields({
     (!ownsJob(spec) || !!job) &&
     (spec.scope !== "Step" || !!job?.steps.length) &&
     (!binding || /^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(binding));
+  function renderPlacement(matrix?: string[]) {
+    return (
+      <>
+        <div className="field-location" aria-label="Field placement">
+          <div className="location-node">
+            <strong>
+              {document.inspection.name ?? document.path ?? "Workflow"}
+            </strong>
+          </div>
+          {ownsJob(spec) && job && (
+            <>
+              <i />
+              <div className="location-node active">
+                <select
+                  aria-label="Target job"
+                  value={job.id}
+                  onChange={(e) => {
+                    onJob(e.currentTarget.value);
+                    setIndex(0);
+                  }}
+                >
+                  {eligible.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.name}
+                    </option>
+                  ))}
+                </select>
+                {matrix?.length ? (
+                  <ul
+                    className="matrix-preview"
+                    aria-label="Proposed matrix axis values"
+                  >
+                    {matrix.slice(0, 6).map((value, i) => (
+                      <li key={i} title={value}>
+                        {value}
+                      </li>
+                    ))}
+                    {matrix.length > 6 && <li>+{matrix.length - 6}</li>}
+                  </ul>
+                ) : null}
+              </div>
+            </>
+          )}
+          {spec.scope === "Step" && !!job?.steps.length && (
+            <>
+              <i />
+              <label className="location-node">
+                <select
+                  aria-label="Target step"
+                  value={stepIndex}
+                  onChange={(e) => setIndex(Number(e.currentTarget.value))}
+                >
+                  {job.steps.map((s, i) => (
+                    <option key={i} value={i}>
+                      {i + 1}. {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          )}
+        </div>
+        {fieldBinding(spec) && (
+          <label className="field-binding">
+            {spec.scope === "Services"
+              ? "Service"
+              : spec.scope === "Matrix"
+                ? "Axis"
+                : "Binding name"}
+            <input
+              value={binding || fieldBinding(spec)}
+              onChange={(e) => setBinding(e.currentTarget.value)}
+            />
+          </label>
+        )}
+      </>
+    );
+  }
   return (
     <section className="field-workspace" aria-label="Workflow field editor">
       <aside className="field-shelf">
@@ -604,65 +768,6 @@ export function WorkflowFields({
       <div className="field-detail">
         {results.length > 0 ? (
           <>
-            <div className="field-location" aria-label="Field placement">
-              <div className="location-node">
-                <strong>
-                  {document.inspection.name ?? document.path ?? "Workflow"}
-                </strong>
-              </div>
-              {ownsJob(spec) && job && (
-                <>
-                  <i />
-                  <label className="location-node active">
-                    <select
-                      aria-label="Target job"
-                      value={job.id}
-                      onChange={(e) => {
-                        onJob(e.currentTarget.value);
-                        setIndex(0);
-                      }}
-                    >
-                      {eligible.map((j) => (
-                        <option key={j.id} value={j.id}>
-                          {j.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
-              {spec.scope === "Step" && !!job?.steps.length && (
-                <>
-                  <i />
-                  <label className="location-node">
-                    <select
-                      aria-label="Target step"
-                      value={stepIndex}
-                      onChange={(e) => setIndex(Number(e.currentTarget.value))}
-                    >
-                      {job.steps.map((s, i) => (
-                        <option key={i} value={i}>
-                          {i + 1}. {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              )}
-            </div>
-            {fieldBinding(spec) && (
-              <label className="field-binding">
-                {spec.scope === "Services"
-                  ? "Service"
-                  : spec.scope === "Matrix"
-                    ? "Axis"
-                    : "Binding name"}
-                <input
-                  value={binding || fieldBinding(spec)}
-                  onChange={(e) => setBinding(e.currentTarget.value)}
-                />
-              </label>
-            )}
             {targetValid ? (
               <FieldDraft
                 key={JSON.stringify([spec.id, target])}
@@ -672,16 +777,20 @@ export function WorkflowFields({
                 document={document}
                 onEdit={onEdit}
                 onSource={onSource}
+                renderPlacement={renderPlacement}
               />
             ) : (
-              <p className="field-empty">
-                {binding
-                  ? "Enter a valid name."
-                  : spec.scope === "Workflow call"
-                    ? "This workflow has no reusable workflow call."
-                    : "Choose a job with an eligible step."}{" "}
-                <button onClick={onSource}>Open YAML</button>
-              </p>
+              <>
+                {renderPlacement()}
+                <p className="field-empty">
+                  {binding
+                    ? "Enter a valid name."
+                    : spec.scope === "Workflow call"
+                      ? "This workflow has no reusable workflow call."
+                      : "Choose a job with an eligible step."}{" "}
+                  <button onClick={onSource}>Open YAML</button>
+                </p>
+              </>
             )}
           </>
         ) : (

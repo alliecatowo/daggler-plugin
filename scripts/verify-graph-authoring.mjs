@@ -12,6 +12,41 @@ const edge = (app, from, to) =>
   app.getByLabel("Dependency from " + from + " to " + to, { exact: true });
 const opacity = (locator) =>
   locator.evaluate((element) => getComputedStyle(element).opacity);
+const zoomFactor = (graph) =>
+  graph
+    .locator(".react-flow__viewport")
+    .evaluate(
+      (viewport) =>
+        new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a,
+    );
+
+async function centeredGraph(graph) {
+  const centered = await graph.evaluate(async (el) => {
+    const deadline = performance.now() + 2000;
+    while (performance.now() < deadline) {
+      const canvas = el.getBoundingClientRect();
+      const cards = [...el.querySelectorAll(".atlas-job")].map((node) =>
+        node.getBoundingClientRect(),
+      );
+      if (cards.length === 3 && cards.every(({ width }) => width > 100)) {
+        const x =
+          Math.min(...cards.map(({ left }) => left)) +
+          Math.max(...cards.map(({ right }) => right));
+        const y =
+          Math.min(...cards.map(({ top }) => top)) +
+          Math.max(...cards.map(({ bottom }) => bottom));
+        if (
+          Math.abs(x - canvas.left - canvas.right) < 10 &&
+          Math.abs(y - canvas.top - canvas.bottom) < 10
+        )
+          return true;
+      }
+      await new Promise(requestAnimationFrame);
+    }
+    return false;
+  });
+  assert.ok(centered, "The visible canvas must center all three jobs");
+}
 try {
   const page = await browser.newPage({
     viewport: { width: 1160, height: 900 },
@@ -20,6 +55,20 @@ try {
   await page.goto(url + "/live/?scene=file");
   const app = page.frameLocator("iframe");
   await app.getByRole("button", { name: "Graph", exact: true }).click();
+  const initialGraph = app.locator(".graph");
+  await centeredGraph(initialGraph);
+  const initialZoom = await zoomFactor(initialGraph);
+  await app.getByRole("button", { name: "Zoom in", exact: true }).click();
+  const increasedZoom = await zoomFactor(initialGraph);
+  assert.ok(increasedZoom > initialZoom);
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  assert.equal(
+    await zoomFactor(initialGraph),
+    increasedZoom,
+    "Showing the same canvas should retain the user's zoom",
+  );
+  await app.getByRole("button", { name: "Fit graph", exact: true }).click();
   const build = app.getByLabel("Inspect Build job", { exact: true });
   const outlet = build.locator(".atlas-outlet");
   await build.hover();
@@ -212,6 +261,9 @@ try {
   await touchPage.goto(url + "/live/?scene=file");
   const touch = touchPage.frameLocator("iframe");
   await touch.getByRole("button", { name: "Graph", exact: true }).tap();
+  const touchBuild = touch.getByLabel("Inspect Build job", { exact: true });
+  assert.equal(await opacity(touchBuild.locator(".atlas-outlet")), "0");
+  await touchBuild.tap();
   const addAfter = touch.getByRole("button", { name: "Add job after Build" });
   await addAfter.waitFor();
   assert.equal(
@@ -252,8 +304,24 @@ try {
   await touch
     .getByRole("heading", { name: "Insert job between build and test" })
     .waitFor();
+  await touchPage.goto(url + "/live/?scene=file");
+  await touchPage.setViewportSize({ width: 320, height: 844 });
+  await touch.getByRole("button", { name: "Graph", exact: true }).tap();
+  await centeredGraph(touch.locator(".graph"));
+  const tinyTest = touch.getByLabel("Inspect Test job", { exact: true });
+  await tinyTest.tap();
+  await centeredGraph(touch.locator(".graph"));
+  const title = tinyTest.locator(".atlas-node-heading strong");
+  assert.equal(await title.innerText(), "Test");
+  const fontSize = await title.evaluate((el) =>
+    parseFloat(getComputedStyle(el).fontSize),
+  );
+  assert.ok(
+    fontSize * (await zoomFactor(touch.locator(".graph"))) >= 15,
+    "Test must remain readable at 320px with the inspector open",
+  );
   console.log(
-    "Verified tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, YAML and immutable commit graphs.",
+    "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, YAML and immutable commit graphs.",
   );
 } finally {
   await browser.close();
