@@ -1341,7 +1341,7 @@ export function WorkflowViewer() {
     ? contextualPrompt(document, github)
     : undefined;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     // SDK tooltips render through a portal outside the viewer surface.
     const root = window.document.documentElement;
     root.dataset.theme = theme;
@@ -1356,7 +1356,7 @@ export function WorkflowViewer() {
 
   if (state.kind === "cancelled")
     return (
-      <section className="viewer" data-theme={theme}>
+      <section className="viewer">
         <div className="viewer-message">
           <p>Workflow creation cancelled.</p>
           <NewWorkflow onCreate={createWorkflow} />
@@ -1373,7 +1373,6 @@ export function WorkflowViewer() {
     return (
       <InlineCard
         result={state}
-        theme={theme}
         openTool={openGitHubTool}
         openLink={openGitHubLink}
         onOpen={openWorkspace}
@@ -1383,11 +1382,7 @@ export function WorkflowViewer() {
   }
 
   return (
-    <main
-      className="viewer"
-      data-theme={theme}
-      data-fullscreen={nativeWorkspace}
-    >
+    <main className="viewer" data-fullscreen={nativeWorkspace}>
       <header className="viewer-header">
         <div className="workflow-identity">
           <div className="workflow-icon">
@@ -1636,6 +1631,7 @@ export function WorkflowViewer() {
           }}
           canChangeScope={nativeWorkspace}
           view={github}
+          logReturn={state.kind === "github" ? state.logReturn : undefined}
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />
