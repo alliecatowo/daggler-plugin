@@ -246,6 +246,7 @@ try {
       );
     }
   await verifyGallery(base);
+  await verifyPinRepair(base);
 } finally {
   await browser.close();
   server.close();
@@ -290,6 +291,64 @@ async function verifyGallery(base) {
       });
     console.log(
       "Passed component gallery navigation, real nested widgets and six-component sheet.",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
+async function verifyPinRepair(base) {
+  const page = await browser.newPage({
+    viewport: { width: 1160, height: 900 },
+  });
+  page.setDefaultTimeout(5000);
+  try {
+    await page.goto(base + "/live/?scene=file");
+    const app = page.frameLocator("iframe");
+    const editor = app.getByRole("textbox", { name: "Workflow YAML" });
+    const ref = "actions/checkout@v4.2.2";
+    const pinned = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683";
+    const source = [
+      "name: Pin fixture",
+      "on: push",
+      "permissions: {}",
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      `      - uses: '${ref}' # keep tag note`,
+    ].join("\n");
+    await editor.fill(source);
+    await app
+      .getByRole("button", {
+        name: "Fix SEC_MUTABLE_REF: pin " + ref + " to the reviewed commit",
+      })
+      .click();
+    await editor
+      .getByText(`uses: '${pinned}' # keep tag note`, { exact: false })
+      .waitFor();
+    await editor.press("ControlOrMeta+z");
+    await editor
+      .getByText(`uses: '${ref}' # keep tag note`, { exact: false })
+      .waitFor();
+    await app.getByRole("button", { name: "Lint", exact: true }).click();
+    const finding = app
+      .locator(".atlas-diagnostic")
+      .filter({ hasText: "SEC_MUTABLE_REF" });
+    await finding
+      .getByRole("button", { name: "Preview fix", exact: true })
+      .click();
+    assert.match(
+      await finding.getByLabel("Proposed YAML change").innerText(),
+      new RegExp(pinned),
+    );
+    await finding.getByRole("button", { name: "Apply to draft" }).click();
+    await app.getByRole("button", { name: "YAML", exact: true }).click();
+    await editor
+      .getByText(`uses: '${pinned}' # keep tag note`, { exact: false })
+      .waitFor();
+    console.log(
+      "Verified exact action pin, source Undo, review diff, and draft apply.",
     );
   } finally {
     await page.close();

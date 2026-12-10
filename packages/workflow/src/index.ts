@@ -1,6 +1,7 @@
 import {
   inspectActionRef,
   inspectJobExpressions,
+  inspectWorkflowPolicy,
   workflowInputNames,
   type Report,
 } from "./inspection-rules.ts";
@@ -338,6 +339,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
       });
     }
 
+    inspectWorkflowPolicy(workflow, definitions, trigger, report);
     const edges = collectEdges(definitions, report);
     if (!dependencyStages(jobs, edges)) {
       report("NEEDS_CYCLE", "The job dependencies contain a cycle.", ["jobs"]);

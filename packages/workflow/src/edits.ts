@@ -29,6 +29,8 @@ import {
 } from "./index.ts";
 
 import {
+  reviewedActionReleaseCommits,
+  workflowActionPinSchema,
   workflowDependencyRepairSchema,
   workflowJobIdSchema as jobId,
 } from "./schema.ts";
@@ -94,6 +96,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
   workflowDependencyRepairSchema,
+  workflowActionPinSchema,
   z.strictObject({ type: z.literal("job.remove"), jobId }),
   z.strictObject({
     type: z.literal("job.setRunner"),
@@ -818,6 +821,26 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
       return updateStepValue(source, job, command.index, "run", command.run);
     case "step.setUses":
       return updateStepValue(source, job, command.index, "uses", command.uses);
+    case "step.pinAction": {
+      const { node, value } = stepScalar(
+        editableStep(job, command.index),
+        "uses",
+      );
+      if (value !== command.ref)
+        throw new EditRejected(
+          "TARGET_NOT_FOUND",
+          "This action reference changed. Review the current uses field before pinning.",
+        );
+      const [start, end] = range(node);
+      const original = source.slice(start, end);
+      if (![value, `'${value}'`, `"${value}"`].includes(original))
+        return unsupported();
+      const pinned =
+        value.split("@", 1)[0] +
+        "@" +
+        reviewedActionReleaseCommits[command.ref];
+      return replace(source, start, end, original.replace(value, pinned));
+    }
     case "step.convert":
       return convertStep(source, job, command.index, command.replacement);
   }
@@ -1382,22 +1405,42 @@ export function applyWorkflowEdit(
   };
 }
 
-/** Preview one current dependency finding using the revisioned, source-only edit engine. */
+/** Preview a current diagnostic using the revisioned, source-only edit engine. */
 export function previewWorkflowRepair(
   snapshot: WorkflowSnapshot,
   diagnostic: WorkflowDiagnostic,
 ) {
   const command = diagnostic.repair;
+  if (!command) return;
   if (
-    !command ||
-    (diagnostic.code !== "NEEDS_SELF" && diagnostic.code !== "NEEDS_UNKNOWN")
+    command.type === "job.removeNeed" &&
+    diagnostic.code !== "NEEDS_SELF" &&
+    diagnostic.code !== "NEEDS_UNKNOWN"
+  )
+    return;
+  if (
+    command.type === "step.pinAction" &&
+    diagnostic.code !== "SEC_MUTABLE_REF"
   )
     return;
 
-  const matches = (candidate: WorkflowDiagnostic) =>
-    candidate.code === diagnostic.code &&
-    candidate.repair?.jobId === command.jobId &&
-    candidate.repair.need === command.need;
+  const matches = (candidate: WorkflowDiagnostic) => {
+    if (
+      candidate.code !== diagnostic.code ||
+      candidate.repair?.jobId !== command.jobId
+    )
+      return false;
+    if (command.type === "job.removeNeed")
+      return (
+        candidate.repair.type === command.type &&
+        candidate.repair.need === command.need
+      );
+    return (
+      candidate.repair.type === command.type &&
+      candidate.repair.index === command.index &&
+      candidate.repair.ref === command.ref
+    );
+  };
 
   if (!inspectWorkflow(snapshot.source).diagnostics.some(matches)) return;
   const preview = applyWorkflowEdit(snapshot, {

@@ -179,7 +179,9 @@ export function WorkflowYamlEditor({
     });
     view.focus();
     setFeedback(
-      `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
+      repair.command.type === "step.pinAction"
+        ? `Pinned ${repair.command.ref} to the reviewed commit.`
+        : `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
     );
   }
 
@@ -354,7 +356,11 @@ export function WorkflowYamlEditor({
                 variant="outline"
                 size="xs"
                 key={`${revision}:${currentIndex}`}
-                aria-label={`Fix ${issue.code}: remove ${repair.command.need} from ${repair.command.jobId}`}
+                aria-label={
+                  repair.command.type === "step.pinAction"
+                    ? `Fix ${issue.code}: pin ${repair.command.ref} to the reviewed commit`
+                    : `Fix ${issue.code}: remove ${repair.command.need} from ${repair.command.jobId}`
+                }
                 onClick={fixIssue}
               >
                 Fix

@@ -100,10 +100,16 @@ function RepairDisclosure({
         )}
         {preview && preview !== "unavailable" && (
           <>
-            <p>
-              Remove <code>{preview.command.need}</code> from the dependencies
-              of <code>{preview.command.jobId}</code>.
-            </p>
+            {preview.command.type === "step.pinAction" ? (
+              <p>
+                Pin <code>{preview.command.ref}</code> to the reviewed commit.
+              </p>
+            ) : (
+              <p>
+                Remove <code>{preview.command.need}</code> from the dependencies
+                of <code>{preview.command.jobId}</code>.
+              </p>
+            )}
             <WorkflowDiff
               diff={preview.diff}
               label="Proposed YAML change"
