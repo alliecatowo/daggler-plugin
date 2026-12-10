@@ -362,3 +362,119 @@ test("withholds a preview when the source-preserving engine cannot remove the se
     undefined,
   );
 });
+
+const convertTestStepToAction = {
+  type: "step.convert",
+  jobId: "test",
+  index: 0,
+  replacement: { type: "uses", uses: "sample/tool/sub-action@release/v2" },
+} as const;
+
+const convertTestStepToCommand = {
+  type: "step.convert",
+  jobId: "test",
+  index: 0,
+  replacement: { type: "run", run: "echo one\necho two" },
+} as const;
+
+test("converts a block command to an action while preserving the surrounding YAML, CRLF, and comments", () => {
+  const old = [
+    "    steps:",
+    "      - name: Verify source",
+    "        id: verify",
+    "        run: | # keep command guidance",
+    "          echo one",
+    "          echo two",
+    "        if: always()",
+    "        x-existing: { enabled: true } # keep custom key",
+    "      # keep adjacent note",
+    "      - run: echo next",
+  ].join("\n");
+  const next = old.replace(
+    "        run: | # keep command guidance\n          echo one\n          echo two",
+    "        uses: sample/tool/sub-action@release/v2 # keep command guidance",
+  );
+  const fixture = base.replace(
+    '    steps: [{run: "pnpm test"}] # preserve this format',
+    old,
+  );
+  const source = fixture.replaceAll("\n", "\r\n");
+  const result = edit([convertTestStepToAction], source);
+  assert.ok(result.ok);
+  assert.equal(result.revision, 4);
+  assert.equal(
+    result.source,
+    fixture.replace(old, next).replaceAll("\n", "\r\n"),
+  );
+  assert.deepEqual(
+    result.inspection.jobs[1]?.steps.map(({ kind }) => kind),
+    ["uses", "run"],
+  );
+  assert.equal(applyPatch(source, result.diff), result.source);
+});
+
+test("converts an action to a command in a flow step without reformatting it", () => {
+  const old =
+    '{"uses": actions/checkout@v4, id: fetch, env: {KEY: value}, x-option: 7}';
+  const next =
+    '{"run": "echo one\\necho two", id: fetch, env: {KEY: value}, x-option: 7}';
+  const source = base.replace('{run: "pnpm test"}', old);
+  const result = edit([convertTestStepToCommand], source);
+
+  assert.ok(result.ok);
+  assert.equal(result.source, source.replace(old, next));
+  assert.equal(
+    parseDocument(result.source).getIn(["jobs", "test", "steps", 0, "run"]),
+    "echo one\necho two",
+  );
+  assert.equal(result.inspection.jobs[1]?.steps[0]?.kind, "run");
+  assert.equal(applyPatch(source, result.diff), result.source);
+});
+
+test("blocks step conversions with incompatible fields, ambiguous syntax, or a stale revision", () => {
+  const sourceWithActionInputs = base.replace(
+    '{run: "pnpm test"}',
+    "{uses: actions/checkout@v4, with: {fetch-depth: 0}}",
+  );
+  const sourceWithShellOverrides = base.replace(
+    '{run: "pnpm test"}',
+    '{run: "pnpm test", shell: bash, working-directory: src}',
+  );
+  const sourceWithBothKinds = base.replace(
+    '{run: "pnpm test"}',
+    '{run: "pnpm test", uses: actions/checkout@v4}',
+  );
+  const withInputs = edit([convertTestStepToCommand], sourceWithActionInputs);
+  assert.ok(!withInputs.ok);
+  assert.equal(withInputs.code, "STEP_CONVERSION_CONFLICT");
+  assert.match(withInputs.message, /Remove "with".*before converting/);
+  assert.ok(!("source" in withInputs));
+
+  const withOverrides = edit(
+    [convertTestStepToAction],
+    sourceWithShellOverrides,
+  );
+  assert.ok(!withOverrides.ok);
+  assert.equal(withOverrides.code, "STEP_CONVERSION_CONFLICT");
+  assert.match(withOverrides.message, /Remove "shell" and "working-directory"/);
+  assert.ok(!("source" in withOverrides));
+
+  const ambiguous = edit([convertTestStepToAction], sourceWithBothKinds);
+  assert.ok(!ambiguous.ok && ambiguous.code === "STEP_CONVERSION_CONFLICT");
+  const alias = edit(
+    [convertTestStepToAction],
+    base
+      .replace("- run: |", "- run: &command |")
+      .replace('{run: "pnpm test"}', "{run: *command}"),
+  );
+  assert.ok(!alias.ok && alias.code === "UNSUPPORTED_TARGET");
+  const stale = edit([convertTestStepToAction], base, 2);
+  assert.ok(!stale.ok && stale.code === "REVISION_CONFLICT");
+  const badReference = edit([
+    {
+      ...convertTestStepToAction,
+      replacement: { type: "uses", uses: "missing-ref" },
+    },
+  ]);
+  assert.ok(!badReference.ok && badReference.code === "INVALID_COMMAND");
+});

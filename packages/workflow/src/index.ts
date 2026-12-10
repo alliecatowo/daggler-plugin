@@ -372,6 +372,7 @@ export {
   readWorkflowStep,
   workflowEditCommandSchema,
   workflowEditCommandsSchema,
+  workflowStepConversionSchema,
   type WorkflowEditCommand,
   type WorkflowEditResult,
   type WorkflowEditStep,

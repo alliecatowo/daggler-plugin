@@ -7,6 +7,7 @@ import {
   parseDocument,
   stringify,
   type Node,
+  type Scalar,
   type YAMLMap,
   type YAMLSeq,
 } from "yaml";
@@ -31,19 +32,33 @@ const nonEmpty = (max: number) =>
 
 const runnerLabel = nonEmpty(256).refine((value) => !/[\r\n]/.test(value));
 const actionReference = nonEmpty(512).refine((value) => !/\s/.test(value));
+const runCommand = nonEmpty(16_384);
+const stepIndex = z.number().int().nonnegative().max(10_000);
 const stepName = nonEmpty(256).optional();
 const actionInput = z.union([z.string().max(4096), z.number(), z.boolean()]);
 const stepSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("run"),
     name: stepName,
-    run: nonEmpty(16_384),
+    run: runCommand,
   }),
   z.strictObject({
     type: z.literal("uses"),
     name: stepName,
     uses: actionReference,
     with: z.record(z.string().min(1).max(100), actionInput).optional(),
+  }),
+]);
+
+export const workflowStepConversionSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("run"), run: runCommand }),
+  z.strictObject({
+    type: z.literal("uses"),
+    uses: actionReference.refine((value) =>
+      /^(?:\.\/[^\s]+|docker:\/\/[^\s]+|[\w.-]+\/[\w.-]+(?:\/[^@\s]+)?@[^@\s]+)$/.test(
+        value,
+      ),
+    ),
   }),
 ]);
 
@@ -67,14 +82,20 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("step.setRun"),
     jobId,
-    index: z.number().int().nonnegative().max(10_000),
-    run: nonEmpty(16_384),
+    index: stepIndex,
+    run: runCommand,
   }),
   z.strictObject({
     type: z.literal("step.setUses"),
     jobId,
-    index: z.number().int().nonnegative().max(10_000),
+    index: stepIndex,
     uses: actionReference,
+  }),
+  z.strictObject({
+    type: z.literal("step.convert"),
+    jobId,
+    index: stepIndex,
+    replacement: workflowStepConversionSchema,
   }),
 ]);
 
@@ -93,6 +114,7 @@ type EditCode =
   | "DUPLICATE_JOB"
   | "UNSUPPORTED_TARGET"
   | "INVALID_DEPENDENCY"
+  | "STEP_CONVERSION_CONFLICT"
   | "VALIDATION_FAILED";
 
 export type WorkflowEditResult =
@@ -457,10 +479,12 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       return updateStepValue(source, job, command.index, "run", command.run);
     case "step.setUses":
       return updateStepValue(source, job, command.index, "uses", command.uses);
+    case "step.convert":
+      return convertStep(source, job, command.index, command.replacement);
   }
 }
 
-function stepScalar(job: YAMLMap, index: number, field: "run" | "uses") {
+function editableStep(job: YAMLMap, index: number) {
   if (job.has("uses")) return unsupported();
   const steps = job.get("steps", true);
   if (!isSeq(steps)) return unsupported();
@@ -472,9 +496,13 @@ function stepScalar(job: YAMLMap, index: number, field: "run" | "uses") {
     );
   }
   const step = steps.items[index];
-  if (!isMap(step) || step.has(field === "run" ? "uses" : "run"))
-    return unsupported();
+  if (!isMap(step)) return unsupported();
   requireDirect(step);
+  return step;
+}
+
+function stepScalar(step: YAMLMap, field: "run" | "uses") {
+  if (step.has(field === "run" ? "uses" : "run")) return unsupported();
   const previous = step.get(field, true);
   if (!isScalar(previous) || typeof previous.value !== "string")
     return unsupported();
@@ -498,7 +526,7 @@ export function readWorkflowStep(
     requireDirect(root);
     requireDirect(jobs);
     requireDirect(job);
-    return stepScalar(job, index, field).value;
+    return stepScalar(editableStep(job, index), field).value;
   } catch (error) {
     if (!(error instanceof EditRejected)) throw error;
   }
@@ -511,8 +539,14 @@ function updateStepValue(
   field: "run" | "uses",
   value: string,
 ) {
-  const { node: previous, value: prior } = stepScalar(job, index, field);
-  if (value === prior) return source;
+  const { node: previous, value: prior } = stepScalar(
+    editableStep(job, index),
+    field,
+  );
+  return value === prior ? source : replaceStepValue(source, previous, value);
+}
+
+function replaceStepValue(source: string, previous: Scalar, value: string) {
   const [start, end] = range(previous);
   const token = previous.srcToken;
   let replacement = encode(value, true);
@@ -523,6 +557,54 @@ function updateStepValue(
       replacement += source[end - 2] === "\r" ? "\r\n" : "\n";
   }
   return replace(source, start, end, replacement);
+}
+
+function convertStep(
+  source: string,
+  job: YAMLMap,
+  index: number,
+  replacement: z.infer<typeof workflowStepConversionSchema>,
+) {
+  const step = editableStep(job, index);
+  const priorKind = replacement.type === "run" ? "uses" : "run";
+  if (step.has(replacement.type) || !step.has(priorKind)) {
+    throw new EditRejected(
+      "STEP_CONVERSION_CONFLICT",
+      `Conversion requires a single "${priorKind}" field. Review this step’s YAML and retry.`,
+    );
+  }
+  if (step.has("<<")) return unsupported();
+
+  const incompatible = (
+    replacement.type === "run" ? ["with"] : ["shell", "working-directory"]
+  ).filter((field) => step.has(field));
+  if (incompatible.length) {
+    const fields = incompatible.map((field) => `"${field}"`).join(" and ");
+    throw new EditRejected(
+      "STEP_CONVERSION_CONFLICT",
+      `Remove ${fields} from this step’s YAML before converting it to "${replacement.type}".`,
+    );
+  }
+
+  const { node } = stepScalar(step, priorKind);
+  const key = step.items.find(
+    ({ key }) => isScalar(key) && key.value === priorKind,
+  )?.key;
+  if (!isScalar(key)) return unsupported();
+  requireDirect(key);
+  const [start, end] = range(key);
+  const keyText = source.slice(start, end);
+  if (![priorKind, `'${priorKind}'`, `"${priorKind}"`].includes(keyText))
+    return unsupported();
+
+  const value = replacement.type === "run" ? replacement.run : replacement.uses;
+  const updated = replaceStepValue(source, node, value);
+  return replace(
+    updated,
+    start,
+    end,
+    keyText.replace(priorKind, replacement.type),
+  );
 }
 
 function validateDependency(jobs: YAMLMap, jobId: string, need: string) {
