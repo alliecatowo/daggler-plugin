@@ -833,7 +833,7 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {!github && !runAction && !publish && (
+          {openLocalFile && !github && !runAction && !publish && (
             <Button
               color="secondary"
               variant="outline"
@@ -851,17 +851,19 @@ export function WorkflowViewer() {
               iconOnly
             />
           )}
-          <input
-            ref={picker}
-            type="file"
-            hidden
-            accept=".yaml,.yml"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
-              if (file) void openLocalFile(file);
-            }}
-          />
+          {openLocalFile && (
+            <input
+              ref={picker}
+              type="file"
+              hidden
+              accept=".yaml,.yml"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) void openLocalFile(file);
+              }}
+            />
+          )}
         </div>
       </header>
 
