@@ -16,14 +16,15 @@ import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
 import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
-import { WorkflowSource } from "./workflow-source";
+import { WorkflowBlocks } from "./workflow-blocks";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
+import { WorkflowSource } from "./workflow-source";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
 
-type View = "graph" | "source" | "diff";
+type View = "graph" | "blocks" | "source" | "diff";
 type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
@@ -195,6 +196,15 @@ function WorkflowContent({
           </Button>
           <Button
             color="secondary"
+            variant={view === "blocks" ? "soft" : "ghost"}
+            size="sm"
+            aria-pressed={view === "blocks"}
+            onClick={() => setView("blocks")}
+          >
+            Blocks
+          </Button>
+          <Button
+            color="secondary"
             variant={view === "source" ? "soft" : "ghost"}
             size="sm"
             aria-pressed={view === "source"}
@@ -277,6 +287,13 @@ function WorkflowContent({
         <p className="edit-feedback" role="alert">
           {feedback}
         </p>
+      )}
+      {view === "blocks" && (
+        <WorkflowBlocks
+          source={document.source}
+          revision={document.revision}
+          onEdit={editable ? onEdit : undefined}
+        />
       )}
       {yamlEditable ? (
         <WorkflowYamlEditor
