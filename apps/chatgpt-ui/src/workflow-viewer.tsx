@@ -9,7 +9,7 @@ import {
   FolderOpen,
   ShieldCheck,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
@@ -25,6 +25,7 @@ import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
 type View = "graph" | "source" | "diff";
+type StepDirection = "up" | "down";
 
 type DocumentViewProps = {
   document: WorkflowDocument;
@@ -52,6 +53,13 @@ function WorkflowContent({
     null,
   );
   const [movingStep, setMovingStep] = useState(false);
+  const stepsList = useRef<HTMLOListElement>(null);
+  const moveFocus = useRef<{
+    jobId: string;
+    index: number;
+    direction: StepDirection;
+    trigger: HTMLButtonElement;
+  } | null>(null);
   const [editingStep, setEditingStep] = useState<number | null>(null);
   const [editingJob, setEditingJob] = useState(false);
   const [removalRevision, setRemovalRevision] = useState<number | null>(null);
@@ -84,6 +92,22 @@ function WorkflowContent({
     shareSelection(document, selectedJob?.id ?? null);
   }, [document, selectedJob?.id, shareSelection]);
 
+  useLayoutEffect(() => {
+    const target = moveFocus.current;
+    if (movingStep || !target) return;
+    moveFocus.current = null;
+    if (view !== "graph" || selectedJobId !== target.jobId) return;
+    const { activeElement, body } = target.trigger.ownerDocument;
+    if (activeElement !== target.trigger && activeElement !== body) return;
+    const row = stepsList.current?.children[target.index];
+    const button =
+      row?.querySelector<HTMLButtonElement>(
+        `button[data-step-move="${target.direction}"]:enabled`,
+      ) ??
+      row?.querySelector<HTMLButtonElement>("button[data-step-move]:enabled");
+    button?.focus({ preventScroll: true });
+  }, [movingStep, document.revision, selectedJobId, view]);
+
   function select(id: string | null) {
     setSelectedJobId(id);
     setAddingJob(null);
@@ -99,12 +123,23 @@ function WorkflowContent({
     return !failure;
   }
 
-  async function moveStep(jobId: string, from: number, to: number) {
-    if (movingStep) return;
-    setEditingStep(null);
+  async function moveStep(
+    jobId: string,
+    from: number,
+    direction: StepDirection,
+    trigger: HTMLButtonElement,
+  ) {
+    if (movingStep || editingStep !== null) return;
+    const to = from + (direction === "up" ? -1 : 1);
     setMovingStep(true);
     try {
-      await commit({ type: "step.move", jobId, from, to });
+      const moved = await commit({ type: "step.move", jobId, from, to });
+      moveFocus.current = {
+        jobId,
+        index: moved ? to : from,
+        direction,
+        trigger,
+      };
     } finally {
       setMovingStep(false);
     }
@@ -403,8 +438,11 @@ function WorkflowContent({
                     </div>
                   </dl>
                   <h3>Steps</h3>
+                  {editingStep !== null && selectedJob.steps.length > 1 && (
+                    <p>Save or cancel the step edit before reordering.</p>
+                  )}
                   {selectedJob.steps.length ? (
-                    <ol>
+                    <ol ref={stepsList}>
                       {selectedJob.steps.map((step, index) => {
                         const kind = step.kind;
                         const value =
@@ -427,13 +465,19 @@ function WorkflowContent({
                                     variant="ghost"
                                     size="xs"
                                     uniform
-                                    disabled={movingStep || index === 0}
+                                    disabled={
+                                      movingStep ||
+                                      editingStep !== null ||
+                                      index === 0
+                                    }
+                                    data-step-move="up"
                                     aria-label={`Move step ${index + 1} up: ${step.name}`}
-                                    onClick={() =>
+                                    onClick={(event) =>
                                       void moveStep(
                                         selectedJob.id,
                                         index,
-                                        index - 1,
+                                        "up",
+                                        event.currentTarget,
                                       )
                                     }
                                   >
@@ -446,14 +490,17 @@ function WorkflowContent({
                                     uniform
                                     disabled={
                                       movingStep ||
+                                      editingStep !== null ||
                                       index === selectedJob.steps.length - 1
                                     }
+                                    data-step-move="down"
                                     aria-label={`Move step ${index + 1} down: ${step.name}`}
-                                    onClick={() =>
+                                    onClick={(event) =>
                                       void moveStep(
                                         selectedJob.id,
                                         index,
-                                        index + 1,
+                                        "down",
+                                        event.currentTarget,
                                       )
                                     }
                                   >
@@ -468,6 +515,7 @@ function WorkflowContent({
                                   size="xs"
                                   aria-label={`Edit step ${index + 1}: ${step.name}`}
                                   aria-expanded={editingStep === index}
+                                  disabled={movingStep}
                                   onClick={() =>
                                     setEditingStep(
                                       editingStep === index ? null : index,
