@@ -1,0 +1,25 @@
+{
+  "name": "@daggler/mcp-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "dev": "node --watch src/http.ts",
+    "start": "node dist/http.js",
+    "stdio": "node dist/stdio.js",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@daggler/workflow": "workspace:*",
+    "@modelcontextprotocol/ext-apps": "1.7.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@openai/mcp-extensions": "0.2.1",
+    "zod": "4.4.3"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}

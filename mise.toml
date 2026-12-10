@@ -1,0 +1,64 @@
+[tools]
+node = "24.22.2"
+pnpm = "12.18.0"
+
+[tasks.bootstrap]
+description = "Install toolchain and locked dependencies, then build the plugin"
+run = ["mise install", "pnpm install --frozen-lockfile", "mise run build"]
+
+[tasks.install]
+description = "Install workspace dependencies from the lockfile"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.dev]
+description = "Run the browser preview, widget build watcher, and local MCP server"
+depends = ["build"]
+run = """pnpm exec concurrently --kill-others --names ui,widget,mcp \
+  'pnpm --filter @daggler/chatgpt-ui dev' \
+  'pnpm --filter @daggler/chatgpt-ui build --watch' \
+  'pnpm --filter @daggler/mcp-server dev'"""
+
+[tasks."dev:ui"]
+description = "Run the standalone browser preview"
+run = "pnpm --filter @daggler/chatgpt-ui dev"
+
+[tasks."dev:mcp"]
+description = "Build and run local Streamable HTTP MCP"
+depends = ["build"]
+run = "pnpm --filter @daggler/mcp-server dev"
+
+[tasks.build]
+description = "Build packages and both apps"
+run = "pnpm -r build"
+
+[tasks.typecheck]
+description = "Typecheck workspace packages"
+depends = ["build"]
+run = "pnpm -r check"
+
+[tasks.test]
+description = "Run workspace tests"
+depends = ["build"]
+run = "pnpm -r test"
+
+[tasks.format]
+description = "Format tracked source and project files"
+run = "pnpm exec prettier --write ."
+
+[tasks."format:check"]
+description = "Check source formatting"
+run = "pnpm exec prettier --check ."
+
+[tasks."plugin:pack"]
+description = "Build a standalone local OpenAI plugin directory and ZIP"
+depends = ["build"]
+run = "node scripts/pack-plugin.mjs"
+
+[tasks.check]
+description = "Run the same checks as GitHub Actions"
+depends = ["typecheck", "test", "format:check", "plugin:smoke"]
+
+[tasks."plugin:smoke"]
+description = "Connect through stdio and exercise the standalone plugin package"
+depends = ["plugin:pack"]
+run = "node scripts/smoke-plugin.mjs"

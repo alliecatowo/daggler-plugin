@@ -1,0 +1,24 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "daggler",
+  "version": "0.1.0",
+  "description": "Explore GitHub Actions jobs and dependencies and inspect workflow YAML.",
+  "author": {
+    "name": "Allie and Skye"
+  },
+  "repository": "https://github.com/alliecatowo/daggler-plugin",
+  "extensions": {
+    "com.openai": {
+      "onboardingSkill": "./skills/setup/SKILL.md",
+      "interface": {
+        "displayName": "Daggler",
+        "shortDescription": "Explore GitHub Actions",
+        "longDescription": "Inspect a GitHub Actions workflow and explore its job dependency graph.",
+        "developerName": "Allie and Skye",
+        "category": "Developer Tools",
+        "capabilities": ["Interactive"],
+        "defaultPrompt": "Open the example workflow in Daggler."
+      }
+    }
+  }
+}

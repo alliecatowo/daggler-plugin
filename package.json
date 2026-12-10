@@ -1,0 +1,16 @@
+{
+  "name": "daggler-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "concurrently": "10.1.0",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.2"
+  }
+}

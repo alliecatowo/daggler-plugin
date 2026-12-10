@@ -1,2 +1,53 @@
-# daggler-plugin
-2026 hackathon project for openai plugin
+# Daggler
+
+Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. The bootstrap ships a read-only workflow graph, a labeled example, and static YAML diagnostics. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
+
+[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
+
+## Start developing
+
+Install [mise](https://mise.jdx.dev/getting-started.html), then run:
+
+```sh
+git clone https://github.com/alliecatowo/daggler-plugin.git
+cd daggler-plugin
+mise trust
+mise run bootstrap
+mise run dev
+```
+
+Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview uses the same labeled example as the MCP tool. The dev task rebuilds the embedded widget on changes. Reopen the widget in the MCP host to load the updated HTML.
+
+| Task                                   | Use                                                     |
+| -------------------------------------- | ------------------------------------------------------- |
+| `mise run dev:ui`                      | Work on the graph and inspector in the browser          |
+| `mise run dev:mcp`                     | Run MCP over Streamable HTTP                            |
+| `mise run typecheck` / `mise run test` | Check types or run tests                                |
+| `mise run format`                      | Format source                                           |
+| `mise run check`                       | Run the full pull request check locally                 |
+| `mise run plugin:pack`                 | Build the local plugin directory and `dist/daggler.zip` |
+
+The packing task uses Node 24 and the system `zip` command.
+
+## Open the plugin
+
+Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open the example workflow in Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files.
+
+To test the HTTP endpoint independently before using a host, run:
+
+```sh
+mise exec -- pnpm dlx @modelcontextprotocol/inspector@2.18.0
+```
+
+Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_example_workflow`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
+
+## Collaborate
+
+Branch from `main`, keep PRs focused, and run `mise run check` before opening a PR. CI runs the same task.
+
+- `apps/chatgpt-ui` owns the graph, inspector and native host bridge.
+- `apps/mcp-server` owns tool registration and MCP transports.
+- `packages/workflow` owns shared static inspection and the example. It is a new implementation. The original Daggler informed the job dependency model and mise task layout.
+- `plugin.json`, `mcp.json` and `skills/setup` define local plugin packaging and onboarding.
+
+The first slice is static and read-only. GitHub OAuth, actual runs and logs, signed events, and workflow editing are follow-on work tracked in the canonical spec.

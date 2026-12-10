@@ -1,0 +1,371 @@
+import { LineCounter, isNode, parseDocument } from "yaml";
+
+export { WORKFLOW_EXAMPLE } from "./example.ts";
+
+export type WorkflowDiagnostic = {
+  code: string;
+  severity: "error" | "warning";
+  message: string;
+  line?: number;
+  column?: number;
+};
+
+export type WorkflowStep = {
+  name: string;
+  kind: "run" | "uses" | "unknown";
+};
+
+export type WorkflowJob = {
+  id: string;
+  name: string;
+  runsOn: string | null;
+  steps: WorkflowStep[];
+};
+
+export type WorkflowEdge = { source: string; target: string };
+
+export type WorkflowInspection = {
+  kind: "workflow" | "invalid" | "unsupported";
+  evidence: "static";
+  name: string | null;
+  jobs: WorkflowJob[];
+  edges: WorkflowEdge[];
+  diagnostics: WorkflowDiagnostic[];
+};
+
+export const MAX_WORKFLOW_SOURCE_LENGTH = 256 * 1024;
+
+type Mapping = Map<unknown, unknown>;
+type Report = (
+  code: string,
+  message: string,
+  path: (string | number)[],
+  severity?: WorkflowDiagnostic["severity"],
+) => void;
+
+const YAML_MESSAGES: Record<string, string> = {
+  BAD_INDENT: "Check the indentation at this location.",
+  DUPLICATE_KEY: "This YAML mapping contains a duplicate key.",
+  MISSING_CHAR: "YAML is missing a required delimiter.",
+  MULTIPLE_DOCS: "A workflow must contain a single YAML document.",
+  TAG_RESOLVE_FAILED: "This YAML tag is unsupported.",
+  UNEXPECTED_TOKEN: "YAML contains an unexpected token.",
+};
+
+function isMapping(value: unknown): value is Mapping {
+  return value instanceof Map;
+}
+
+function nonEmptyText(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value : undefined;
+}
+
+function emptyInspection(
+  kind: "invalid" | "unsupported",
+  diagnostics: WorkflowDiagnostic[],
+): WorkflowInspection {
+  return {
+    kind,
+    evidence: "static",
+    name: null,
+    jobs: [],
+    edges: [],
+    diagnostics,
+  };
+}
+
+function inspectSteps(
+  value: unknown,
+  jobId: string,
+  report: Report,
+): WorkflowStep[] {
+  const stepsPath = ["jobs", jobId, "steps"];
+  if (!Array.isArray(value) || value.length === 0) {
+    report(
+      "JOB_STEPS",
+      "A runner job requires a non-empty steps list.",
+      stepsPath,
+    );
+    return [];
+  }
+
+  return value.map((step: unknown, index) => {
+    const path = [...stepsPath, index];
+    const fallbackName = `Step ${index + 1}`;
+    if (!isMapping(step)) {
+      report("STEP_MAPPING", "A step must be a YAML mapping.", path);
+      return { name: fallbackName, kind: "unknown" };
+    }
+
+    const name =
+      nonEmptyText(step.get("name")) ??
+      nonEmptyText(step.get("id")) ??
+      fallbackName;
+    const hasRun = step.has("run");
+    const hasUses = step.has("uses");
+    if (!hasUses && hasRun && nonEmptyText(step.get("run")))
+      return { name, kind: "run" };
+    if (!hasRun && hasUses && nonEmptyText(step.get("uses")))
+      return { name, kind: "uses" };
+    if (hasRun || hasUses) {
+      report(
+        "STEP_ACTION",
+        "Supply one non-empty run command or uses reference.",
+        path,
+      );
+    } else {
+      report(
+        "STEP_UNRECOGNIZED",
+        "This step has no run command or uses reference.",
+        path,
+        "warning",
+      );
+    }
+    return { name, kind: "unknown" };
+  });
+}
+
+function describeRunner(value: unknown): string | null {
+  const label = nonEmptyText(value);
+  if (label) return label;
+
+  if (Array.isArray(value) && value.length > 0 && value.every(nonEmptyText)) {
+    return value.join(", ");
+  }
+
+  if (isMapping(value)) {
+    const group = nonEmptyText(value.get("group"));
+    const labels = value.get("labels");
+    if (
+      Array.isArray(labels) &&
+      labels.length > 0 &&
+      labels.every(nonEmptyText)
+    ) {
+      return [group, ...labels].filter(Boolean).join(", ");
+    }
+    return [group, nonEmptyText(labels)].filter(Boolean).join(", ") || null;
+  }
+
+  return null;
+}
+
+function collectEdges(
+  definitions: Map<string, Mapping>,
+  report: Report,
+): WorkflowEdge[] {
+  const edges: WorkflowEdge[] = [];
+
+  for (const [target, job] of definitions) {
+    if (!job.has("needs")) continue;
+    const needs = job.get("needs");
+    const prerequisites = Array.isArray(needs) ? needs : [needs];
+    const seen = new Set<string>();
+    for (const [index, value] of prerequisites.entries()) {
+      const path: (string | number)[] = ["jobs", target, "needs"];
+      if (Array.isArray(needs)) path.push(index);
+
+      const source = nonEmptyText(value);
+      if (!source) {
+        report(
+          "NEEDS_FORMAT",
+          "Each dependency must be a non-empty job ID.",
+          path,
+        );
+      } else if (source === target) {
+        report("NEEDS_SELF", `Job "${target}" cannot depend on itself.`, path);
+      } else if (!definitions.has(source)) {
+        report(
+          "NEEDS_UNKNOWN",
+          `Job "${target}" references an unknown prerequisite.`,
+          path,
+        );
+      } else if (!seen.has(source)) {
+        seen.add(source);
+        edges.push({ source, target });
+      }
+    }
+  }
+
+  return edges;
+}
+
+function hasDependencyCycle(
+  jobs: WorkflowJob[],
+  edges: WorkflowEdge[],
+): boolean {
+  const remaining = new Map(jobs.map(({ id }) => [id, 0]));
+  const dependents = new Map(jobs.map(({ id }) => [id, [] as string[]]));
+  for (const { source, target } of edges) {
+    remaining.set(target, remaining.get(target)! + 1);
+    dependents.get(source)!.push(target);
+  }
+
+  const ready = jobs
+    .filter(({ id }) => remaining.get(id) === 0)
+    .map(({ id }) => id);
+  for (const id of ready) {
+    for (const target of dependents.get(id)!) {
+      const count = remaining.get(target)! - 1;
+      remaining.set(target, count);
+      if (count === 0) ready.push(target);
+    }
+  }
+
+  return ready.length < jobs.length;
+}
+
+/** Inspect workflow structure without evaluating expressions or running commands. */
+export function inspectWorkflow(source: string): WorkflowInspection {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) {
+    return emptyInspection("invalid", [
+      {
+        code: "SOURCE_LIMIT",
+        severity: "error",
+        message: `Workflow source is limited to ${MAX_WORKFLOW_SOURCE_LENGTH} characters.`,
+      },
+    ]);
+  }
+
+  const lineCounter = new LineCounter();
+  const diagnostics: WorkflowDiagnostic[] = [];
+  try {
+    const document = parseDocument(source, {
+      lineCounter,
+      prettyErrors: false,
+      schema: "core",
+    });
+    for (const issue of [...document.errors, ...document.warnings]) {
+      const position = lineCounter.linePos(issue.pos[0]);
+      diagnostics.push({
+        code: `YAML_${issue.code}`,
+        message:
+          YAML_MESSAGES[issue.code] ??
+          "Check the YAML syntax at this location.",
+        severity: issue.name === "YAMLParseError" ? "error" : "warning",
+        line: position.line,
+        column: position.col,
+      });
+    }
+    if (document.errors.length) return emptyInspection("invalid", diagnostics);
+
+    const report: Report = (code, message, path, severity = "error") => {
+      const node = document.getIn(path, true);
+      const position =
+        isNode(node) && node.range
+          ? lineCounter.linePos(node.range[0])
+          : undefined;
+      diagnostics.push({
+        code,
+        message,
+        severity,
+        ...(position && { line: position.line, column: position.col }),
+      });
+    };
+
+    const workflow: unknown = document.toJS({
+      mapAsMap: true,
+      maxAliasCount: 32,
+    });
+    if (
+      !isMapping(workflow) ||
+      (!workflow.has("on") && !isMapping(workflow.get("jobs")))
+    ) {
+      report(
+        "WORKFLOW_UNRECOGNIZED",
+        "This YAML does not have a GitHub Actions workflow structure.",
+        [],
+        "warning",
+      );
+      return emptyInspection("unsupported", diagnostics);
+    }
+
+    const trigger = workflow.get("on");
+    const validTrigger =
+      nonEmptyText(trigger) ||
+      (isMapping(trigger) && trigger.size > 0) ||
+      (Array.isArray(trigger) &&
+        trigger.length > 0 &&
+        trigger.every(nonEmptyText));
+    if (!validTrigger)
+      report(
+        "WORKFLOW_TRIGGER",
+        "Define at least one workflow trigger in on.",
+        ["on"],
+      );
+
+    const rawJobs = workflow.get("jobs");
+    if (!isMapping(rawJobs) || rawJobs.size === 0) {
+      report("WORKFLOW_JOBS", "Define at least one job in a jobs mapping.", [
+        "jobs",
+      ]);
+      return emptyInspection("invalid", diagnostics);
+    }
+
+    const definitions = new Map<string, Mapping>();
+    const jobs: WorkflowJob[] = [];
+    for (const [id, job] of rawJobs) {
+      if (typeof id !== "string" || !/^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(id)) {
+        report(
+          "JOB_ID",
+          "Job IDs must start with a letter or underscore and contain only letters, digits, hyphens or underscores.",
+          ["jobs"],
+        );
+        continue;
+      }
+      const path = ["jobs", id];
+      if (!isMapping(job)) {
+        report("JOB_MAPPING", `Job "${id}" must be a YAML mapping.`, path);
+        continue;
+      }
+
+      const runsOn = describeRunner(job.get("runs-on"));
+      const callsWorkflow = nonEmptyText(job.get("uses"));
+      if (callsWorkflow && (job.has("runs-on") || job.has("steps"))) {
+        report(
+          "JOB_REUSABLE",
+          "A reusable workflow call cannot declare runners or steps.",
+          path,
+        );
+      } else if (!callsWorkflow && !runsOn) {
+        report(
+          "JOB_RUNNER",
+          "Specify a runner in runs-on or call a reusable workflow with uses.",
+          [...path, "runs-on"],
+        );
+      }
+
+      definitions.set(id, job);
+      jobs.push({
+        id,
+        name: nonEmptyText(job.get("name")) ?? id,
+        runsOn,
+        steps: callsWorkflow ? [] : inspectSteps(job.get("steps"), id, report),
+      });
+    }
+
+    const edges = collectEdges(definitions, report);
+    if (hasDependencyCycle(jobs, edges)) {
+      report("NEEDS_CYCLE", "The job dependencies contain a cycle.", ["jobs"]);
+    }
+
+    return {
+      kind: "workflow",
+      evidence: "static",
+      name: nonEmptyText(workflow.get("name")) ?? null,
+      jobs,
+      edges,
+      diagnostics,
+    };
+  } catch (error) {
+    if (!(error instanceof ReferenceError || error instanceof RangeError))
+      throw error;
+    return emptyInspection("invalid", [
+      {
+        code: "YAML_STRUCTURE",
+        severity: "error",
+        message:
+          "The YAML contains unresolved aliases or is too deeply nested to inspect.",
+      },
+    ]);
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "daggler-dev",
+  "interface": {
+    "displayName": "Daggler Development"
+  },
+  "plugins": [
+    {
+      "name": "daggler",
+      "source": {
+        "source": "local",
+        "path": "./dist/daggler"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
