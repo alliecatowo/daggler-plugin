@@ -8,11 +8,19 @@ import {
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import express from "express";
+import {
+  parseSandboxRunAllowlist,
+  type SandboxRunPolicy,
+} from "../run-actions/policy.ts";
 import { createGitHubOAuth } from "./github-oauth.ts";
-import { DAGGLER_CI_READ_SCOPE, DagglerOAuthProvider } from "./provider.ts";
+import { DagglerOAuthProvider } from "./provider.ts";
 import { AuthStore, type RepositoryPreference } from "./storage.ts";
 
-export { DAGGLER_CI_READ_SCOPE, type GitHubIdentity } from "./provider.ts";
+export {
+  DAGGLER_CI_READ_SCOPE,
+  DAGGLER_CI_RUN_SCOPE,
+  type GitHubIdentity,
+} from "./provider.ts";
 
 const githubCallback = "/oauth/github/callback";
 const defaultRedirect = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -61,6 +69,7 @@ export function createDagglerAuth({
   databasePath,
   encryptionKey,
   redirectUris = [],
+  sandboxRunAllowlist = [],
   proxyHops = 0,
   request,
 }: {
@@ -70,6 +79,7 @@ export function createDagglerAuth({
   databasePath: string;
   encryptionKey: Buffer;
   redirectUris?: readonly string[];
+  sandboxRunAllowlist?: readonly SandboxRunPolicy[];
   proxyHops?: number;
   request?: typeof fetch;
 }) {
@@ -100,13 +110,14 @@ export function createDagglerAuth({
     issuer,
     resource,
     new Set([defaultRedirect, ...redirectUris.map(validateRedirect)]),
+    sandboxRunAllowlist,
   );
   const options = {
     provider,
     issuerUrl: issuer,
     resourceServerUrl: resource,
     resourceName: "Daggler",
-    scopesSupported: [DAGGLER_CI_READ_SCOPE],
+    scopesSupported: [...provider.scopesSupported],
   };
   const metadata = {
     ...createOAuthMetadata(options),
@@ -170,6 +181,9 @@ export function createDagglerAuth({
     },
     githubIdentity(auth: AuthInfo | undefined) {
       return provider.githubIdentity(auth);
+    },
+    githubRunIdentity(auth: AuthInfo | undefined) {
+      return provider.githubRunIdentity(auth);
     },
     githubSubscriptionGrant(auth: AuthInfo | undefined) {
       return provider.githubSubscriptionGrant(auth);
@@ -239,5 +253,8 @@ export function createDagglerAuthFromEnv(
       .map((redirect) => redirect.trim())
       .filter(Boolean),
     proxyHops: Number(env.DAGGLER_TRUST_PROXY_HOPS ?? "0"),
+    sandboxRunAllowlist: parseSandboxRunAllowlist(
+      env.DAGGLER_SANDBOX_RUN_ACTIONS,
+    ),
   });
 }

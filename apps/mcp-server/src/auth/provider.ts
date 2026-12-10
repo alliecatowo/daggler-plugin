@@ -18,16 +18,20 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import type { SandboxRunPolicy } from "../run-actions/policy.ts";
 import type { GitHubOAuth } from "./github-oauth.ts";
 import {
   AuthStore,
   digest,
   now,
   opaque,
+  type GrantReference,
   type LinkedAccount,
+  type ScopedGrant,
 } from "./storage.ts";
 
 export const DAGGLER_CI_READ_SCOPE = "ci:read";
+export const DAGGLER_CI_RUN_SCOPE = "ci:run";
 const accessLifetime = 30 * 60;
 const connectionLifetime = 30 * 24 * 60 * 60;
 const pendingLifetime = 10 * 60;
@@ -37,13 +41,20 @@ const formSchema = z.object({
   action: z.enum(["connect", "cancel"]),
 });
 
-type GrantReference = { clientId: string; connectionId: string };
 export type GitHubIdentity = Pick<
   LinkedAccount,
   "userId" | "login" | "accessToken"
 >;
 
-const consentPage = (state: string) => `<!doctype html>
+const sandboxConsent = `<section aria-labelledby="sandbox-heading">
+  <h2 id="sandbox-heading">Approved sandbox runs</h2>
+  <p>Allow this connection to request reruns or dispatches for server-approved sandbox
+  repositories, workflows, refs, and reviewed commits. Daggler checks your GitHub access,
+  limits dispatch inputs to configured choices, and shows the exact target for your
+  separate approval before contacting GitHub.</p>
+</section>`;
+
+const consentPage = (state: string, scopes: string[]) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -57,7 +68,8 @@ button + button { margin-left: .5rem }
 </style>
 <main>
 <h1>Connect GitHub to Daggler</h1>
-<p>Allow this connection to read workflows, runs, and job logs from repositories you can access through the Daggler GitHub App.</p>
+${scopes.includes(DAGGLER_CI_READ_SCOPE) ? "<p>Allow this connection to read workflows, runs, and job logs from repositories you can access through the Daggler GitHub App.</p>" : ""}
+${scopes.includes(DAGGLER_CI_RUN_SCOPE) ? sandboxConsent : ""}
 <form method="post" action="/oauth/consent">
 <input name="state" type="hidden" value="${state}">
 <button name="action" value="connect" type="submit">Continue to GitHub</button>
@@ -77,6 +89,8 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   private readonly issuer: URL;
   private readonly resource: URL;
   private readonly validRedirects: ReadonlySet<string>;
+  private readonly sandboxPolicyFingerprint: string | undefined;
+  readonly scopesSupported: readonly string[];
 
   constructor(
     store: AuthStore,
@@ -84,12 +98,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     issuer: URL,
     resource: URL,
     validRedirects: ReadonlySet<string>,
+    sandboxRunAllowlist: readonly SandboxRunPolicy[],
   ) {
     this.store = store;
     this.github = github;
     this.issuer = issuer;
     this.resource = resource;
     this.validRedirects = validRedirects;
+    this.sandboxPolicyFingerprint = sandboxRunAllowlist.length
+      ? digest(JSON.stringify(sandboxRunAllowlist))
+      : undefined;
+    this.scopesSupported = this.sandboxPolicyFingerprint
+      ? [DAGGLER_CI_READ_SCOPE, DAGGLER_CI_RUN_SCOPE]
+      : [DAGGLER_CI_READ_SCOPE];
   }
 
   readonly clientsStore = {
@@ -112,9 +133,12 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
           "Register a public PKCE client with an approved redirect URI.",
         );
       }
-      if (request.scope && request.scope !== DAGGLER_CI_READ_SCOPE) {
+      const scopes = [
+        ...new Set(request.scope?.split(" ") ?? [DAGGLER_CI_READ_SCOPE]),
+      ];
+      if (!scopes.every((scope) => this.scopesSupported.includes(scope))) {
         throw new InvalidClientMetadataError(
-          "This client must request ci:read.",
+          "Register only for the Daggler scopes advertised by this server.",
         );
       }
       const client = {
@@ -124,7 +148,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         token_endpoint_auth_method: "none" as const,
         response_types: ["code"],
         grant_types: ["authorization_code", "refresh_token"],
-        scope: DAGGLER_CI_READ_SCOPE,
+        scope: scopes.join(" "),
       };
       this.store.set(
         "client",
@@ -135,6 +159,21 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       return client;
     },
   };
+
+  private effectiveScopes(grant: ScopedGrant): string[] {
+    // Older persisted grants preceded sandbox actions and authorized read only.
+    return (grant.scopes ?? [DAGGLER_CI_READ_SCOPE]).filter(
+      (scope) =>
+        scope === DAGGLER_CI_READ_SCOPE ||
+        (scope === DAGGLER_CI_RUN_SCOPE &&
+          this.sandboxPolicyFingerprint !== undefined &&
+          grant.sandboxPolicyFingerprint === this.sandboxPolicyFingerprint),
+    );
+  }
+
+  private matchesScopeConsent(grant: ScopedGrant) {
+    return this.effectiveScopes(grant).length === (grant.scopes?.length ?? 1);
+  }
 
   private matchesResource(resource: URL | undefined) {
     return this.resource.href === resource?.href;
@@ -190,8 +229,22 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         "An approved redirect URI and S256 PKCE challenge are required.",
       );
     }
-    if (params.scopes?.some((scope) => scope !== DAGGLER_CI_READ_SCOPE)) {
-      throw new InvalidScopeError("Daggler supports ci:read.");
+    const scopes = params.scopes?.length
+      ? [...new Set(params.scopes)]
+      : [DAGGLER_CI_READ_SCOPE];
+    const registeredScopes = client.scope?.split(" ") ?? [
+      DAGGLER_CI_READ_SCOPE,
+    ];
+    if (
+      !scopes.every(
+        (scope) =>
+          this.scopesSupported.includes(scope) &&
+          registeredScopes.includes(scope),
+      )
+    ) {
+      throw new InvalidScopeError(
+        "Request only scopes registered for this client and enabled by Daggler.",
+      );
     }
     const state = opaque();
     const browser = opaque();
@@ -204,6 +257,10 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         clientState: params.state,
         codeChallenge: params.codeChallenge,
         browserHash: digest(browser),
+        scopes,
+        sandboxPolicyFingerprint: scopes.includes(DAGGLER_CI_RUN_SCOPE)
+          ? this.sandboxPolicyFingerprint
+          : undefined,
       },
       now() + pendingLifetime,
     );
@@ -218,7 +275,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       )
       .set("Referrer-Policy", "no-referrer")
       .type("html")
-      .send(consentPage(state));
+      .send(consentPage(state, scopes));
   }
 
   private returnToClient(
@@ -246,6 +303,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     if (
       !pending ||
       pending.upstreamVerifier ||
+      !this.matchesScopeConsent(pending) ||
       !this.browserMatches(state, pending.browserHash, request)
     ) {
       res
@@ -296,6 +354,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     if (
       !state ||
       !pending?.upstreamVerifier ||
+      !this.matchesScopeConsent(pending) ||
       !this.browserMatches(state, pending.browserHash, request)
     ) {
       res
@@ -330,6 +389,8 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
             redirectUri: pending.redirectUri,
             codeChallenge: pending.codeChallenge,
             connectionId,
+            scopes: pending.scopes,
+            sandboxPolicyFingerprint: pending.sandboxPolicyFingerprint,
           },
           now() + 60,
         );
@@ -353,15 +414,21 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     return grant.codeChallenge;
   }
 
-  private issue(grant: GrantReference): OAuthTokens {
+  private issue(grant: GrantReference, scopes: string[]): OAuthTokens {
+    const issuedGrant = { ...grant, scopes };
     const accessToken = opaque();
     const refreshToken = opaque();
     const timestamp = now();
-    this.store.set("access", accessToken, grant, timestamp + accessLifetime);
+    this.store.set(
+      "access",
+      accessToken,
+      issuedGrant,
+      timestamp + accessLifetime,
+    );
     this.store.set(
       "refresh",
       refreshToken,
-      grant,
+      issuedGrant,
       timestamp + connectionLifetime,
     );
     return {
@@ -369,7 +436,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       token_type: "Bearer",
       expires_in: accessLifetime,
       refresh_token: refreshToken,
-      scope: DAGGLER_CI_READ_SCOPE,
+      scope: scopes.join(" "),
     };
   }
 
@@ -387,14 +454,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         !this.matchesResource(resource) ||
         grant.clientId !== client.client_id ||
         grant.redirectUri !== redirectUri ||
+        !this.matchesScopeConsent(grant) ||
         !this.store.get("connection", grant.connectionId)
       )
         throw new InvalidGrantError("Invalid authorization code or resource.");
       this.store.delete("code", code);
-      return this.issue({
-        clientId: grant.clientId,
-        connectionId: grant.connectionId,
-      });
+      return this.issue(
+        {
+          clientId: grant.clientId,
+          connectionId: grant.connectionId,
+          sandboxPolicyFingerprint: grant.sandboxPolicyFingerprint,
+        },
+        this.effectiveScopes(grant),
+      );
     });
   }
 
@@ -406,9 +478,6 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   ) {
     if (resource && !this.matchesResource(resource))
       throw new InvalidGrantError("Invalid resource.");
-    if (scopes?.some((scope) => scope !== DAGGLER_CI_READ_SCOPE)) {
-      throw new InvalidScopeError("Daggler supports ci:read.");
-    }
     const fresh = this.store.transact(() => {
       const used = this.store.get("usedRefresh", token);
       if (used?.clientId === client.client_id) {
@@ -422,9 +491,20 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         !this.store.get("connection", grant.connectionId)
       )
         return undefined;
+      const currentlyGranted = this.effectiveScopes(grant);
+      const requested = scopes ? [...new Set(scopes)] : currentlyGranted;
+      if (!currentlyGranted.length) return undefined;
+      if (
+        !requested.length ||
+        !requested.every((scope) => currentlyGranted.includes(scope))
+      ) {
+        throw new InvalidScopeError(
+          "A refresh cannot add scopes. Start a new authorization flow.",
+        );
+      }
       this.store.delete("refresh", token);
       this.store.set("usedRefresh", token, grant, now() + connectionLifetime);
-      return this.issue(grant);
+      return this.issue(grant, requested);
     });
     if (!fresh) throw new InvalidGrantError("Invalid refresh token.");
     return fresh;
@@ -434,7 +514,12 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     const grant = base64url32.test(token)
       ? this.store.get("access", token)
       : undefined;
-    if (!grant || !this.store.get("connection", grant.connectionId)) {
+    const scopes = grant ? this.effectiveScopes(grant) : [];
+    if (
+      !grant ||
+      !scopes.length ||
+      !this.store.get("connection", grant.connectionId)
+    ) {
       throw new InvalidTokenError(
         "The Daggler access token is invalid or expired.",
       );
@@ -442,7 +527,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     return {
       token,
       clientId: grant.clientId,
-      scopes: [DAGGLER_CI_READ_SCOPE],
+      scopes,
       resource: this.resource,
     };
   }
@@ -470,16 +555,26 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     return (await this.githubSubscriptionGrant(auth))?.identity;
   }
 
-  async githubSubscriptionGrant(
+  async githubRunIdentity(
     auth: AuthInfo | undefined,
-  ): Promise<{ id: string; identity: GitHubIdentity } | undefined> {
-    if (
-      !auth?.scopes.includes(DAGGLER_CI_READ_SCOPE) ||
-      !this.matchesResource(auth.resource)
-    )
+  ): Promise<GitHubIdentity | undefined> {
+    return (await this.identityForScope(auth, DAGGLER_CI_RUN_SCOPE))?.identity;
+  }
+
+  githubSubscriptionGrant(auth: AuthInfo | undefined) {
+    return this.identityForScope(auth, DAGGLER_CI_READ_SCOPE);
+  }
+
+  private async identityForScope(auth: AuthInfo | undefined, scope: string) {
+    if (!auth?.scopes.includes(scope) || !this.matchesResource(auth.resource))
       return;
     const grant = this.store.get("access", auth.token);
-    if (!grant || grant.clientId !== auth.clientId) return;
+    if (
+      !grant ||
+      grant.clientId !== auth.clientId ||
+      !this.effectiveScopes(grant).includes(scope)
+    )
+      return;
     const id = grant.connectionId;
     const identity = await this.githubIdentityForGrant(id);
     return identity && { id, identity };

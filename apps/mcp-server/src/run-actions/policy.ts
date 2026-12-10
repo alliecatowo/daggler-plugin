@@ -1,0 +1,91 @@
+import {
+  githubId,
+  repositoryInput,
+  runActionInputKey,
+  runActionInputValue,
+  runActionRefName,
+  runActionReviewedSha,
+  type DispatchInputs,
+} from "@daggler/ci-contracts";
+import { z } from "zod";
+
+const sandboxPolicySchema = repositoryInput
+  .strict()
+  .extend({
+    repositoryId: githubId,
+    workflowId: githubId,
+    ref: runActionRefName,
+    headSha: runActionReviewedSha,
+    rerun: z.literal(true).optional(),
+    dispatch: z
+      .strictObject({
+        inputs: z
+          .record(
+            runActionInputKey,
+            z.array(runActionInputValue).min(1).max(10),
+          )
+          .refine(
+            (inputs) => Object.keys(inputs).length <= 25,
+            "GitHub dispatch supports up to 25 inputs.",
+          ),
+      })
+      .optional(),
+  })
+  .refine(
+    (policy) => Boolean(policy.rerun || policy.dispatch),
+    "Enable dispatch or rerun explicitly.",
+  );
+
+export type SandboxRunPolicy = z.infer<typeof sandboxPolicySchema>;
+
+export function parseSandboxRunAllowlist(
+  raw: string | undefined,
+): SandboxRunPolicy[] {
+  if (!raw) return [];
+  try {
+    const policies = z
+      .array(sandboxPolicySchema)
+      .max(10)
+      .parse(JSON.parse(raw));
+    const keys = policies.map(({ owner, repo, workflowId, ref }) =>
+      JSON.stringify([
+        owner.toLowerCase(),
+        repo.toLowerCase(),
+        workflowId,
+        ref,
+      ]),
+    );
+    if (new Set(keys).size !== keys.length)
+      throw new Error("Duplicate sandbox targets.");
+    return policies;
+  } catch {
+    throw new Error(
+      "DAGGLER_SANDBOX_RUN_ACTIONS must describe distinct exact GitHub sandbox repository, workflow and ref targets.",
+    );
+  }
+}
+
+export function canonicalInputs(
+  policy: SandboxRunPolicy,
+  inputs: DispatchInputs,
+) {
+  const allowed = policy.dispatch?.inputs;
+  if (
+    !allowed ||
+    Object.keys(allowed).length !== Object.keys(inputs).length ||
+    Object.entries(allowed).some(
+      ([key, choices]) =>
+        !Object.hasOwn(inputs, key) || !choices.includes(inputs[key]!),
+    )
+  ) {
+    throw new Error(
+      "Provide every approved workflow input with one of its configured sandbox values.",
+    );
+  }
+
+  return Object.fromEntries(
+    Object.keys(inputs)
+      .sort()
+      .map((key) => [key, inputs[key]]),
+  );
+}
