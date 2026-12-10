@@ -18,6 +18,9 @@ run = """pnpm exec concurrently --kill-others --names ui,widget,mcp \
   'pnpm --filter @daggler/chatgpt-ui build --watch' \
   'pnpm --filter @daggler/mcp-server dev'"""
 
+[tasks.dev.env]
+DAGGLER_DEV_PREVIEW_PORT = "5173"
+
 [tasks."dev:ui"]
 description = "Run the standalone browser preview"
 run = "pnpm --filter @daggler/chatgpt-ui dev"
