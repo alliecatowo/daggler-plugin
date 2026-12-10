@@ -4,6 +4,7 @@ import {
   readFieldValues,
   readWorkflowStep,
   valueAtPath,
+  workflowSelectedJobSourceRanges,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
@@ -63,7 +64,11 @@ import {
   type WorkflowEnvironment,
   type WorkflowTool,
 } from "./workflow-lint";
-import { WorkflowYamlEditor } from "./workflow-yaml-editor";
+import {
+  WorkflowYamlEditor,
+  type YamlEditorActions,
+} from "./workflow-yaml-editor";
+import type { SourceAnchor } from "./workflow-source-anchor";
 
 type View =
   | "graph"
@@ -154,7 +159,13 @@ function WorkflowContent({
   const reviewRemoval = removalRevision === document.revision;
   const [removingJob, setRemovingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
-  const [anchor, setAnchor] = useState<{ line: number } | null>(null);
+  const [sourceTarget, setSourceTarget] = useState<{
+    revision: number;
+    anchor: SourceAnchor;
+  }>();
+  const anchor =
+    sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
+  const yamlActions = useRef<YamlEditorActions>(null);
   const [reviewing, setReviewing] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
@@ -172,7 +183,7 @@ function WorkflowContent({
     document,
     environment,
     callWorkflowTool,
-    view === "source" && kind !== "unsupported",
+    kind !== "unsupported",
   );
   const diagnostics = lint.report?.result
     ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
@@ -185,6 +196,17 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const selectedSource = useMemo(
+    () =>
+      view === "graph" && selectedJobId
+        ? workflowSelectedJobSourceRanges(document.source, selectedJobId)
+        : undefined,
+    [document.source, selectedJobId, view],
+  );
+  function openSourceAt(anchor: SourceAnchor) {
+    setSourceTarget({ revision: document.revision, anchor });
+    setView("source");
+  }
   const showActionSteps =
     view === "graph" && selectedJob?.steps.some(({ kind }) => kind === "uses");
   const actionFields = useMemo(
@@ -431,7 +453,7 @@ function WorkflowContent({
             size="sm"
             aria-pressed={view === "source"}
             onClick={() => {
-              setAnchor(null);
+              setSourceTarget(undefined);
               setView("source");
             }}
           >
@@ -612,52 +634,7 @@ function WorkflowContent({
           </div>
         </section>
       )}
-      {view === "validate" && (
-        <>
-          <ValidationSummary document={diagnosed} />
-          {environment && (
-            <section className="lint-engine" aria-label="actionlint">
-              <div>
-                <strong>
-                  actionlint
-                  {environment.actionlint.version
-                    ? " " + environment.actionlint.version
-                    : ""}
-                </strong>
-                <p role="status">
-                  {lint.pending
-                    ? "Checking this revision…"
-                    : (lint.report?.message ??
-                      (lint.report?.result
-                        ? "Checked revision " +
-                          document.revision +
-                          " · " +
-                          lint.report.result.diagnostics.length +
-                          " findings"
-                        : environment.actionlint.available
-                          ? environment.transport === "http"
-                            ? "Check this YAML on the connected server."
-                            : "Check this YAML locally."
-                          : environment.transport === "stdio"
-                            ? "Install with mise install actionlint@1.7.12."
-                            : "Unavailable on this server."))}
-                </p>
-              </div>
-              {environment.actionlint.available && (
-                <Button
-                  size="sm"
-                  color="secondary"
-                  variant="outline"
-                  disabled={lint.pending}
-                  onClick={lint.run}
-                >
-                  Run actionlint
-                </Button>
-              )}
-            </section>
-          )}
-        </>
-      )}
+      {view === "validate" && <ValidationSummary document={diagnosed} />}
       {view === "cloud" && dispatch && cloudOrigin && (
         <section className="workflow-check" aria-label="Cloud run">
           <h2>Run on GitHub</h2>
@@ -728,14 +705,7 @@ function WorkflowContent({
           path={document.path}
           source={document.source}
           diagnostics={diagnostics}
-          engineStatus={
-            lint.pending
-              ? "Checking with actionlint…"
-              : (lint.report?.message ??
-                (lint.report?.result
-                  ? "actionlint " + lint.report.result.version
-                  : undefined))
-          }
+          actions={yamlActions}
           revision={document.revision}
           visible={view === "source"}
           anchor={anchor}
@@ -969,6 +939,16 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      {selectedSource && (
+                        <Button
+                          size="xs"
+                          color="secondary"
+                          variant="ghost"
+                          onClick={() => openSourceAt(selectedSource.job)}
+                        >
+                          View job YAML
+                        </Button>
+                      )}
                       <Button
                         size="xs"
                         color="secondary"
@@ -996,6 +976,7 @@ function WorkflowContent({
                       <ol ref={stepsList} {...stepOrder.list}>
                         {selectedJob.steps.map((step, index) => {
                           const kind = step.kind;
+                          const sourceSpan = selectedSource?.steps[index];
                           const action =
                             kind === "uses"
                               ? valueAtPath(actionFields, [
@@ -1007,6 +988,22 @@ function WorkflowContent({
                               : undefined;
                           const actionRef = valueAtPath(action, ["uses"]);
                           const inputs = valueAtPath(action, ["with"]);
+                          const advisories =
+                            kind === "uses" && sourceSpan
+                              ? diagnostics.filter(
+                                  ({ code, line, column }) =>
+                                    /^ACT[0-9]+$/.test(code) &&
+                                    line !== undefined &&
+                                    line >= sourceSpan.line &&
+                                    line <= sourceSpan.endLine &&
+                                    (line !== sourceSpan.line ||
+                                      !column ||
+                                      column >= sourceSpan.column) &&
+                                    (line !== sourceSpan.endLine ||
+                                      !column ||
+                                      column < sourceSpan.endColumn),
+                                )
+                              : [];
                           const inputCount =
                             inputs &&
                             typeof inputs === "object" &&
@@ -1063,6 +1060,19 @@ function WorkflowContent({
                                     </div>
                                   )}
                                 </div>
+                                {sourceSpan && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    color="secondary"
+                                    variant="ghost"
+                                    uniform
+                                    aria-label={`View YAML for step ${index + 1}: ${step.name}`}
+                                    onClick={() => openSourceAt(sourceSpan)}
+                                  >
+                                    <Code aria-hidden="true" />
+                                  </Button>
+                                )}
                                 {editable && selectedJob.steps.length > 1 && (
                                   <div className="edit-actions">
                                     <Button
@@ -1165,6 +1175,23 @@ function WorkflowContent({
                                   <code>{kind}</code>
                                 )}
                               </div>
+                              {advisories.map(
+                                (
+                                  { code, severity, message, line, column },
+                                  advisoryIndex,
+                                ) => (
+                                  <button
+                                    className="diagnostic-source-link inspector-action-advisory"
+                                    type="button"
+                                    key={`${code}:${advisoryIndex}`}
+                                    onClick={() =>
+                                      line && openSourceAt({ line, column })
+                                    }
+                                  >
+                                    <span>{severity}</span> · {message}
+                                  </button>
+                                ),
+                              )}
                               {editable &&
                                 editingStep === index &&
                                 kind !== "unknown" &&
@@ -1293,24 +1320,33 @@ function WorkflowContent({
         )}
       </div>
 
-      {view !== "fields" &&
-        (view !== "source" || !yamlEditable) &&
-        (diagnostics.length > 0 || view === "validate") && (
-          <WorkflowDiagnostics
-            document={diagnosed}
-            onSourceLine={(line) => {
-              setAnchor({ line });
-              setView("source");
-            }}
-            apply={async (command, expectedRevision) => {
-              if (document.revision !== expectedRevision) {
-                setFeedback("The workflow changed. Open the fix again.");
-                return;
-              }
-              if (await commit(command)) setView("diff");
-            }}
-          />
-        )}
+      <WorkflowDiagnostics
+        document={diagnosed}
+        reveal={view === "validate"}
+        runRemote={lint.runRemote}
+        lintPending={lint.pending}
+        engineStatus={
+          lint.pending
+            ? "Checking with actionlint…"
+            : (lint.report?.message ??
+              (lint.report?.result
+                ? "actionlint " + lint.report.result.version
+                : undefined))
+        }
+        onSourceLine={openSourceAt}
+        apply={async (repair) => {
+          if (snapshot) return;
+          if (document.revision !== repair.revision) {
+            setFeedback("The workflow changed. Open the fix again.");
+            return;
+          }
+          if (view === "source" && yamlEditable && yamlActions.current) {
+            yamlActions.current.applyRepair(repair);
+          } else if (await commit(repair.command)) {
+            setView("diff");
+          }
+        }}
+      />
     </>
   );
 }

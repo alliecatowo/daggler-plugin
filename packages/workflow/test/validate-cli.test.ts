@@ -42,16 +42,20 @@ test("prints a path and line diagnostic without changing the file or printing it
   }
 });
 
-test("accepts piped UTF-8 YAML and reports static warnings without failing", () => {
+test("accepts piped UTF-8 YAML and reports warnings and advisories without failing", () => {
   const source = workflow
     .replace("    needs: missing\n", "")
-    .replace("run: echo local-only-marker", "name: Résumé");
+    .replace(
+      "run: echo local-only-marker",
+      "name: Résumé\n      - uses: actions/setup-node@v4\n      - run: npm ci",
+    );
   const result = run(["-"], source);
   assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^stdin:7:\d+: info ACT001 /m);
   assert.match(result.stdout, /^stdin:6:\d+: warning STEP_UNRECOGNIZED /m);
   assert.match(
     result.stdout,
-    /Static inspection: workflow, 0 error\(s\), 1 warning\(s\)\./,
+    /Static inspection: workflow, 0 error\(s\), 2 warning\(s\), 1 advisory item\(s\)\./,
   );
 });
 

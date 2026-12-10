@@ -36,8 +36,9 @@ function count(value: number, singular: string, plural = `${singular}s`) {
 function summarizeWorkflow(document: WorkflowDocument): CardSummary {
   const { jobs, diagnostics, kind } = document.inspection;
   const errors = diagnostics.filter(({ severity }) => severity === "error");
-  const first = errors[0] ?? diagnostics[0];
-  const warnings = diagnostics.length - errors.length;
+  const warnings = diagnostics.filter(({ severity }) => severity === "warning");
+  const info = diagnostics.filter(({ severity }) => severity === "info");
+  const first = errors[0] ?? warnings[0] ?? info[0];
   const evidence =
     document.sourceKind === "example"
       ? "Example"
@@ -60,8 +61,14 @@ function summarizeWorkflow(document: WorkflowDocument): CardSummary {
       ? {
           label: errors.length
             ? count(errors.length, "error")
-            : count(warnings, "warning"),
-          tone: errors.length ? "danger" : "warning",
+            : warnings.length
+              ? count(warnings.length, "warning")
+              : `${info.length} info`,
+          tone: errors.length
+            ? "danger"
+            : warnings.length
+              ? "warning"
+              : "secondary",
         }
       : undefined,
     detail: first
@@ -70,6 +77,49 @@ function summarizeWorkflow(document: WorkflowDocument): CardSummary {
         ? "Lint clean"
         : undefined,
   };
+}
+
+function InlineDiagnostics({ document }: { document: WorkflowDocument }) {
+  const { diagnostics } = document.inspection;
+  if (!diagnostics.length) return null;
+  const order = ["error", "warning", "info"] as const;
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const { severity } of diagnostics) counts[severity]++;
+  const findings = order
+    .flatMap((severity) =>
+      diagnostics.filter((item) => item.severity === severity),
+    )
+    .slice(0, 12);
+  return (
+    <details className="inline-diagnostics" aria-label="Inline diagnostics">
+      <summary>
+        Diagnostics
+        {order.map((severity) => (
+          <span key={severity} data-severity={severity}>
+            {severity === "info"
+              ? `${counts.info} info`
+              : count(counts[severity], severity)}
+          </span>
+        ))}
+      </summary>
+      <ul>
+        {findings.map(({ code, severity, message, line, column }, index) => (
+          <li key={`${code}:${index}`}>
+            <small data-severity={severity}>
+              {severity} · {code}
+              {line
+                ? ` · Line ${line}${column ? `, column ${column}` : ""}`
+                : ""}
+            </small>
+            <p>{message}</p>
+          </li>
+        ))}
+      </ul>
+      {diagnostics.length > findings.length && (
+        <p>Explore workflow to see all {diagnostics.length} findings.</p>
+      )}
+    </details>
+  );
 }
 
 function summarizeGitHub(view: GitHubView): CardSummary {
@@ -345,6 +395,9 @@ export function InlineCard({
           )}
           {summary.detail && !failedStep && (
             <p className="inline-card-evidence">{summary.detail}</p>
+          )}
+          {result.kind === "ready" && (
+            <InlineDiagnostics document={result.document} />
           )}
         </>
       )}

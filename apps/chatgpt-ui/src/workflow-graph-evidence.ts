@@ -74,7 +74,8 @@ function jobLint(
   source: string,
   diagnostics: WorkflowInspection["diagnostics"],
 ) {
-  const severity = new Map<string, "error" | "warning">();
+  const rank = { error: 3, warning: 2, info: 1 };
+  const severity = new Map<string, keyof typeof rank>();
   if (!diagnostics.some(({ line }) => line)) return severity;
   const ranges = workflowJobSourceRanges(source);
   for (const finding of diagnostics) {
@@ -92,7 +93,9 @@ function jobLint(
     );
     if (matches.length !== 1) continue;
     const { id } = matches[0];
-    if (severity.get(id) !== "error") severity.set(id, finding.severity);
+    const previous = severity.get(id);
+    if (!previous || rank[finding.severity] > rank[previous])
+      severity.set(id, finding.severity);
   }
   return severity;
 }
@@ -119,8 +122,13 @@ export function projectJobEvidence(
         ? runBadge(observedJob)
         : severity
           ? ({
-              label: severity === "error" ? "Lint error" : "Lint warning",
-              tone: severity === "error" ? "failure" : "warning",
+              label: `Lint ${severity}`,
+              tone:
+                severity === "error"
+                  ? "failure"
+                  : severity === "warning"
+                    ? "warning"
+                    : "quiet",
               source: "lint",
             } as const)
           : ({

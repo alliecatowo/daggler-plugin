@@ -1,6 +1,7 @@
 import highlighter from "highlight.js/lib/core";
 import yaml from "highlight.js/lib/languages/yaml";
 import { useEffect, useMemo, useRef } from "react";
+import { sourceAnchorRange, type SourceAnchor } from "./workflow-source-anchor";
 
 highlighter.registerLanguage("yaml", yaml);
 
@@ -13,16 +14,11 @@ function textPosition(root: DocumentFragment, offset: number) {
   }
 }
 
-function markLine(code: string, source: string, line: number) {
-  const lines = source.split("\n");
-  const target = lines[line - 1];
-  if (target === undefined) return code;
-  const startOffset =
-    lines.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+function markRange(code: string, from: number, to: number) {
   const template = document.createElement("template");
   template.innerHTML = code;
-  const start = textPosition(template.content, startOffset);
-  const end = textPosition(template.content, startOffset + target.length);
+  const start = textPosition(template.content, from);
+  const end = textPosition(template.content, to);
   if (!start || !end) return code;
 
   // Wrap the selected text after tokenizing the whole document so multiline
@@ -45,7 +41,7 @@ export function WorkflowSource({
 }: {
   source: string;
   label?: string;
-  anchor: { line: number } | null;
+  anchor: SourceAnchor | null;
 }) {
   const codeElement = useRef<HTMLElement>(null);
   // HTML parsing drops NUL. Use text nodes for that input so diagnostics keep
@@ -59,42 +55,41 @@ export function WorkflowSource({
             .value.replaceAll("\r", "&#13;"),
     [source],
   );
-  const line = anchor?.line;
+  const range = useMemo(
+    () => anchor && sourceAnchorRange(source, anchor),
+    [source, anchor],
+  );
   const markup = useMemo(
     () =>
-      code === null || line === undefined ? code : markLine(code, source, line),
-    [code, source, line],
+      code !== null && range ? markRange(code, range.from, range.to) : code,
+    [code, range],
   );
-  const plainLines =
-    markup === null && line !== undefined ? source.split("\n") : [];
-  const lineIndex = (line ?? 0) - 1;
-  const plainTarget = plainLines[lineIndex];
   useEffect(() => {
     if (!anchor) return;
     const target =
       codeElement.current?.querySelector<HTMLElement>(".source-anchor");
     target?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "center", inline: "nearest" });
+    target?.scrollIntoView({
+      block:
+        anchor.endLine && anchor.endLine > anchor.line ? "start" : "center",
+      inline: "nearest",
+    });
   }, [anchor, markup, source]);
 
   return (
     <pre className="source-view yaml-source" tabIndex={0} aria-label={label}>
       {markup === null ? (
         <code ref={codeElement}>
-          {plainTarget === undefined ? (
-            source
-          ) : (
+          {range ? (
             <>
-              {lineIndex > 0
-                ? plainLines.slice(0, lineIndex).join("\n") + "\n"
-                : ""}
+              {source.slice(0, range.from)}
               <span className="source-anchor" tabIndex={-1}>
-                {plainTarget}
+                {source.slice(range.from, range.to)}
               </span>
-              {lineIndex < plainLines.length - 1
-                ? "\n" + plainLines.slice(lineIndex + 1).join("\n")
-                : ""}
+              {source.slice(range.to)}
             </>
+          ) : (
+            source
           )}
         </code>
       ) : (

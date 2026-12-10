@@ -6,12 +6,14 @@ import {
   type Report,
 } from "./inspection-rules.ts";
 import { dependencyStages } from "./dependency-stages.ts";
+import { inspectActionInputs } from "./action-advisories.ts";
 import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
 export {
   outlineWorkflowYAML,
   workflowJobSourceRanges,
+  workflowSelectedJobSourceRanges,
   type YAMLOutlineNode,
 } from "./yaml-outline.ts";
 
@@ -110,11 +112,14 @@ function inspectSteps(
       fallbackName;
     const hasRun = step.has("run");
     const hasUses = step.has("uses");
+    const uses = nonEmptyText(step.get("uses"));
     inspectActionRef(step.get("uses"), [...path, "uses"], report);
     if (!hasUses && hasRun && nonEmptyText(step.get("run")))
       return { name, kind: "run" };
-    if (!hasRun && hasUses && nonEmptyText(step.get("uses")))
+    if (!hasRun && uses) {
+      inspectActionInputs(uses, step.get("with"), path, report);
       return { name, kind: "uses" };
+    }
     if (hasRun || hasUses) {
       report(
         "STEP_ACTION",

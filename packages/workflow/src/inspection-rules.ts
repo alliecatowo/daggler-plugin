@@ -1,4 +1,5 @@
 import { workflowActionPinSchema, type WorkflowDiagnostic } from "./schema.ts";
+import { declaredActionOutputs } from "./action-advisories.ts";
 
 type Path = (string | number)[];
 type Mapping = Map<unknown, unknown>;
@@ -339,11 +340,14 @@ export function inspectJobExpressions(
   const strategy = job.get("strategy");
   const hasMatrix = strategy instanceof Map && strategy.has("matrix");
   const steps = job.get("steps");
-  const ids = names(
-    Array.isArray(steps)
-      ? steps.map((step) => step instanceof Map && step.get("id"))
-      : [],
-  );
+  const byId = new Map<string, Mapping>();
+  if (Array.isArray(steps)) {
+    for (const step of steps) {
+      if (!(step instanceof Map)) continue;
+      const id = step.get("id");
+      if (typeof id === "string") byId.set(id.toLowerCase(), step);
+    }
+  }
 
   function inspect(
     value: unknown,
@@ -405,11 +409,28 @@ export function inspectJobExpressions(
             "EXPR_UNKNOWN_NEED",
             "This expression reads a job outside the declared direct prerequisites. Check the job ID and needs list.",
           );
-        if (root === "steps" && !ids.has(key))
-          warn(
-            "EXPR_UNKNOWN_STEP",
-            "This expression reads a step ID that this job does not declare. Check the step id and its reference.",
-          );
+        if (root === "steps") {
+          const step = byId.get(key);
+          if (!step) {
+            warn(
+              "EXPR_UNKNOWN_STEP",
+              "This expression reads a step ID that this job does not declare. Check the step id and its reference.",
+            );
+          } else if (path[2] === "outputs") {
+            const [, , property, output] = staticPath(tokens, i).parts;
+            const declared = declaredActionOutputs(step.get("uses"));
+            if (
+              property === "outputs" &&
+              output &&
+              declared &&
+              !declared.names.includes(output)
+            )
+              warn(
+                "ACT005",
+                `Check the output name '${output}'. ${declared.action} declares ${declared.names.join(", ")}.`,
+              );
+          }
+        }
         if (root === "inputs" && !inputs.has(key))
           warn(
             "EXPR_UNKNOWN_INPUT",

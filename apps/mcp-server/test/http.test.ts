@@ -106,6 +106,29 @@ test("MCP opens the workspace and exposes file handling and static validation", 
   assert.notEqual(validation.isError, true);
   assert.deepEqual(validation.structuredContent, inspection);
 
+  const withActionHints = `on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+      - uses: actions/upload-artifact@v4
+`;
+  const hints = await client.callTool({
+    name: "validate_workflow",
+    arguments: { source: withActionHints },
+  });
+  assert.notEqual(hints.isError, true);
+  assert.deepEqual(hints.structuredContent, inspectWorkflow(withActionHints));
+  assert.match(
+    JSON.stringify(hints.structuredContent),
+    /"code":"ACT001".*?"severity":"info"/,
+  );
+  assert.match(
+    JSON.stringify(hints.structuredContent),
+    /"code":"ACT003".*?"severity":"warning"/,
+  );
+
   const brokenSource = WORKFLOW_EXAMPLE.replace(
     "needs: build",
     "needs: missing",

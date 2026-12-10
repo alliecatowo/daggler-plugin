@@ -53,6 +53,41 @@ try {
     options,
   );
   assert.deepEqual(legacyResult, result);
+  const validation = await client.callTool(
+    {
+      name: "validate_workflow",
+      arguments: {
+        source: [
+          "name: CI",
+          "on: push",
+          "permissions: {contents: read}",
+          "jobs:",
+          "  test:",
+          "    runs-on: ubuntu-latest",
+          "    steps:",
+          "      - uses: actions/setup-node@v4",
+          "      - run: npm ci",
+          "      - uses: actions/upload-artifact@v4",
+        ].join("\n"),
+      },
+    },
+    undefined,
+    options,
+  );
+  assert.equal(validation.isError, undefined);
+  assert.ok(
+    validation.structuredContent?.diagnostics.some(
+      ({ code, severity, line }) =>
+        code === "ACT001" && severity === "info" && line === 8,
+    ),
+    "The agent can read the cache advisory and its location without opening the widget",
+  );
+  assert.ok(
+    validation.structuredContent?.diagnostics.some(
+      ({ code, severity }) => code === "ACT003" && severity === "warning",
+    ),
+    "The agent can read missing required action inputs",
+  );
   console.log(
     "Packaged MCP server exposes the workspace tool and its HTML resource.",
   );

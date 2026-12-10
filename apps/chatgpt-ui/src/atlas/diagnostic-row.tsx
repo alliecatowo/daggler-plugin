@@ -1,5 +1,6 @@
 import type { WorkflowDiagnostic } from "@daggler/workflow";
 import type { ReactNode } from "react";
+import type { SourceAnchor } from "../workflow-source-anchor";
 import "./atlas.css";
 
 export function DiagnosticRow({
@@ -8,32 +9,37 @@ export function DiagnosticRow({
   children,
 }: {
   diagnostic: WorkflowDiagnostic;
-  onSourceLine: (line: number) => void;
+  onSourceLine: (anchor: SourceAnchor) => void;
   children?: ReactNode;
 }) {
   const { line, column, severity, message, code } = diagnostic;
-  return (
-    <li className="atlas-diagnostic" data-severity={severity}>
-      <div className="atlas-diagnostic-heading">
+  const copy = (
+    <>
+      <span className="atlas-diagnostic-heading">
         <span className="atlas-diagnostic-severity">{severity}</span>
         <code>{code}</code>
-      </div>
-      <p>{message}</p>
-      {(line || children) && (
-        <div className="atlas-diagnostic-actions">
-          {line && (
-            <button
-              type="button"
-              className="diagnostic-source-link"
-              onClick={() => onSourceLine(line)}
-            >
-              YAML line {line}
-              {column ? `, column ${column}` : ""}
-            </button>
-          )}
-          {children}
-        </div>
+      </span>
+      <span className="atlas-diagnostic-message">{message}</span>
+    </>
+  );
+  return (
+    <li className="atlas-diagnostic" data-severity={severity}>
+      {line ? (
+        <button
+          type="button"
+          className="diagnostic-row-source"
+          onClick={() => onSourceLine({ line, column })}
+        >
+          {copy}
+          <span className="diagnostic-source-link">
+            YAML line {line}
+            {column ? `, column ${column}` : ""}
+          </span>
+        </button>
+      ) : (
+        copy
       )}
+      {children && <div className="atlas-diagnostic-actions">{children}</div>}
     </li>
   );
 }
