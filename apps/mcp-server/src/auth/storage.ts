@@ -11,7 +11,7 @@ import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/share
 
 export type ScopedGrant = {
   scopes?: string[];
-  sandboxPolicyFingerprint?: string;
+  runPolicyFingerprint?: string;
   publishPolicyFingerprint?: string;
 };
 

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -101,6 +101,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     files.checkoutRoot();
     return {
       git,
+      root,
       branch: branch || null,
       branches,
       revision,
@@ -118,10 +119,23 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     },
     async ({ ref }) => {
       try {
-        const { branch, branches, revision, paths } = await catalog(ref);
+        const { git, root, branch, branches, revision, paths } =
+          await catalog(ref);
+        const remote = (
+          await git("config", "--local", "--get", "remote.origin.url").catch(
+            () => "",
+          )
+        ).trim();
+        const github =
+          /^(?:https:\/\/(?:[^/@\s]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([\da-z-]+)\/([\w.-]+)\/?$/i.exec(
+            remote,
+          );
+        const repository = github
+          ? `${github[1]}/${github[2].replace(/\.git$/i, "")}`
+          : basename(root);
         return {
           content: [],
-          structuredContent: { branch, branches, revision, paths },
+          structuredContent: { repository, branch, branches, revision, paths },
         };
       } catch {
         return unavailable();

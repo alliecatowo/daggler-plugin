@@ -177,6 +177,16 @@ async function selectSource(codex, codexHome) {
 }
 
 async function preserveEnvironment(path, ...packages) {
+  const workspaceKey = "DAGGLER_LOCAL_WORKSPACE";
+  const workspaces = new Set(
+    packages
+      .flatMap(({ configs }) =>
+        configs.map(({ mcpServers }) => mcpServers[plugin].env?.[workspaceKey]),
+      )
+      .filter((value) => value !== undefined),
+  );
+  const sharedWorkspace =
+    workspaces.size === 1 ? workspaces.values().next().value : undefined;
   for (const [index, file] of configPaths.entries()) {
     const config = packages[0].configs[index];
     const server = config.mcpServers[plugin];
@@ -187,6 +197,13 @@ async function preserveEnvironment(path, ...packages) {
       old.flatMap((entry) => Object.entries(entry.env ?? {})),
     );
     const envVars = [...new Set(old.flatMap((entry) => entry.env_vars ?? []))];
+    if (
+      typeof sharedWorkspace === "string" &&
+      sharedWorkspace &&
+      !Object.hasOwn(env, workspaceKey) &&
+      !envVars.includes(workspaceKey)
+    )
+      env[workspaceKey] = sharedWorkspace;
     if (Object.keys(env).length) server.env = env;
     if (envVars.length) server.env_vars = envVars;
     await writeFile(join(path, file), JSON.stringify(config, null, 2) + "\n");

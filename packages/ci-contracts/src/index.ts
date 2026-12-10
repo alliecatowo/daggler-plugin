@@ -94,6 +94,16 @@ export const repositoryBranchesSchema = z.object({
 });
 export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
 
+export const repositoryPullRequestsInput = repositoryBranchesInput;
+export const repositoryPullRequestsSchema = repositoryBranchesSchema
+  .omit({ branches: true })
+  .extend({
+    pullRequests: z.array(z.object({ number: githubId, title: z.string() })),
+  });
+export type RepositoryPullRequests = z.infer<
+  typeof repositoryPullRequestsSchema
+>;
+
 export const liveRunSchema = z.object({
   id: githubId,
   runNumber: githubId.optional(),

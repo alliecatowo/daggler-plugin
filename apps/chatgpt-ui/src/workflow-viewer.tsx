@@ -485,30 +485,26 @@ function WorkflowContent({
                 Save file
               </Button>
             )}
-          {(view === "source" || view === "diff") && (
-            <>
-              {document.newFile &&
-                environment?.transport === "stdio" &&
-                environment.localRun && (
-                  <Button
-                    color="primary"
-                    size="sm"
-                    onClick={() => void onCreateFile().then(setFeedback)}
-                  >
-                    Create file
-                  </Button>
-                )}
-              {onExport && (
-                <Button
-                  color="secondary"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void onExport().then(setFeedback)}
-                >
-                  Download YAML
-                </Button>
-              )}
-            </>
+          {document.newFile &&
+            environment?.transport === "stdio" &&
+            environment.localRun && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() => void onCreateFile().then(setFeedback)}
+              >
+                Create file
+              </Button>
+            )}
+          {(view === "source" || view === "diff") && onExport && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => void onExport().then(setFeedback)}
+            >
+              Download YAML
+            </Button>
           )}
           {((view === "diff" && document.diff && !document.hostFile) ||
             (view === "source" && document.newFile)) && (
@@ -1336,6 +1332,7 @@ export function WorkflowViewer() {
     openLocalFile,
     openWorkspaceHome,
     createWorkflow,
+    resumeWorkflow,
     privateDraftsAvailable,
     shareSelection,
     editWorkflow,
@@ -1353,6 +1350,8 @@ export function WorkflowViewer() {
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
   const home = state.kind === "home" ? state : null;
+  const pairedCheckout =
+    environment?.transport === "stdio" && environment.localRun;
   const document = state.kind === "ready" ? state.document : null;
   const retry = state.kind === "error" ? state.retry : undefined;
   const origin =
@@ -1504,17 +1503,14 @@ export function WorkflowViewer() {
               openTool={openGitHubTool}
             />
           )}
-          {(document || home) &&
-            !origin &&
-            environment?.transport === "stdio" &&
-            environment.localRun && (
-              <LocalWorkspaceSelectors
-                key={document?.documentId ?? "workspace"}
-                document={document ?? undefined}
-                readTool={callWorkflowTool}
-                openTool={openGitHubTool}
-              />
-            )}
+          {document && !origin && pairedCheckout && (
+            <LocalWorkspaceSelectors
+              key={document?.documentId ?? "workspace"}
+              document={document ?? undefined}
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          )}
           {privateDraftsAvailable && document?.newFile && (
             <details className="share-draft">
               <summary>Edit with ChatGPT</summary>
@@ -1576,7 +1572,7 @@ export function WorkflowViewer() {
               size="sm"
               onClick={openWorkspaceHome}
             >
-              Open Daggler
+              Back to workflows
             </Button>
           )}
           {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
@@ -1600,7 +1596,7 @@ export function WorkflowViewer() {
                 Create private draft
               </Button>
             )}
-          {(home?.githubAvailable || document?.githubAvailable) && (
+          {document?.githubAvailable && (
             <Button
               color="secondary"
               variant="outline"
@@ -1614,16 +1610,20 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {openLocalFile && !github && !runAction && !publish && (
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              onClick={() => picker.current?.click()}
-            >
-              <FolderOpen aria-hidden="true" /> Open YAML
-            </Button>
-          )}
+          {openLocalFile &&
+            (!home || pairedCheckout) &&
+            !github &&
+            !runAction &&
+            !publish && (
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() => picker.current?.click()}
+              >
+                <FolderOpen aria-hidden="true" /> Open YAML
+              </Button>
+            )}
           {workspacePrompt && askChatGPT && (
             <AskChatGPTAction
               key={workspacePrompt}
@@ -1648,15 +1648,99 @@ export function WorkflowViewer() {
         </div>
       </header>
 
-      {home &&
-        !home.githubAvailable &&
-        !openLocalFile &&
-        !environment?.localRun && (
-          <div className="viewer-message">
-            Open a YAML workflow with Daggler if your host offers a file viewer
-            choice.
-          </div>
-        )}
+      {home && (
+        <div className="workspace-home">
+          {home.pendingWorkflow && (
+            <section
+              className="workspace-home-card"
+              aria-label="Unsaved workflow"
+            >
+              <header>
+                <h2>
+                  {home.pendingWorkflow.path?.split("/").pop() ??
+                    "New workflow"}
+                </h2>
+                <p>Unsaved workflow</p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={resumeWorkflow}
+              >
+                Continue editing
+              </Button>
+            </section>
+          )}
+          {pairedCheckout ? (
+            <LocalWorkspaceSelectors
+              home
+              readTool={callWorkflowTool}
+              openTool={openGitHubTool}
+            />
+          ) : openLocalFile ? (
+            <section
+              className="workspace-home-card"
+              aria-label="Local workflows"
+            >
+              <header>
+                <h2>Open a local workflow</h2>
+                <p>
+                  No paired checkout. Open a YAML file now, or set{" "}
+                  <code>DAGGLER_LOCAL_WORKSPACE</code> on the local plugin to
+                  browse and edit a Git checkout.
+                </p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() => picker.current?.click()}
+              >
+                <FolderOpen aria-hidden="true" /> Open YAML
+              </Button>
+            </section>
+          ) : (
+            !home.githubAvailable && (
+              <section
+                className="workspace-home-card"
+                aria-label="Local workflows"
+              >
+                <header>
+                  <h2>Open a local workflow</h2>
+                  <p>
+                    Use a paired Daggler installation in Codex Desktop or open a
+                    YAML workflow with Daggler from a supported file viewer.
+                  </p>
+                </header>
+              </section>
+            )
+          )}
+          {home.githubAvailable && (
+            <section
+              className="workspace-home-card"
+              aria-label="GitHub Actions"
+            >
+              <header>
+                <h2>GitHub Actions</h2>
+                <p>Browse your repositories, workflows and run history.</p>
+              </header>
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void openGitHubTool("list_repositories", {
+                    includeDefault: true,
+                  })
+                }
+              >
+                Browse GitHub
+              </Button>
+            </section>
+          )}
+        </div>
+      )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
           Opening workflow…

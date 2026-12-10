@@ -83,7 +83,11 @@ function initialTheme(): Theme {
 type ViewerState =
   | { kind: "cancelled" }
   | { kind: "loading" }
-  | { kind: "home"; githubAvailable: boolean }
+  | {
+      kind: "home";
+      githubAvailable: boolean;
+      pendingWorkflow?: WorkflowDocument;
+    }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView; logReturn?: JobLogSelection }
   | { kind: "run-action"; view: RunActionView }
@@ -668,8 +672,22 @@ export function useWorkflowHost() {
     const prior = history.current.pop();
     if (prior) {
       ++requestId.current;
-      setState(prior);
+      setState(
+        prior.kind === "home" &&
+          state.kind === "ready" &&
+          state.document.newFile
+          ? { ...prior, pendingWorkflow: state.document }
+          : prior,
+      );
     }
+  }
+
+  function resumeWorkflow() {
+    if (state.kind !== "home" || !state.pendingWorkflow) return;
+    const { pendingWorkflow, ...home } = state;
+    ++requestId.current;
+    history.current.push(home);
+    setState({ kind: "ready", document: pendingWorkflow });
   }
 
   function openGitHubLink(url: string) {
@@ -1200,6 +1218,7 @@ export function useWorkflowHost() {
         ? openLocalFile
         : undefined,
     createWorkflow,
+    resumeWorkflow,
     privateDraftsAvailable,
     openWorkspaceHome,
     shareSelection,

@@ -82,11 +82,18 @@ try {
   await client.connect(transport);
   const { tools } = await client.listTools();
   const branch = git("symbolic-ref", "--short", "HEAD").trim();
+  git(
+    "remote",
+    "add",
+    "origin",
+    "https://sample@github.com/acme/workflow-checks.git",
+  );
   git("update-ref", "refs/remotes/origin/qa", revision);
   const catalog = await client.callTool({
     name: "list_local_workflows",
     arguments: {},
   });
+  assert.equal(catalog.structuredContent.repository, "acme/workflow-checks");
   assert.equal(catalog.structuredContent.branch, branch);
   assert.ok(
     catalog.structuredContent.branches.includes("refs/remotes/origin/qa"),
@@ -111,6 +118,11 @@ try {
     arguments: { file },
   });
   assert.equal(entrypoint.isError, undefined);
+  const homeResult = await client.callTool({
+    name: "open_daggler_workspace",
+    arguments: {},
+  });
+  assert.equal(homeResult.structuredContent.kind, "workspace-home");
 
   const host = `<!doctype html>
 <title>Daggler local run QA host</title>
@@ -134,8 +146,12 @@ try {
       } });
     }
     if (method === "ui/notifications/initialized") {
-      send({ method: "ui/notifications/tool-input", params: { arguments: { file: ${JSON.stringify(file)} } } });
-      send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(entrypoint)} });
+      if (new URL(location.href).searchParams.has("home")) {
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(homeResult)} });
+      } else {
+        send({ method: "ui/notifications/tool-input", params: { arguments: { file: ${JSON.stringify(file)} } } });
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(entrypoint)} });
+      }
     }
     if (method === "resources/read" && params.uri === ${JSON.stringify(uri)}) {
       send({ id, result: { contents: [{ uri: ${JSON.stringify(uri)}, text: ${JSON.stringify(source)}, _meta: { "openai/resource": { writable: false } } }] } });
@@ -151,9 +167,10 @@ try {
   });
 </script>`;
   hostServer = createServer((request, response) => {
-    if (request.url === "/" || request.url === "/widget") {
+    const { pathname } = new URL(request.url, "http://localhost");
+    if (pathname === "/" || pathname === "/widget") {
       response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      response.end(request.url === "/widget" ? widget : host);
+      response.end(pathname === "/widget" ? widget : host);
     } else {
       response.writeHead(404).end();
     }
@@ -172,7 +189,8 @@ try {
     calls.push(params.name);
     return client.callTool(params);
   });
-  await page.goto(`http://127.0.0.1:${hostServer.address().port}/`);
+  const hostUrl = `http://127.0.0.1:${hostServer.address().port}/`;
+  await page.goto(hostUrl);
   const app = page.frameLocator('iframe[title="Daggler widget"]');
   await app.getByRole("button", { name: "Run", exact: true }).click();
   await app.getByRole("button", { name: /^Run locally/ }).click();
@@ -193,14 +211,34 @@ try {
   assert.match(output, /Job succeeded/);
   assert.equal(calls.filter((name) => name === "execute_local_run").length, 1);
   assert.ok(calls.includes("get_local_run"));
+  await page.goto(hostUrl + "?home");
+  const checkout = app.getByRole("region", { name: "Paired checkout" });
+  await checkout
+    .getByRole("heading", { name: "acme/workflow-checks" })
+    .waitFor();
+  await checkout
+    .getByText(`Local checkout · ${branch}`, { exact: true })
+    .waitFor();
+  await checkout
+    .getByRole("button", { name: "project-checks.yml", exact: true })
+    .waitFor();
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
   const form = app.getByRole("dialog");
   await form.getByLabel("Workflow filename").fill("paired-new.yml");
   await form
     .getByRole("button", { name: "Create workflow", exact: true })
     .click();
-  await app.getByRole("button", { name: "YAML", exact: true }).click();
-  await app.getByRole("button", { name: "Create file", exact: true }).click();
+  const createFile = app.getByRole("button", {
+    name: "Create file",
+    exact: true,
+  });
+  await createFile.waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  const pending = app.getByRole("region", { name: "Unsaved workflow" });
+  await pending.getByRole("heading", { name: "paired-new.yml" }).waitFor();
+  assert.ok(!calls.includes("create_local_workflow_file"));
+  await pending.getByRole("button", { name: "Continue editing" }).click();
+  await createFile.click();
   await app
     .getByRole("alert")
     .filter({ hasText: "Created .github/workflows/paired-new.yml" })
@@ -209,9 +247,14 @@ try {
     await readFile(join(fixture, ".github/workflows/paired-new.yml"), "utf8"),
     /Workflow ready/,
   );
-  const picker = app.locator(".local-file-picker");
-  await picker.locator("summary").click();
-  await picker.getByLabel("Workflow file").selectOption(path);
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await checkout
+    .getByRole("button", { name: "paired-new.yml", exact: true })
+    .waitFor();
+  assert.equal(await pending.count(), 0);
+  await checkout
+    .getByRole("button", { name: "project-checks.yml", exact: true })
+    .click();
   await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
   const editor = app.getByRole("textbox", { name: "Workflow YAML" });
   await editor.waitFor();
@@ -279,6 +322,7 @@ try {
   await edge.waitFor({ state: "visible" });
   assert.ok(calls.includes("read_local_workflow"));
 
+  const picker = app.locator(".local-file-picker");
   await picker.locator("summary").click();
   await picker.getByLabel("Branch").selectOption("refs/remotes/origin/qa");
   await picker.getByLabel("Workflow file").selectOption(path);

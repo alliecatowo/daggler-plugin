@@ -848,8 +848,17 @@ try {
   await workspace.getByRole("button", { name: "Graph", exact: true }).click();
   assert.equal(await buildJob.count(), 0);
 
+  await page.goto(`${url}/widget`);
+  const localHome = page.getByRole("region", { name: "Local workflows" });
+  await localHome.getByText(/No paired checkout/).waitFor();
+  await localHome.getByRole("button", { name: "Open YAML" }).waitFor();
+
   await page.goto(`${url}/?mode=fullscreen&github&failDiscovery`);
-  const browseGitHub = app.getByRole("button", { name: "Browse GitHub" });
+  const githubHome = app.getByRole("region", { name: "GitHub Actions" });
+  await githubHome.getByRole("heading", { name: "GitHub Actions" }).waitFor();
+  const browseGitHub = githubHome.getByRole("button", {
+    name: "Browse GitHub",
+  });
   await browseGitHub.click();
   await app
     .getByRole("alert")
@@ -1051,7 +1060,9 @@ try {
     .getByRole("alert")
     .getByText("This Daggler link is invalid.")
     .waitFor();
-  await app.getByRole("button", { name: "Open Daggler", exact: true }).click();
+  await app
+    .getByRole("button", { name: "Back to workflows", exact: true })
+    .click();
   await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), [openHome]);
 

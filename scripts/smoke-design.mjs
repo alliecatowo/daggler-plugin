@@ -61,6 +61,7 @@ try {
   assert.equal(await steps.evaluate((details) => details.open), true);
   await runDetails.getByText("Run 89 · Attempt 2", { exact: true }).waitFor();
   await app.getByRole("button", { name: "Attempt 1", exact: true }).click();
+  await runDetails.getByText("Run 89 · Attempt 1", { exact: true }).waitFor();
   assert.equal(
     await runDetails
       .getByRole("button", { name: "Review workflow rerun" })
@@ -77,15 +78,15 @@ try {
   const jobReview = runDetails.getByRole("button", {
     name: "Review GitHub Actions rerun for Typecheck",
   });
+  await failedJob
+    .getByRole("button", { name: "Review GitHub Actions rerun for Typecheck" })
+    .waitFor();
   assert.equal(
     await runDetails
       .getByRole("button", { name: /^Review GitHub Actions rerun for / })
       .count(),
     1,
   );
-  await failedJob
-    .getByRole("button", { name: "Review GitHub Actions rerun for Typecheck" })
-    .waitFor();
   await jobReview.click();
   await rerun
     .getByRole("heading", { name: "Rerun failed GitHub Actions job" })
