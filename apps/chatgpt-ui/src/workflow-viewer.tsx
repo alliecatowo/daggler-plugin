@@ -1631,6 +1631,7 @@ export function WorkflowViewer() {
           }}
           canChangeScope={nativeWorkspace}
           view={github}
+          logReturn={state.kind === "github" ? state.logReturn : undefined}
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />
