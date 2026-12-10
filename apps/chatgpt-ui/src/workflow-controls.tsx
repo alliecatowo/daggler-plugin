@@ -1,4 +1,5 @@
 import {
+  applyWorkflowEdit,
   jobYaml,
   workflowStepConversionSchema,
   type JobDefinition,
@@ -19,6 +20,8 @@ import {
   type FormEvent,
 } from "react";
 
+import { WorkflowDiff } from "./workflow-diagnostics";
+import type { WorkflowDocument } from "./workflow-document";
 import { jobTemplates } from "./workflow-templates";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
@@ -58,12 +61,16 @@ function newStep(step?: WorkflowEditStep): JobStepFields {
 export function AddJob({
   prerequisite,
   insertBefore,
+  document,
+  expectedRevision,
   jobs,
   commit,
   close,
 }: {
   prerequisite?: string;
   insertBefore?: string;
+  document: Pick<WorkflowDocument, "source" | "revision" | "path">;
+  expectedRevision: number;
   jobs: WorkflowJob[];
   commit: Commit;
   close: () => void;
@@ -81,6 +88,13 @@ export function AddJob({
     ({ id }) => id !== prerequisite && id !== insertBefore,
   );
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<{
+    request: string;
+    revision: number;
+    source: string;
+    diff: string;
+  }>();
+  const previewRegion = useRef<HTMLElement>(null);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
   const empty =
@@ -97,6 +111,10 @@ export function AddJob({
       ?.querySelector<HTMLElement>(`[data-job-focus="${target}"]`)
       ?.focus();
   }, [steps]);
+
+  useLayoutEffect(() => {
+    previewRegion.current?.focus();
+  }, [preview]);
 
   function insertTemplate() {
     if (!template || !canInsert) return;
@@ -137,6 +155,14 @@ export function AddJob({
           },
     ),
   };
+  const serialized = insertBefore ? JSON.stringify(command) : undefined;
+  const currentPreview =
+    preview?.revision === document.revision &&
+    preview.revision === expectedRevision &&
+    preview.source === document.source &&
+    preview.request === serialized
+      ? preview
+      : undefined;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -154,6 +180,27 @@ export function AddJob({
       }
     }
     setFeedback(undefined);
+    if (serialized && !currentPreview) {
+      const result = applyWorkflowEdit(
+        {
+          source: document.source,
+          revision: document.revision,
+          path: document.path ?? undefined,
+        },
+        { expectedRevision, commands: [command] },
+      );
+      if (result.ok) {
+        setPreview({
+          request: serialized,
+          revision: expectedRevision,
+          source: document.source,
+          diff: result.diff,
+        });
+      } else {
+        setFeedback(result.message);
+      }
+      return;
+    }
     setSaving(true);
     try {
       // A successful add selects the new job and opens its inspector.
@@ -420,25 +467,40 @@ export function AddJob({
             Add step
           </Button>
         </div>
-        {insertBefore && (
-          <p>
-            <code>{insertBefore}.needs</code> will replace{" "}
-            <code>{prerequisite}</code> with{" "}
-            <code>{command.jobId || "the new job"}</code>.
-          </p>
+        {insertBefore ? (
+          currentPreview && (
+            <section
+              ref={previewRegion}
+              className="author-preview"
+              aria-label="Dependency insertion preview"
+              tabIndex={-1}
+            >
+              <p>Changes to revision {currentPreview.revision}</p>
+              <WorkflowDiff
+                diff={currentPreview.diff}
+                label="Dependency insertion diff"
+                compact
+              />
+            </section>
+          )
+        ) : (
+          <details className="author-preview">
+            <summary>Preview job YAML</summary>
+            {command.jobId ? (
+              <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
+            ) : (
+              <p>Enter a job ID to preview its YAML.</p>
+            )}
+          </details>
         )}
-        <details className="author-preview">
-          <summary>Preview job YAML</summary>
-          {command.jobId ? (
-            <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
-          ) : (
-            <p>Enter a job ID to preview its YAML.</p>
-          )}
-        </details>
         {feedback && <p role="alert">{feedback}</p>}
         <div className="edit-actions">
           <Button type="submit" color="primary" size="sm">
-            {insertBefore ? "Insert job" : "Add job"}
+            {insertBefore
+              ? currentPreview
+                ? "Insert job"
+                : "Preview insertion"
+              : "Add job"}
           </Button>
           <Button
             type="button"
@@ -451,7 +513,9 @@ export function AddJob({
           </Button>
         </div>
       </fieldset>
-      {saving && <p role="status">Adding job…</p>}
+      {saving && (
+        <p role="status">{insertBefore ? "Inserting job…" : "Adding job…"}</p>
+      )}
     </form>
   );
 }

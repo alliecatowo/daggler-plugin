@@ -741,6 +741,12 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
     const previous = target.get("needs", true);
     const path: (string | number)[] = ["jobs", edge.target, "needs"];
     if (isSeq(previous)) {
+      if (
+        previous.items.some(
+          (item) => !isScalar(item) || typeof item.value !== "string",
+        )
+      )
+        return unsupported();
       const positions = previous.items.flatMap((item, index) =>
         isScalar(item) && item.value === edge.source ? [index] : [],
       );
@@ -754,6 +760,24 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
       throw new EditRejected(
         "INVALID_DEPENDENCY",
         "The dependency changed. Select the connection again.",
+      );
+    }
+    let downstream: unknown;
+    try {
+      downstream = document.toJS({ maxAliasCount: 32 }).jobs[edge.target];
+    } catch (error) {
+      if (
+        error instanceof ReferenceError ||
+        error instanceof RangeError ||
+        error instanceof TypeError
+      )
+        return unsupported();
+      throw error;
+    }
+    if (containsJobReference(downstream, edge.source, "needs")) {
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        `Job "${edge.target}" reads needs.${edge.source}. Update that reference before replacing its prerequisite.`,
       );
     }
     // Replace only this edge's scalar, preserving its position, comments and sibling prerequisites.
@@ -992,10 +1016,6 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     return unsupported();
   }
 
-  const reference = new RegExp(
-    String.raw`(?:^|[^\w.-])(?:needs|jobs)\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
-    "i",
-  );
   const remaining = parseDocument(next, { schema: "core" });
   if (remaining.errors.length) return unsupported();
   let actual: unknown;
@@ -1015,22 +1035,35 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     }
     throw error;
   }
-  const values: unknown[] = [actual];
+  if (containsJobReference(actual, jobId, "needs|jobs")) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `Update the remaining workflow reference to "${jobId}" before removing this job.`,
+    );
+  }
+  return next;
+}
+
+function containsJobReference(
+  root: unknown,
+  jobId: string,
+  scope: "needs" | "needs|jobs",
+) {
+  const reference = new RegExp(
+    String.raw`(?:^|[^\w.-])(?:${scope})\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
+    "i",
+  );
+  const values: unknown[] = [root];
   const seen = new Set<object>();
   while (values.length) {
     const value = values.pop();
-    if (typeof value === "string" && reference.test(value)) {
-      throw new EditRejected(
-        "INVALID_DEPENDENCY",
-        `Update the remaining workflow reference to "${jobId}" before removing this job.`,
-      );
-    }
+    if (typeof value === "string" && reference.test(value)) return true;
     if (value && typeof value === "object" && !seen.has(value)) {
       seen.add(value);
       for (const member of Object.values(value)) values.push(member);
     }
   }
-  return next;
+  return false;
 }
 
 function editableStep(job: YAMLMap, index: number) {

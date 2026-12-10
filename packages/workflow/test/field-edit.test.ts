@@ -126,4 +126,22 @@ test("insert on one branch rewires exactly one existing edge in a single revisio
     edit([{ ...insert, insertOn: { source: "build", target: "build" } }]).ok,
     false,
   );
+  const namedReference = edit(
+    [insert],
+    source.replace(
+      "needs: [build, test] # join",
+      "needs: [build, test] # join\r\n    if: needs['build'].result == 'success'",
+    ),
+  );
+  assert.ok(!namedReference.ok && namedReference.code === "INVALID_DEPENDENCY");
+  const aliased = edit(
+    [insert],
+    source
+      .replace("needs: build\r\n", "needs: &upstream build\r\n")
+      .replace(
+        "needs: [build, test] # join",
+        "needs: [build, *upstream, test] # join",
+      ),
+  );
+  assert.ok(!aliased.ok && aliased.code === "UNSUPPORTED_TARGET");
 });

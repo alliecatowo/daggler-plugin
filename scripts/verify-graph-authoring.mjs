@@ -90,9 +90,24 @@ try {
     .getByRole("button", { name: "Insert job between build and test" })
     .press("Enter");
   await app.getByRole("textbox", { name: "Job ID" }).fill("gate");
-  await app
-    .getByRole("textbox", { name: "Command", exact: true })
-    .fill("echo gate");
+  const command = app.getByRole("textbox", { name: "Command", exact: true });
+  await command.fill("echo gate");
+  const preview = app.getByRole("button", { name: "Preview insertion" });
+  const planned = app.getByLabel("Dependency insertion diff");
+  await preview.click();
+  assert.match(
+    await planned.textContent(),
+    /^-    needs: build\n\+    needs: gate$/m,
+  );
+  assert.match(
+    await planned.textContent(),
+    /^\+  gate:[\s\S]*^\+      - build$/m,
+  );
+  assert.equal(await original.count(), 1);
+  await command.fill("echo gate reviewed");
+  assert.equal(await planned.count(), 0);
+  await preview.click();
+  assert.match(await planned.textContent(), /echo gate reviewed/);
   await app.getByRole("button", { name: "Insert job", exact: true }).click();
   await edge(app, "build", "gate").waitFor();
   await edge(app, "gate", "test").waitFor();
@@ -104,7 +119,7 @@ try {
     .getByRole("textbox", { name: "Workflow YAML" })
     .locator(".cm-line")
     .allTextContents();
-  assert.match(yaml.join("\n"), /\brun: echo gate\b/);
+  assert.match(yaml.join("\n"), /\brun: echo gate reviewed\b/);
 
   // Start a fresh fixture so each native gesture can be checked against its YAML graph.
   await page.goto(url + "/live/?scene=file");
