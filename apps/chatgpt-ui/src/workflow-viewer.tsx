@@ -29,6 +29,7 @@ import {
   selectedJobPrompt,
   workflowDiagnosticContext,
   workflowSelectionText,
+  workflowYamlSelectionContext,
 } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
@@ -71,7 +72,7 @@ import {
   WorkflowYamlEditor,
   type YamlEditorActions,
 } from "./workflow-yaml-editor";
-import type { SourceAnchor } from "./workflow-source-anchor";
+import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
 type View =
   | "graph"
@@ -169,6 +170,9 @@ function WorkflowContent({
   const anchor =
     sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
   const yamlActions = useRef<YamlEditorActions>(null);
+  const [yamlSelection, setYamlSelection] = useState<YamlTextSelection | null>(
+    null,
+  );
   const [reviewing, setReviewing] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
@@ -280,11 +284,19 @@ function WorkflowContent({
     view === "source" || view === "validate"
       ? workflowDiagnosticContext(diagnosed, anchor)
       : undefined;
+  const highlighted =
+    view === "source" && yamlSelection
+      ? workflowYamlSelectionContext(diagnosed, yamlSelection)
+      : undefined;
   const attachment =
-    diagnosticContext?.text ?? workflowSelectionText(document, contextJob);
-  const attachmentTitle = diagnosticContext
-    ? "Daggler workflow diagnostics"
-    : undefined;
+    highlighted?.text ??
+    diagnosticContext?.text ??
+    workflowSelectionText(document, contextJob);
+  const attachmentTitle = highlighted
+    ? "Daggler YAML selection"
+    : diagnosticContext
+      ? "Daggler workflow diagnostics"
+      : undefined;
   useEffect(() => {
     shareSelection(attachment, attachmentTitle);
   }, [attachment, attachmentTitle, shareSelection]);
@@ -582,7 +594,15 @@ function WorkflowContent({
               Add job
             </Button>
           )}
-          {onAsk && diagnosticContext && !localRepairPrompt && (
+          {onAsk && highlighted && (
+            <AskChatGPTAction
+              key={highlighted.prompt}
+              label="Ask about selection"
+              prompt={highlighted.prompt}
+              onAsk={onAsk}
+            />
+          )}
+          {onAsk && diagnosticContext && !highlighted && !localRepairPrompt && (
             <AskChatGPTAction
               key={diagnosticContext.prompt}
               label="Ask about diagnostics"
@@ -733,6 +753,7 @@ function WorkflowContent({
           visible={view === "source"}
           anchor={anchor}
           onEdit={onEditYaml}
+          onSelectionChange={setYamlSelection}
         />
       ) : (
         view === "source" && (

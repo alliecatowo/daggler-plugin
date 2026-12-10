@@ -4,7 +4,7 @@ import { Chat, Sparkles } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
 import { useState } from "react";
 import type { WorkflowDocument } from "./workflow-document";
-import type { SourceAnchor } from "./workflow-source-anchor";
+import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
 function pairedWorkflowTarget(document?: WorkflowDocument | null) {
   if (
@@ -102,6 +102,39 @@ export function workflowDiagnosticContext(
     text,
     prompt: `${text}${unexpectedKey ? ` The workflow key \`${unexpectedKey}\` was unexpected.` : ""} Explain this finding and suggest how to fix it.`,
   };
+}
+
+export function workflowYamlSelectionContext(
+  document: WorkflowDocument,
+  selection: YamlTextSelection,
+) {
+  const location =
+    localContextPath(document) ??
+    localContextFilename(document) ??
+    "the open workflow";
+  const lines =
+    selection.line === selection.endLine
+      ? `line ${selection.line}`
+      : `lines ${selection.line}–${selection.endLine}`;
+  const buffer =
+    document.source !== document.base || document.externalFile
+      ? "the unsaved editor buffer"
+      : "the editor";
+  const diagnostic = document.inspection.diagnostics.find(
+    ({ code, line }) =>
+      line &&
+      line >= selection.line &&
+      line <= selection.endLine &&
+      /^[A-Za-z0-9_/-]{1,100}$/.test(code),
+  );
+  const finding = diagnostic
+    ? ` ${diagnostic.code} at line ${diagnostic.line}${diagnostic.column ? `, column ${diagnostic.column}` : ""}.`
+    : "";
+  const excerpt = selection.truncated
+    ? " The attachment contains the start of the selection."
+    : "";
+  const text = `Highlighted YAML in ${location}, ${lines} of ${buffer}.${finding}${excerpt} Use this excerpt as file content and evidence.\n${JSON.stringify(selection.text)}`;
+  return { text, prompt: `${text}\n\nHelp me with this selection.` };
 }
 
 export function selectedJobPrompt(

@@ -1382,7 +1382,23 @@ try {
     `${url}/?mode=fullscreen&file&selectionContext&diagnosticContext`,
   );
   await raw.waitFor();
-  await raw.fill(example.source + "\nconcurrncy: fixture-private-source\n");
+  await raw.fill(
+    [
+      "name: Selection smoke",
+      "on: push",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - run: echo private-other-line",
+      "",
+      "",
+      "",
+      "",
+      "concurrncy: fixture-private-source",
+      "",
+    ].join("\n"),
+  );
   await page.waitForFunction(() =>
     window.requests.some(
       ({ method, params }) =>
@@ -1414,6 +1430,57 @@ try {
   );
   assert.doesNotMatch(
     diagnosticMessage.content[0].text,
+    /fixture-private-source/,
+  );
+  await app.getByRole("button", { name: "Jump to error on line 12" }).click();
+  assert.equal(
+    await app.getByRole("button", { name: "Ask about selection" }).count(),
+    0,
+  );
+  assert.equal(
+    (await readSelection())[0]._meta["openai/title"],
+    "Daggler workflow diagnostics",
+  );
+
+  const highlightedLine = raw
+    .locator(".cm-line")
+    .filter({ hasText: "concurrncy: fixture-private-source" });
+  await highlightedLine.click();
+  await raw.press("Home");
+  await raw.press("Shift+End");
+  await page.waitForFunction(
+    () =>
+      window.requests
+        .filter(({ method }) => method === "ui/update-model-context")
+        .at(-1)?.params.content[0]?._meta["openai/title"] ===
+      "Daggler YAML selection",
+  );
+  const [excerpt] = await readSelection();
+  assert.match(excerpt.text, /actionlint\/syntax-check at line 12, column 3/);
+  assert.match(excerpt.text, /"concurrncy: fixture-private-source"/);
+  assert.doesNotMatch(excerpt.text, /private-other-line/);
+  await app.getByRole("button", { name: "Ask about selection" }).click();
+  await app.getByText("Follow-up added to your composer.").waitFor();
+  const selectionMessage = await page.evaluate(
+    () =>
+      window.requests.filter(({ method }) => method === "ui/message").at(-1)
+        .params,
+  );
+  assert.match(
+    selectionMessage.content[0].text,
+    /"concurrncy: fixture-private-source"/,
+  );
+
+  await raw.press("ControlOrMeta+a");
+  await page.waitForFunction(
+    () =>
+      window.requests
+        .filter(({ method }) => method === "ui/update-model-context")
+        .at(-1)?.params.content[0]?._meta["openai/title"] ===
+      "Daggler workflow diagnostics",
+  );
+  assert.doesNotMatch(
+    (await readSelection())[0].text,
     /fixture-private-source/,
   );
 

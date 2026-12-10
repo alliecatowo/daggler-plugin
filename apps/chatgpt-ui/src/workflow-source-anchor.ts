@@ -5,6 +5,13 @@ export type SourceAnchor = {
   endColumn?: number;
 };
 
+export type YamlTextSelection = {
+  text: string;
+  line: number;
+  endLine: number;
+  truncated: boolean;
+};
+
 type Line = { from: number; to: number; text: string };
 
 export function anchorRange(
