@@ -34,7 +34,6 @@ export function RunDestinations({
   return (
     <div
       ref={node}
-      className="run-destinations"
       onKeyDown={(event) => {
         if (event.key === "Escape" && open) {
           setOpen(false);

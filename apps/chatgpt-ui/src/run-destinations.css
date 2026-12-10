@@ -1,12 +1,9 @@
-.run-destinations {
-  position: relative;
-}
 .destination-popover {
   position: absolute;
-  right: 0;
-  top: calc(100% + 5px);
+  inset-inline-end: 12px;
+  top: 100%;
   z-index: 30;
-  width: min(260px, 84vw);
+  width: min(260px, calc(100% - 24px));
   border: 1px solid var(--color-border-default);
   border-radius: 14px;
   padding: 4px;
