@@ -61,7 +61,16 @@ try {
   await page.goto(url + "?scene=file");
   await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
   await app.getByRole("button", { name: "Graph", exact: true }).click();
-  await app.locator(".react-flow__node").first().waitFor();
+  await page.waitForFunction(
+    () => {
+      const node = document
+        .querySelector("iframe")
+        ?.contentDocument?.querySelector(".react-flow__node");
+      return node && node.getBoundingClientRect().width > 100;
+    },
+    null,
+    { timeout: 5000 },
+  );
   await shot("canvas", app.locator(".viewer"));
   await app.getByRole("button", { name: /^Lint$/ }).click();
   await app.getByText("SEC_WRITE_ALL").waitFor();

@@ -6,7 +6,7 @@ import {
   Code,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   Handle,
@@ -20,7 +20,9 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
   type XYPosition,
+  useNodesInitialized,
   useReactFlow,
+  useStore,
 } from "@xyflow/react";
 import { z } from "zod";
 import "./investigation.css";
@@ -121,6 +123,24 @@ const edgeOptions = {
 
 function FitButton() {
   const flow = useReactFlow();
+  const nodesInitialized = useNodesInitialized();
+  const canvasMeasured = useStore(
+    ({ width, height }) => width > 0 && height > 0,
+  );
+  const initiallyFitted = useRef(false);
+  useEffect(() => {
+    // The canvas mounts hidden when a file opens in YAML. Wait for its visible size.
+    if (
+      initiallyFitted.current ||
+      !flow.viewportInitialized ||
+      !canvasMeasured ||
+      !nodesInitialized
+    )
+      return;
+    initiallyFitted.current = true;
+    void flow.fitView(fitOptions);
+  }, [canvasMeasured, flow, nodesInitialized]);
+
   return (
     <Button
       size="md"
@@ -397,8 +417,6 @@ export function WorkflowGraph({
         colorMode={theme}
         minZoom={0.05}
         maxZoom={2}
-        fitView
-        fitViewOptions={fitOptions}
         deleteKeyCode={null}
         nodesConnectable={Boolean(onConnect)}
         isValidConnection={({ source, target }) =>
