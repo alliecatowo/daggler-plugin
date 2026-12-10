@@ -3,7 +3,7 @@ import {
   type GitHubView,
   type LiveRun,
 } from "@daggler/ci-contracts";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
@@ -17,6 +17,7 @@ import "./workflow-browser.css";
 import { SandboxRunControls } from "./sandbox-controls";
 import { CheckList } from "./check-list";
 import { LogReader } from "./log-reader";
+import type { JobLogSelection } from "./use-workflow-host";
 import "./investigation.css";
 import {
   RunMonitor,
@@ -26,6 +27,7 @@ import {
 
 type GitHubProps = RunMonitorHost & {
   view: GitHubView;
+  logReturn?: JobLogSelection;
   canChangeScope: boolean;
   openTool: (
     name: string,
@@ -44,12 +46,17 @@ const runFilters = [
 
 export function GitHubViewer({
   view: selectedView,
+  logReturn,
   canChangeScope,
   openTool,
   openLink,
   ...monitorHost
 }: GitHubProps) {
   const [tracked, setTracked] = useState<TrackedRun>();
+  const logTrigger = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (logReturn) logTrigger.current?.focus();
+  }, [logReturn]);
   const view =
     selectedView.kind === "github-run" &&
     tracked &&
@@ -345,6 +352,8 @@ export function GitHubViewer({
             <>
               <ul className="ci-rows">
                 {view.jobs.map((job) => {
+                  const restore =
+                    logReturn?.jobId === job.id ? logReturn : undefined;
                   const canReadLog =
                     job.status === "completed" && job.conclusion !== "skipped";
                   const failedSteps = job.steps.filter((step) =>
@@ -372,6 +381,11 @@ export function GitHubViewer({
                             color="secondary"
                             variant="soft"
                             size="sm"
+                            ref={
+                              restore && restore.stepNumber === undefined
+                                ? logTrigger
+                                : undefined
+                            }
                             onClick={() => readLog(job.id)}
                           >
                             Job log
@@ -387,6 +401,11 @@ export function GitHubViewer({
                                 color="secondary"
                                 variant="ghost"
                                 size="sm"
+                                ref={
+                                  restore?.stepNumber === step.number
+                                    ? logTrigger
+                                    : undefined
+                                }
                                 aria-label={`Read log for ${step.name}`}
                                 onClick={() => readLog(job.id, step.number)}
                               >
@@ -397,12 +416,24 @@ export function GitHubViewer({
                         </div>
                       )}
                       {canReadLog && otherSteps.length > 0 && (
-                        <details className="step-log-list">
+                        <details
+                          className="step-log-list"
+                          open={
+                            otherSteps.some(
+                              ({ number }) => restore?.stepNumber === number,
+                            ) || undefined
+                          }
+                        >
                           <summary>Step logs ({otherSteps.length})</summary>
                           {otherSteps.map((step) => (
                             <button
                               type="button"
                               key={step.number}
+                              ref={
+                                restore?.stepNumber === step.number
+                                  ? logTrigger
+                                  : undefined
+                              }
                               onClick={() => readLog(job.id, step.number)}
                             >
                               {step.number}. {step.name}
