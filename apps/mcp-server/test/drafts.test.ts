@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { draftReviewTraceKey } from "@daggler/ci-contracts";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,7 +167,8 @@ test("reviews one private draft revision and discards by restoring the exact bas
   }
 });
 
-test("requires linked identity and exposes private YAML and diff only to the widget", async () => {
+test("requires linked identity and exposes private YAML and diff only to the widget", async (t) => {
+  const reviewLog = t.mock.method(console, "info", () => {});
   const store = new WorkflowDraftStore(":memory:");
   const server = new McpServer({
     name: "Daggler draft test",
@@ -269,7 +271,9 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       "diff",
     );
     assert.equal(preview._meta?.diff, modified._meta?.diff);
+    const traceId = randomUUID();
     const decide = {
+      _meta: { [draftReviewTraceKey]: traceId },
       name: "review_workflow_draft",
       arguments: { draftId, expectedRevision: 1, decision: "accept" },
     };
@@ -286,6 +290,19 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     assert.equal(privateDraft.isError, true);
     assert.equal(privateDraft._meta?.code, "NOT_FOUND");
     assert.equal(privateDraft._meta?.source, undefined);
+    assert.deepEqual(
+      reviewLog.mock.calls.map((call) => call.arguments),
+      [
+        [
+          "Daggler draft review handled",
+          { traceId, decision: "accept", outcome: "ok" },
+        ],
+        [
+          "Daggler draft review handled",
+          { traceId, decision: "accept", outcome: "NOT_FOUND" },
+        ],
+      ],
+    );
   } finally {
     await client.close();
     await server.close();

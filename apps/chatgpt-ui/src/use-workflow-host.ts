@@ -1,4 +1,5 @@
 import {
+  draftReviewTraceKey,
   githubViewSchema,
   previewSchema,
   receiptSchema,
@@ -536,10 +537,12 @@ export function useWorkflowHost() {
     if (!host)
       return { message: "Open this private draft in the connected host." };
     const id = requestId.current;
+    const traceId = crypto.randomUUID();
     editInFlight.current = true;
     try {
       const response = await host.app.callServerTool({
         name: "review_workflow_draft",
+        _meta: { [draftReviewTraceKey]: traceId },
         arguments: {
           draftId: document.documentId,
           expectedRevision: document.revision,
@@ -567,11 +570,21 @@ export function useWorkflowHost() {
             ? `Accepted draft revision ${revision}.`
             : `Restored the original YAML in draft revision ${revision}.`,
       };
-    } catch {
-      return {
-        message:
-          "The host did not confirm the review. Refresh the diff to see the current draft.",
-      };
+    } catch (error) {
+      const code =
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        typeof error.code === "number" &&
+        Number.isSafeInteger(error.code)
+          ? error.code
+          : undefined;
+      console.warn("Daggler draft review bridge rejected", { traceId, code });
+      const message =
+        code === -32601
+          ? "The host could not find the draft review action. Refresh the Daggler connection and reopen this draft."
+          : "The host did not confirm the review. Refresh the diff to see the current draft.";
+      return { message: `${message} Review reference ${traceId}.` };
     } finally {
       editInFlight.current = false;
     }

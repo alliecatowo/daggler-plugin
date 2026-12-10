@@ -1,4 +1,5 @@
 import {
+  draftReviewTraceKey,
   runWorkflowOriginSchema,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
@@ -331,18 +332,34 @@ export function registerDraftTools(
         ui: { resourceUri: options.workflowResourceUri, visibility: ["app"] },
       },
     },
-    (input, { authInfo }) =>
-      withOwner(authInfo, (owner) => {
-        const result = store.review(owner, input);
-        if (!result.ok) return failure(result.code, result.message);
-        return draftResponse(
-          result.document,
-          input.decision === "accept"
-            ? `Accepted private draft revision ${result.document.revision}.`
-            : `Restored the original YAML in draft revision ${result.document.revision}.`,
-          { view: "diff" },
-        );
-      }),
+    async (input, { authInfo, _meta }) => {
+      const traceId = z.uuid().safeParse(_meta?.[draftReviewTraceKey]).data;
+      let outcome: string | undefined;
+      try {
+        const response = await withOwner(authInfo, (owner) => {
+          const result = store.review(owner, input);
+          if (!result.ok) return failure(result.code, result.message);
+          return draftResponse(
+            result.document,
+            input.decision === "accept"
+              ? `Accepted private draft revision ${result.document.revision}.`
+              : `Restored the original YAML in draft revision ${result.document.revision}.`,
+            { view: "diff" },
+          );
+        });
+        outcome = response.isError
+          ? String(response._meta?.code ?? "error")
+          : "ok";
+        return response;
+      } finally {
+        if (traceId)
+          console.info("Daggler draft review handled", {
+            traceId,
+            decision: input.decision,
+            outcome: outcome ?? "error",
+          });
+      }
+    },
   );
 
   registerAppTool(
