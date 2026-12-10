@@ -212,3 +212,21 @@
   color: var(--color-text-secondary);
   font-size: 0.75rem;
 }
+
+.file-conflict {
+  border: 1px solid var(--color-border-default);
+  border-radius: 12px;
+  padding: 16px;
+  display: grid;
+  gap: 8px;
+}
+.file-conflict h2 {
+  font-weight: 600;
+  color: var(--color-text);
+}
+.file-conflict p {
+  color: var(--color-text-secondary);
+}
+.file-conflict .review-diff {
+  max-height: 220px;
+}

@@ -398,3 +398,51 @@ export const publishReceiptSchema = z.object({
 });
 export type PublishPreview = z.infer<typeof publishPreviewSchema>;
 export type PublishReceipt = z.infer<typeof publishReceiptSchema>;
+
+const publicationComparisonTarget = repositoryInput.extend({
+  repositoryId: githubId,
+  path: sandboxPublishPolicySchema.shape.path,
+  baseSha: runActionReviewedSha,
+  commitSha: runActionReviewedSha,
+});
+const runAttemptSelection = z.strictObject({
+  runId: githubId,
+  attempt: githubId,
+});
+export const publicationComparisonInput = publicationComparisonTarget
+  .extend({
+    baseline: runAttemptSelection.optional(),
+    changed: runAttemptSelection.optional(),
+  })
+  .refine(
+    ({ baseSha, commitSha, baseline, changed }) =>
+      baseSha !== commitSha && Boolean(baseline) === Boolean(changed),
+    "Supply distinct commits and either both exact attempts or neither.",
+  );
+export type PublicationComparisonInput = z.infer<
+  typeof publicationComparisonInput
+>;
+
+const comparisonEvidence = z.object({
+  run: liveRunSchema,
+  jobs: z.array(liveJobSchema),
+  jobsTruncated: z.boolean(),
+  checks: commitChecksSchema.nullable(),
+});
+const publicationComparison = publicationComparisonTarget.extend({
+  evidence: z.literal("github-actions"),
+  workflowId: githubId,
+});
+export const publicationComparisonSchema = z.discriminatedUnion("kind", [
+  publicationComparison.extend({
+    kind: z.literal("github-publication-run-candidates"),
+    baseline: z.array(liveRunSchema),
+    changed: z.array(liveRunSchema),
+  }),
+  publicationComparison.extend({
+    kind: z.literal("github-publication-run-comparison"),
+    baseline: comparisonEvidence,
+    changed: comparisonEvidence,
+  }),
+]);
+export type PublicationComparison = z.infer<typeof publicationComparisonSchema>;

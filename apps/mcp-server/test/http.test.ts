@@ -10,6 +10,7 @@ import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.
 import { createDagglerAuth } from "../src/auth/index.ts";
 import { createCiEvents } from "../src/events/index.ts";
 import { createHttpServer } from "../src/http.ts";
+import { newWorkflowShortcut } from "../src/workflow-builder.ts";
 import { WORKFLOW_RESOURCE_URI } from "../src/server.ts";
 
 async function serve(options?: Parameters<typeof createHttpServer>[0]) {
@@ -38,7 +39,10 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   assert.equal(example.annotations?.readOnlyHint, true);
   assert.deepEqual(example._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
   assert.deepEqual(example._meta?.["openai/ui"], {
-    entrypoints: [{ type: "global" }, { type: "thread" }],
+    entrypoints: [
+      { type: "global", quickAction: newWorkflowShortcut },
+      { type: "thread" },
+    ],
   });
 
   const exampleResult = await client.callTool({

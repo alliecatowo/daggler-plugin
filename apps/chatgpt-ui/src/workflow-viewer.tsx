@@ -1,13 +1,19 @@
-import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
+import {
+  createWorkflowDiff,
+  readWorkflowStep,
+  type WorkflowEditCommand,
+} from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ArrowDownSm,
   ArrowUpSm,
   Branch,
   Code,
+  DotsVertical,
   FileCode,
   FolderOpen,
   ShieldCheck,
+  Trash,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -31,6 +37,7 @@ import {
   type JobPlacement,
 } from "./workflow-graph";
 import { WorkflowSource } from "./workflow-source";
+import { useStepOrder } from "./workflow-step-order";
 import {
   useWorkflowLint,
   type WorkflowEnvironment,
@@ -58,6 +65,7 @@ type DocumentViewProps = {
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
+  onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
   onExport?: () => Promise<string>;
   onReview: (
@@ -77,6 +85,7 @@ function WorkflowContent({
   onEdit,
   onEditYaml,
   onSave,
+  onResolveFile,
   onCreateFile,
   onExport,
   onReview,
@@ -104,7 +113,7 @@ function WorkflowContent({
   const moveFocus = useRef<{
     jobId: string;
     index: number;
-    direction: StepDirection;
+    direction?: StepDirection;
     trigger: HTMLButtonElement;
   } | null>(null);
   const [editingStep, setEditingStep] = useState<number | null>(null);
@@ -140,6 +149,8 @@ function WorkflowContent({
     ? { ...document, inspection: { ...document.inspection, diagnostics } }
     : document;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const runnableSteps =
+    selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
   const yamlEditable =
     document.sourceKind !== "draft" && !document.githubSnapshot;
   const editable =
@@ -148,6 +159,21 @@ function WorkflowContent({
     !document.inspection.diagnostics.some(
       ({ severity }) => severity === "error",
     );
+  const stepOrder = useStepOrder(
+    {
+      documentId: document.documentId,
+      revision: document.revision,
+      jobId: selectedJobId,
+    },
+    editable &&
+      view === "graph" &&
+      !addingJob &&
+      !movingStep &&
+      editingStep === null &&
+      (selectedJob?.steps.length ?? 0) > 1,
+    async (jobId, from, to) =>
+      updateSteps({ type: "step.move", jobId, from, to }, from, to),
+  );
   const localFile =
     environment?.transport === "stdio" &&
     environment.localRun &&
@@ -195,11 +221,16 @@ function WorkflowContent({
     if (activeElement !== target.trigger && activeElement !== body) return;
     const row = stepsList.current?.children[target.index];
     const button =
+      (target.direction &&
+        row?.querySelector<HTMLButtonElement>(
+          `button[data-step-move="${target.direction}"]:enabled`,
+        )) ||
       row?.querySelector<HTMLButtonElement>(
-        `button[data-step-move="${target.direction}"]:enabled`,
-      ) ??
-      row?.querySelector<HTMLButtonElement>("button[data-step-move]:enabled");
-    button?.focus({ preventScroll: true });
+        target.direction
+          ? "button[data-step-move]:enabled"
+          : "button[data-step-remove]:enabled, button[data-step-edit]:enabled",
+      );
+    (button || jobHeading.current)?.focus({ preventScroll: true });
   }, [movingStep, document.revision, selectedJobId, view]);
 
   function select(id: string | null) {
@@ -232,26 +263,47 @@ function WorkflowContent({
     return !failure;
   }
 
-  async function moveStep(
+  async function updateSteps(
+    command: Extract<
+      WorkflowEditCommand,
+      { type: "step.move" | "step.remove" }
+    >,
+    from: number,
+    to: number,
+    trigger?: HTMLButtonElement,
+    direction?: StepDirection,
+  ) {
+    if (movingStep || editingStep !== null) return;
+    setMovingStep(true);
+    try {
+      const applied = await commit(command);
+      if (trigger) {
+        moveFocus.current = {
+          jobId: command.jobId,
+          index: applied ? to : from,
+          direction,
+          trigger,
+        };
+      }
+    } finally {
+      setMovingStep(false);
+    }
+  }
+
+  function moveStep(
     jobId: string,
     from: number,
     direction: StepDirection,
     trigger: HTMLButtonElement,
   ) {
-    if (movingStep || editingStep !== null) return;
     const to = from + (direction === "up" ? -1 : 1);
-    setMovingStep(true);
-    try {
-      const moved = await commit({ type: "step.move", jobId, from, to });
-      moveFocus.current = {
-        jobId,
-        index: moved ? to : from,
-        direction,
-        trigger,
-      };
-    } finally {
-      setMovingStep(false);
-    }
+    return updateSteps(
+      { type: "step.move", jobId, from, to },
+      from,
+      to,
+      trigger,
+      direction,
+    );
   }
 
   async function removeJob(id: string) {
@@ -360,15 +412,18 @@ function WorkflowContent({
               Refresh revision
             </Button>
           )}
-          {view === "diff" && document.diff && document.hostFile && (
-            <Button
-              color="primary"
-              size="sm"
-              onClick={() => void onSave().then(setFeedback)}
-            >
-              Save file
-            </Button>
-          )}
+          {view === "diff" &&
+            document.diff &&
+            document.hostFile &&
+            !document.externalFile && (
+              <Button
+                color="primary"
+                size="sm"
+                onClick={() => void onSave().then(setFeedback)}
+              >
+                Save file
+              </Button>
+            )}
           {(view === "source" || view === "diff") && (
             <>
               {document.newFile &&
@@ -475,6 +530,47 @@ function WorkflowContent({
         <p className="edit-feedback" role="alert">
           {feedback}
         </p>
+      )}
+      {document.externalFile && (view === "diff" || view === "source") && (
+        <section className="file-conflict" aria-label="External file change">
+          <h2>File changed outside Daggler</h2>
+          <p>Compare the latest file with your unsaved buffer.</p>
+          <WorkflowDiff
+            label="Latest file to current buffer"
+            compact
+            diff={createWorkflowDiff(
+              document.externalFile.source,
+              document.source,
+              document.path ?? undefined,
+            )}
+          />
+          <div className="edit-actions">
+            <Button
+              size="sm"
+              color="secondary"
+              variant="outline"
+              onClick={() => {
+                onResolveFile("buffer");
+                setView("diff");
+                setFeedback("Review your changes against the latest file.");
+              }}
+            >
+              Keep my buffer
+            </Button>
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
+              onClick={() => {
+                onResolveFile("file");
+                setView("source");
+                setFeedback("Loaded the latest file.");
+              }}
+            >
+              Use latest file
+            </Button>
+          </div>
+        </section>
       )}
       {view === "validate" && (
         <>
@@ -826,7 +922,7 @@ function WorkflowContent({
                       <p>Save or cancel the step edit before reordering.</p>
                     )}
                     {selectedJob.steps.length ? (
-                      <ol ref={stepsList}>
+                      <ol ref={stepsList} {...stepOrder.list}>
                         {selectedJob.steps.map((step, index) => {
                           const kind = step.kind;
                           const value =
@@ -839,9 +935,28 @@ function WorkflowContent({
                                 )
                               : undefined;
                           return (
-                            <li key={index} className="inspector-step">
+                            <li
+                              key={index}
+                              className="inspector-step"
+                              {...stepOrder.row(index)}
+                            >
                               <div className="inspector-step-row">
-                                <span>{step.name}</span>
+                                {editable &&
+                                  selectedJob.steps.length > 1 &&
+                                  !movingStep &&
+                                  editingStep === null && (
+                                    <span
+                                      className="step-drag-handle"
+                                      aria-hidden="true"
+                                      title="Drag to reorder"
+                                      {...stepOrder.handle(index)}
+                                    >
+                                      <DotsVertical />
+                                    </span>
+                                  )}
+                                <span className="inspector-step-label">
+                                  {step.name}
+                                </span>
                                 {editable && selectedJob.steps.length > 1 && (
                                   <div className="edit-actions">
                                     <Button
@@ -890,6 +1005,37 @@ function WorkflowContent({
                                     >
                                       <ArrowDownSm aria-hidden="true" />
                                     </Button>
+                                    <Button
+                                      color="secondary"
+                                      variant="ghost"
+                                      size="xs"
+                                      uniform
+                                      data-step-remove
+                                      aria-label={`Remove step ${index + 1}: ${step.name}`}
+                                      disabled={
+                                        movingStep ||
+                                        editingStep !== null ||
+                                        runnableSteps <=
+                                          Number(kind !== "unknown")
+                                      }
+                                      onClick={(event) =>
+                                        void updateSteps(
+                                          {
+                                            type: "step.remove",
+                                            jobId: selectedJob.id,
+                                            index,
+                                          },
+                                          index,
+                                          Math.min(
+                                            index,
+                                            selectedJob.steps.length - 2,
+                                          ),
+                                          event.currentTarget,
+                                        )
+                                      }
+                                    >
+                                      <Trash aria-hidden="true" />
+                                    </Button>
                                   </div>
                                 )}
                                 {editable && kind !== "unknown" ? (
@@ -899,6 +1045,7 @@ function WorkflowContent({
                                     size="xs"
                                     aria-label={`Edit step ${index + 1}: ${step.name}`}
                                     aria-expanded={editingStep === index}
+                                    data-step-edit
                                     disabled={movingStep}
                                     onClick={() =>
                                       setEditingStep(
@@ -1085,6 +1232,7 @@ export function WorkflowViewer() {
     editYaml,
     reviewWorkflow,
     refreshDraft,
+    resolveFile,
     saveHostFile,
     saveNewFile,
     exportYaml,
@@ -1120,8 +1268,18 @@ export function WorkflowViewer() {
     if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
+  if (state.kind === "cancelled")
+    return (
+      <section className="viewer" data-theme={theme}>
+        <div className="viewer-message">
+          <p>Workflow creation cancelled.</p>
+          <NewWorkflow onCreate={createWorkflow} />
+        </div>
+      </section>
+    );
   if (
     showInlineCard &&
+    !document?.builder &&
     document?.initialView !== "source" &&
     state.kind !== "run-action" &&
     state.kind !== "publish"
@@ -1213,7 +1371,12 @@ export function WorkflowViewer() {
               </div>
             </details>
           )}
-          {(document || github) && <NewWorkflow onCreate={createWorkflow} />}
+          {(document || github) && (
+            <NewWorkflow
+              launchKey={document?.builder ? document.documentId : undefined}
+              onCreate={createWorkflow}
+            />
+          )}
           {changeTheme && (
             <Button
               color="secondary"
@@ -1386,6 +1549,7 @@ export function WorkflowViewer() {
       )}
       {publish && (
         <PublishApproval
+          readTool={callWorkflowTool}
           view={publish}
           confirm={(approvalToken) =>
             void openGitHubTool(
@@ -1408,6 +1572,7 @@ export function WorkflowViewer() {
           onEdit={(command) => editWorkflow(document, command)}
           onEditYaml={(source) => editYaml(document.documentId, source)}
           onSave={() => saveHostFile(document)}
+          onResolveFile={(choice) => resolveFile(document, choice)}
           onCreateFile={() => saveNewFile(document)}
           onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}

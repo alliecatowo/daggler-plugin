@@ -1,5 +1,7 @@
 import type { PublishPreview, PublishReceipt } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { PublishRunComparison } from "./publish-run-comparison";
+import type { WorkflowTool } from "./workflow-lint";
 
 export type PublishView =
   PublishReceipt | (PublishPreview & { approvalToken: string; diff: string });
@@ -8,10 +10,12 @@ export function PublishApproval({
   view,
   confirm,
   openLink,
+  readTool,
 }: {
   view: PublishView;
   confirm: (approvalToken: string) => void;
   openLink: (url: string) => void;
+  readTool?: WorkflowTool;
 }) {
   const { target } = view;
   const preview = view.kind === "github-publish-preview";
@@ -92,6 +96,14 @@ export function PublishApproval({
           >
             Open branch on GitHub
           </Button>
+          {readTool && view.status === "published" && (
+            <PublishRunComparison
+              key={view.approvalId + view.commitSha}
+              receipt={view}
+              readTool={readTool}
+              openLink={openLink}
+            />
+          )}
         </>
       )}
     </section>

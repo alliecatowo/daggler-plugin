@@ -107,6 +107,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
     from: stepIndex.describe("Current zero-based step index"),
     to: stepIndex.describe("New zero-based step index"),
   }),
+  z.strictObject({ type: z.literal("step.remove"), jobId, index: stepIndex }),
   z.strictObject({
     type: z.literal("step.setRun"),
     jobId,
@@ -835,6 +836,8 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
     }
     case "step.move":
       return moveWorkflowStep(source, document, job, command);
+    case "step.remove":
+      return removeWorkflowStep(source, document, job, command);
     case "step.setRun":
       return updateStepValue(source, job, command.index, "run", command.run);
     case "step.setUses":
@@ -914,12 +917,76 @@ function moveWorkflowStep(
     ranges.at(-1)!.end,
     replacement,
   );
-  // Reject edits that would change a block scalar, alias binding, or another
-  // value while moving the source. The only semantic change is list order.
+  return verifyStepEdit(document, next, jobId, (steps) =>
+    steps.splice(to, 0, ...steps.splice(from, 1)),
+  );
+}
+
+function removeWorkflowStep(
+  source: string,
+  document: ReturnType<typeof parseDocument>,
+  job: YAMLMap,
+  { jobId, index }: Extract<WorkflowEditCommand, { type: "step.remove" }>,
+) {
+  const steps = job.get("steps", true);
+  if (job.has("uses") || !isSeq(steps)) return unsupported();
+  requireDirect(steps);
+  if (index >= steps.items.length)
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      "The selected step does not exist.",
+    );
+  if (
+    !steps.items.some(
+      (step, i) =>
+        i !== index && isMap(step) && (step.has("run") || step.has("uses")),
+    )
+  ) {
+    throw new EditRejected(
+      "INVALID_WORKFLOW",
+      "A job must keep at least one shell or action step.",
+    );
+  }
+
+  let { start, end } = movableStepRange(source, steps, index);
+  if (steps.flow) {
+    if (index < steps.items.length - 1) {
+      const next = movableStepRange(source, steps, index + 1).start;
+      if (!/^\s*,\s*$/.test(source.slice(end, next))) return unsupported();
+      end = next;
+    } else {
+      const previous = movableStepRange(source, steps, index - 1).end;
+      if (!/^\s*,\s*$/.test(source.slice(previous, start)))
+        return unsupported();
+      start = previous;
+    }
+  } else {
+    const newline = source.slice(end).match(/^[^\S\r\n]*(?:#[^\r\n]*)?\r?\n/);
+    if (newline) end += newline[0].length;
+    else if (end === source.length) {
+      // Preserve the absence of a final newline after deleting the final step.
+      const previous = source.slice(0, start).match(/\r?\n$/);
+      if (previous) start -= previous[0].length;
+    } else return unsupported();
+  }
+
+  const next = replace(source, start, end, "");
+  return verifyStepEdit(document, next, jobId, (steps) =>
+    steps.splice(index, 1),
+  );
+}
+
+function verifyStepEdit(
+  document: ReturnType<typeof parseDocument>,
+  next: string,
+  jobId: string,
+  edit: (steps: unknown[]) => void,
+) {
+  // Compare the parsed source to the intended list change. Reject unexpected
+  // changes to a neighboring block scalar, alias binding, or any other value.
   try {
     const expected = document.toJS({ maxAliasCount: 32 });
-    const expectedSteps: unknown[] = expected.jobs[jobId].steps;
-    expectedSteps.splice(to, 0, ...expectedSteps.splice(from, 1));
+    edit(expected.jobs[jobId].steps);
     const reordered = parseDocument(next, { schema: "core" });
     if (
       reordered.errors.length ||

@@ -67,8 +67,32 @@ try {
     .waitFor();
   assert.equal(await app.locator(".cm-lintRange-error").count(), 0);
   assert.ok(revisions.at(-1).revision > revisions.at(0).revision);
+  await app.getByRole("button", { name: "Diff", exact: true }).click();
+  await app.getByRole("button", { name: "Save file", exact: true }).click();
+  await app.getByText("Saved through the host.", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  const external = valid.replace("name: CI", "name: Remote update");
+  await page.evaluate((source) => window.replaceFixtureFile(source), external);
+  await buffer.getByText("Remote update", { exact: false }).waitFor();
+  const draft = valid.replace("name: CI", "name: My draft");
+  await buffer.fill(draft);
+  const concurrent = valid.replace("name: CI", "name: New upstream");
+  await page.evaluate(
+    (source) => window.replaceFixtureFile(source),
+    concurrent,
+  );
+  const conflict = app.getByRole("region", { name: "External file change" });
+  await conflict.getByLabel("Latest file to current buffer").waitFor();
+  const changes = await conflict.innerText();
+  assert.match(changes, /New upstream/);
+  assert.match(changes, /My draft/);
+  await conflict.getByRole("button", { name: "Keep my buffer" }).click();
+  await app.getByRole("button", { name: "Save file", exact: true }).click();
+  await app.getByText("Saved through the host.", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  assert.match(await buffer.innerText(), /My draft/);
   console.log(
-    "Compiled file editor and real MCP actionlint verified on unsaved YAML, including line 6, column 5, navigation, revision change, and clearing the finding.",
+    "Compiled file editor and real MCP actionlint verified on unsaved YAML, including line 6, column 5, navigation, revision change, clearing the finding, clean host refresh, and preserving unsaved edits across an external change.",
   );
 } finally {
   await browser.close();

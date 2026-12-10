@@ -1,0 +1,160 @@
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { workflowYaml } from "@daggler/workflow";
+import { z } from "zod";
+
+const fields = z.object({
+  name: z.string().trim().min(1).max(100),
+  filename: z
+    .string()
+    .max(100)
+    .regex(/^[A-Za-z0-9_-][A-Za-z0-9_.-]*\.ya?ml$/),
+  event: z.enum(["workflow_dispatch", "pull_request", "push"]),
+  command: z.string().trim().min(1).max(16384),
+});
+const defaultSource = workflowYaml("CI", "workflow_dispatch", [
+  {
+    type: "job.add",
+    jobId: "test",
+    name: "Test",
+    runsOn: "ubuntu-latest",
+    steps: [{ type: "run", run: "npm test" }],
+  },
+]);
+export const newWorkflowShortcut = {
+  title: "New workflow",
+  icons: [
+    {
+      src: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 5v14M5 12h14' stroke='currentColor' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E",
+      mimeType: "image/svg+xml",
+    },
+  ],
+  target: { type: "tool", name: "open_workflow_builder", arguments: {} },
+};
+export function registerWorkflowBuilder(
+  server: McpServer,
+  resourceUri: string,
+  privateDrafts: boolean,
+) {
+  registerAppTool(
+    server,
+    "open_workflow_builder",
+    {
+      title: "Create workflow",
+      description:
+        "Start a new editable GitHub Actions workflow. Set form to true to collect a name, file, event and command in a supported host.",
+      inputSchema: z.object({ form: z.boolean().optional() }),
+      annotations: {
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+      _meta: {
+        ui: { resourceUri },
+        "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+      },
+    },
+    async ({ form }) => {
+      const open = (
+        source: string,
+        path: string,
+        view: "create" | "fields",
+      ) => ({
+        content: [
+          {
+            type: "text" as const,
+            text:
+              view === "create"
+                ? "Opened the workflow builder."
+                : "Prepared " + path + " for review.",
+          },
+        ],
+        structuredContent: {
+          sourceKind: "provided",
+          path,
+          view,
+          newFile: view === "fields",
+        },
+        _meta: {
+          privateDraftsAvailable: privateDrafts,
+          workflowDocument: {
+            sourceKind: "provided",
+            path,
+            source,
+            view,
+            newFile: view === "fields",
+          },
+        },
+      });
+      const builder = () =>
+        open(defaultSource, ".github/workflows/ci.yml", "create");
+      const elicitation = server.server.getClientCapabilities()?.elicitation;
+      if (
+        !form ||
+        !elicitation ||
+        !("form" in elicitation || !("url" in elicitation))
+      )
+        return builder();
+      let result;
+      try {
+        result = await server.server.elicitInput({
+          mode: "form",
+          message: "Create a GitHub Actions workflow",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              name: {
+                type: "string",
+                title: "Workflow name",
+                default: "CI",
+                minLength: 1,
+                maxLength: 100,
+              },
+              filename: {
+                type: "string",
+                title: "File in .github/workflows",
+                default: "ci.yml",
+                maxLength: 100,
+              },
+              event: {
+                type: "string",
+                title: "Trigger",
+                enum: ["workflow_dispatch", "pull_request", "push"],
+                default: "workflow_dispatch",
+              },
+              command: {
+                type: "string",
+                title: "Test command",
+                default: "npm test",
+                minLength: 1,
+                maxLength: 16384,
+              },
+            },
+            required: ["name", "filename", "event", "command"],
+          },
+        });
+      } catch {
+        return builder();
+      }
+      if (result.action !== "accept")
+        return {
+          content: [{ type: "text", text: "Workflow creation cancelled." }],
+          structuredContent: { kind: "workflow-builder-cancelled" },
+        };
+      const parsed = fields.safeParse(result.content);
+      if (!parsed.success) return builder();
+      const { name, filename, event, command } = parsed.data;
+      const source = workflowYaml(name, event, [
+        {
+          type: "job.add",
+          jobId: "test",
+          name: "Test",
+          runsOn: "ubuntu-latest",
+          steps: [{ type: "run", run: command }],
+        },
+      ]);
+      return open(source, ".github/workflows/" + filename, "fields");
+    },
+  );
+}

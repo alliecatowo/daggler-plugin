@@ -8,6 +8,8 @@ import {
   type WorkflowInspection,
 } from "@daggler/workflow";
 
+import type { FileVersion } from "./host-workflow-file";
+
 export type DraftDecision = "accept" | "discard";
 
 export type WorkflowDocument = {
@@ -21,6 +23,8 @@ export type WorkflowDocument = {
   revision: number;
   diff: string;
   newFile?: boolean;
+  builder?: boolean;
+  externalFile?: FileVersion;
   hostFile?: { uri: string; etag: string };
   initialView?: "source" | "diff" | "fields";
   githubAvailable?: boolean;
@@ -75,6 +79,8 @@ export function parseToolDocument(result?: Record<string, unknown>) {
     result.path,
     result.source,
   );
+  document.builder = result.view === "create";
+  document.newFile = result.newFile === true;
   const snapshot = result.githubSnapshot;
   if (result.view === "fields" && document.inspection.kind === "workflow")
     document.initialView = "fields";
