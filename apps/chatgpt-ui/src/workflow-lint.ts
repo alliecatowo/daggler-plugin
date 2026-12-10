@@ -43,13 +43,20 @@ export function useWorkflowLint(
     revision: number;
     source: string;
   }>();
+  const remote =
+    editing &&
+    environment?.transport === "http" &&
+    environment.actionlint.available;
   const manual =
+    remote &&
     requested?.id === id &&
     requested.revision === revision &&
     requested.source === source;
   const enabled =
-    environment?.actionlint.available &&
-    (manual || (editing && environment.transport === "stdio"));
+    manual ||
+    (environment?.transport === "stdio" &&
+      environment.actionlint.available &&
+      editing);
   useEffect(() => {
     if (!enabled) return;
     let current = true;
@@ -89,7 +96,7 @@ export function useWorkflowLint(
       current = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, manual, source, revision, id, requested, call]);
+  }, [enabled, manual, requested, source, revision, id, call]);
   const latest =
     report?.id === id &&
     report.source === source &&
@@ -99,9 +106,11 @@ export function useWorkflowLint(
   return {
     report: latest,
     pending: Boolean(enabled && !latest),
-    run: () => {
-      setReport(undefined);
-      setRequested({ id, revision, source });
-    },
+    runRemote: remote
+      ? () => {
+          setReport(undefined);
+          setRequested({ id, revision, source });
+        }
+      : undefined,
   };
 }

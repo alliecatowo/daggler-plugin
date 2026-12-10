@@ -733,6 +733,7 @@ export function useWorkflowHost() {
         document.documentId !== documentId ||
         document.sourceKind === "draft" ||
         isRepositorySnapshot(document) ||
+        document.localOrigin?.ref ||
         document.source === source
       )
         return current;
@@ -762,6 +763,8 @@ export function useWorkflowHost() {
     if (editInFlight.current) return "An edit is already in progress.";
     if (isRepositorySnapshot(document))
       return "Create a private draft to edit this GitHub revision.";
+    if (document.localOrigin?.ref)
+      return "Open the working tree to edit this local workflow.";
     if (document.sourceKind !== "draft") {
       const edit = applyWorkflowEdit(
         {

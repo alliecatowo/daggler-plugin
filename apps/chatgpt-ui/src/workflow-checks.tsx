@@ -42,9 +42,13 @@ export function LintStatus({
   const panel = useRef<HTMLDivElement>(null);
   useAnchoredPopover(visible, trigger, panel, 0);
   const { diagnostics, kind } = document.inspection;
+  const issues = diagnostics.filter(
+    ({ severity }) => severity !== "info",
+  ).length;
+  const notes = diagnostics.length - issues;
   const status = diagnostics.some(({ severity }) => severity === "error")
     ? "error"
-    : diagnostics.length > 0 || kind === "unsupported"
+    : issues > 0 || kind === "unsupported"
       ? "warning"
       : "clean";
   return (
@@ -83,11 +87,13 @@ export function LintStatus({
         <span aria-live="polite">
           {pending
             ? "Checking…"
-            : diagnostics.length
-              ? `${diagnostics.length} lint ${diagnostics.length === 1 ? "issue" : "issues"}`
+            : issues
+              ? `${issues} lint ${issues === 1 ? "issue" : "issues"}`
               : kind === "unsupported"
                 ? "Lint unavailable"
-                : "Lint clear"}
+                : notes
+                  ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
+                  : "Lint clear"}
         </span>
       </Button>
       {visible && (
@@ -112,7 +118,8 @@ export function ValidationSummary({
 }) {
   const { diagnostics, jobs, edges, kind } = document.inspection;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
-  const warnings = diagnostics.length - errors;
+  const warnings = diagnostics.filter((d) => d.severity === "warning").length;
+  const notes = diagnostics.length - errors - warnings;
   return (
     <section className="workflow-check" aria-label="Lint results">
       <header className="check-head">
@@ -128,7 +135,9 @@ export function ValidationSummary({
                 ? `${errors} ${errors === 1 ? "error" : "errors"} to resolve`
                 : warnings
                   ? `${warnings} ${warnings === 1 ? "warning" : "warnings"} to review`
-                  : "No lint issues"}
+                  : notes
+                    ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
+                    : "No lint issues"}
           </h2>
         </div>
       </header>

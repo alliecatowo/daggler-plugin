@@ -3,10 +3,10 @@ import { DiagnosticRow } from "./atlas/diagnostic-row";
 import {
   previewWorkflowRepair,
   type WorkflowDiagnostic,
-  type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import type { SourceAnchor } from "./workflow-source-anchor";
 import type { WorkflowDocument } from "./workflow-document";
 
 export function WorkflowDiff({
@@ -40,10 +40,7 @@ export function WorkflowDiff({
 }
 
 type Preview = NonNullable<ReturnType<typeof previewWorkflowRepair>>;
-type ApplyRepair = (
-  command: WorkflowEditCommand,
-  expectedRevision: number,
-) => Promise<void>;
+type ApplyRepair = (repair: Preview) => Promise<void>;
 
 function RepairDisclosure({
   document,
@@ -76,7 +73,7 @@ function RepairDisclosure({
   async function accept(repair: Preview) {
     setApplying(true);
     try {
-      await apply(repair.command, repair.revision);
+      await apply(repair);
     } finally {
       setApplying(false);
     }
@@ -137,38 +134,79 @@ export function WorkflowDiagnostics({
   document,
   apply,
   onSourceLine,
+  reveal,
+  engineStatus,
+  runRemote,
+  lintPending,
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
-  onSourceLine: (line: number) => void;
+  onSourceLine: (anchor: SourceAnchor) => void;
+  reveal: boolean;
+  engineStatus?: string;
+  runRemote?: () => void;
+  lintPending: boolean;
 }) {
   const { diagnostics } = document.inspection;
+  const counts = { error: 0, warning: 0, info: 0 };
+  for (const { severity } of diagnostics) counts[severity]++;
+  const tray = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (reveal && tray.current) tray.current.open = true;
+  }, [reveal]);
   return (
-    <footer className="diagnostics">
-      <h2>
-        Diagnostics <span>{diagnostics.length}</span>
-      </h2>
-      {diagnostics.length ? (
-        <ul>
-          {diagnostics.map((diagnostic, index) => (
-            <DiagnosticRow
-              key={document.revision + ":" + index}
-              diagnostic={diagnostic}
-              onSourceLine={onSourceLine}
-            >
-              {diagnostic.repair && !isRepositorySnapshot(document) && (
-                <RepairDisclosure
-                  document={document}
-                  diagnostic={diagnostic}
-                  apply={apply}
-                />
-              )}
-            </DiagnosticRow>
-          ))}
-        </ul>
-      ) : (
-        <p>Lint clean.</p>
-      )}
-    </footer>
+    <details className="diagnostics" aria-label="Diagnostics" ref={tray}>
+      <summary className="diagnostic-tray-summary">
+        <strong>Diagnostics</strong>
+        <span data-severity="error">
+          {counts.error} {counts.error === 1 ? "error" : "errors"}
+        </span>
+        <span data-severity="warning">
+          {counts.warning} {counts.warning === 1 ? "warning" : "warnings"}
+        </span>
+        <span data-severity="info">{counts.info} info</span>
+        {engineStatus && (
+          <small className="lint-engine-status" role="status">
+            {engineStatus}
+          </small>
+        )}
+      </summary>
+      <div className="diagnostic-tray-body">
+        {runRemote && (
+          <Button
+            size="sm"
+            color="secondary"
+            variant="outline"
+            disabled={lintPending}
+            onClick={runRemote}
+          >
+            Check with server actionlint
+          </Button>
+        )}
+        {diagnostics.length ? (
+          <ul>
+            {diagnostics.map((diagnostic, index) => (
+              <DiagnosticRow
+                key={document.revision + ":" + index}
+                diagnostic={diagnostic}
+                onSourceLine={onSourceLine}
+              >
+                {diagnostic.repair &&
+                  !isRepositorySnapshot(document) &&
+                  !document.localOrigin?.ref && (
+                    <RepairDisclosure
+                      document={document}
+                      diagnostic={diagnostic}
+                      apply={apply}
+                    />
+                  )}
+              </DiagnosticRow>
+            ))}
+          </ul>
+        ) : (
+          <p>Lint clean.</p>
+        )}
+      </div>
+    </details>
   );
 }

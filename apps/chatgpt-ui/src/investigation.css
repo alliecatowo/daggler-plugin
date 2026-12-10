@@ -294,3 +294,41 @@
 .share-draft p {
   margin-bottom: 8px;
 }
+
+.inline-diagnostics {
+  border-block-start: 1px solid var(--color-border-subtle);
+  padding-block-start: 8px;
+  font-size: 13px;
+}
+.inline-diagnostics summary {
+  cursor: pointer;
+  line-height: 1.8;
+  font-weight: 600;
+}
+.inline-diagnostics summary span {
+  margin-inline-start: 9px;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.inline-diagnostics [data-severity="error"] {
+  color: var(--color-text-danger);
+}
+.inline-diagnostics [data-severity="warning"] {
+  color: var(--color-text-warning);
+}
+.inline-diagnostics [data-severity="info"] {
+  color: light-dark(#1e40af, #93c5fd);
+}
+.inline-diagnostics ul {
+  display: grid;
+  gap: 8px;
+  max-height: 14rem;
+  overflow: auto;
+  padding: 6px 0;
+  margin: 0;
+  list-style: none;
+}
+.inline-diagnostics p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

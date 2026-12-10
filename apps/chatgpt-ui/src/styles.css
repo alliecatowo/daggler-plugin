@@ -17,7 +17,7 @@ body {
 }
 
 .viewer {
-  overflow: hidden;
+  overflow: clip;
   color: var(--color-text);
   background: var(--color-surface);
   border: 1px solid var(--color-border-default);
@@ -444,6 +444,7 @@ body {
   z-index: 8;
   inset: 8px 16px 24px auto;
   width: min(340px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
   overflow: auto;
   min-width: 0;
   padding: 16px;
@@ -608,44 +609,78 @@ body {
 }
 
 .diagnostics {
-  padding: 13px 18px 15px;
+  position: sticky;
+  bottom: 0;
+  z-index: 12;
   border-top: 1px solid var(--color-border-subtle);
+  background: var(--color-surface);
   font-size: 13px;
 }
-
-.diagnostics h2 {
-  font-weight: 650;
-}
-.diagnostics h2 span {
-  color: var(--color-text-secondary);
-  font-weight: 400;
-  margin-left: 3px;
-}
-.diagnostics p {
-  margin-top: 3px;
-  color: var(--color-text-secondary);
-}
-.diagnostics ul {
-  display: grid;
-  gap: 8px;
-  margin-top: 8px;
-}
-.diagnostics li {
+.diagnostic-tray-summary {
   display: flex;
-  gap: 8px;
-  overflow-wrap: anywhere;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  padding: 9px 18px;
+  cursor: pointer;
+  list-style: none;
 }
-.diagnostics li strong {
-  text-transform: capitalize;
+.diagnostic-tray-summary::-webkit-details-marker {
+  display: none;
 }
-.diagnostics li strong[data-severity="error"] {
+.diagnostic-tray-summary::before {
+  content: "›";
+  font-size: 18px;
+  line-height: 1;
+}
+.diagnostics[open] .diagnostic-tray-summary::before {
+  transform: rotate(90deg);
+}
+.diagnostic-tray-summary [data-severity="error"] {
   color: var(--color-text-danger);
 }
-.diagnostics li strong[data-severity="warning"] {
+.diagnostic-tray-summary [data-severity="warning"] {
   color: var(--color-text-warning);
 }
-.diagnostics code {
-  color: var(--color-text-tertiary);
+.diagnostic-tray-summary [data-severity="info"] {
+  color: light-dark(#1e40af, #93c5fd);
+}
+.diagnostic-tray-summary .lint-engine-status {
+  margin-inline-start: auto;
+  margin-block-start: 0;
+}
+.diagnostic-tray-body {
+  max-height: min(34vh, 18rem);
+  overflow: auto;
+  padding: 0 18px 8px;
+}
+.diagnostic-tray-body p {
+  margin: 5px 0;
+  color: var(--color-text-secondary);
+}
+.diagnostic-tray-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.diagnostic-tray-body li {
+  overflow-wrap: anywhere;
+}
+.diagnostic-row-source {
+  display: grid;
+  justify-items: start;
+  width: 100%;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.diagnostic-row-source:is(:hover, :focus-visible) {
+  background: var(--color-surface-secondary);
 }
 
 .viewer-message {
@@ -1287,6 +1322,25 @@ body {
   padding: 18px;
   align-self: start;
 }
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  .graph-workspace > .inspector {
+    animation: inspector-enter 160ms ease-out both;
+  }
+  @keyframes inspector-enter {
+    from {
+      transform: translateX(12px);
+      opacity: 0;
+    }
+  }
+}
+.inspector-action-advisory {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.inspector-action-advisory span {
+  text-transform: capitalize;
+  font-weight: 650;
+}
 .graph-label {
   border-radius: 24px;
   padding: 5px 10px;
@@ -1352,34 +1406,6 @@ body {
   padding-top: 14px;
 }
 
-.yaml-lint-issue {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-  justify-content: space-between;
-  padding: 8px 14px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-.yaml-lint-copy {
-  flex: 1 1 16rem;
-  min-width: 0;
-}
-.yaml-lint-copy strong {
-  color: var(--color-text-warning);
-  text-transform: capitalize;
-}
-.yaml-lint-issue[data-severity="error"] strong {
-  color: var(--color-text-danger);
-}
-.yaml-lint-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
 .yaml-editor .cm-tooltip-lint {
   background: var(--color-surface);
   color: var(--color-text);
@@ -1410,6 +1436,9 @@ body {
 }
 .yaml-issue-rail button[data-severity="error"] {
   background: var(--color-text-danger, #d84946);
+}
+.yaml-issue-rail button[data-severity="info"] {
+  background: light-dark(#1d4ed8, #93c5fd);
 }
 .yaml-issue-rail button:is(:hover, :focus-visible) {
   width: 14px;

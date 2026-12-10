@@ -155,10 +155,9 @@ async function verifyVariant(base, theme, narrow) {
     await open("file");
     await app.getByRole("textbox", { name: "Workflow YAML" }).waitFor();
     const fileEditor = app.getByRole("region", { name: "YAML editor" });
-    await fileEditor.locator(".lint-engine-status").waitFor();
-    await fileEditor
-      .getByText(/Checking with actionlint/)
-      .waitFor({ state: "hidden" });
+    await activate(app.getByRole("button", { name: "Lint", exact: true }));
+    await app.locator(".diagnostic-tray-summary").waitFor();
+    await activate(app.getByRole("button", { name: "Lint", exact: true }));
     await shot("file", fileEditor);
     await activate(app.getByRole("button", { name: "Graph", exact: true }));
     const job = app.getByLabel("Inspect Build job", { exact: true });
@@ -369,20 +368,9 @@ async function verifyPinRepair(base) {
       `      - uses: '${ref}' # keep tag note`,
     ].join("\n");
     await editor.fill(source);
-    await app
-      .getByRole("button", {
-        name: "Fix SEC_MUTABLE_REF: pin " + ref + " to the reviewed commit",
-      })
-      .click();
-    await editor
-      .getByText(`uses: '${pinned}' # keep tag note`, { exact: false })
-      .waitFor();
-    await editor.press("ControlOrMeta+z");
-    await editor
-      .getByText(`uses: '${ref}' # keep tag note`, { exact: false })
-      .waitFor();
-    await app.getByRole("button", { name: "Lint", exact: true }).click();
-    const finding = app
+    const diagnostics = app.locator('details[aria-label="Diagnostics"]');
+    await app.getByRole("button", { name: "Lint", exact: true }).press("Enter");
+    const finding = diagnostics
       .locator(".atlas-diagnostic")
       .filter({ hasText: "SEC_MUTABLE_REF" });
     await finding
@@ -396,6 +384,10 @@ async function verifyPinRepair(base) {
     await app.getByRole("button", { name: "YAML", exact: true }).click();
     await editor
       .getByText(`uses: '${pinned}' # keep tag note`, { exact: false })
+      .waitFor();
+    await editor.press("ControlOrMeta+z");
+    await editor
+      .getByText(`uses: '${ref}' # keep tag note`, { exact: false })
       .waitFor();
     console.log(
       "Verified exact action pin, source Undo, review diff, and draft apply.",

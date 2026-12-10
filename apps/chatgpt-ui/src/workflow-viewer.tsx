@@ -4,6 +4,7 @@ import {
   readFieldValues,
   readWorkflowStep,
   valueAtPath,
+  workflowSelectedJobSourceRanges,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
@@ -63,7 +64,11 @@ import {
   type WorkflowEnvironment,
   type WorkflowTool,
 } from "./workflow-lint";
-import { WorkflowYamlEditor } from "./workflow-yaml-editor";
+import {
+  WorkflowYamlEditor,
+  type YamlEditorActions,
+} from "./workflow-yaml-editor";
+import type { SourceAnchor } from "./workflow-source-anchor";
 import {
   FixtureBranchPicker,
   FixtureFilePicker,
@@ -156,7 +161,13 @@ function WorkflowContent({
   const reviewRemoval = removalRevision === document.revision;
   const [removingJob, setRemovingJob] = useState(false);
   const [feedback, setFeedback] = useState<string>();
-  const [anchor, setAnchor] = useState<{ line: number } | null>(null);
+  const [sourceTarget, setSourceTarget] = useState<{
+    revision: number;
+    anchor: SourceAnchor;
+  }>();
+  const anchor =
+    sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
+  const yamlActions = useRef<YamlEditorActions>(null);
   const [reviewing, setReviewing] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
@@ -175,7 +186,7 @@ function WorkflowContent({
     document,
     environment,
     callWorkflowTool,
-    view === "source" && kind !== "unsupported",
+    kind !== "unsupported",
   );
   const diagnostics = lint.report?.result
     ? [...document.inspection.diagnostics, ...lint.report.result.diagnostics]
@@ -198,6 +209,18 @@ function WorkflowContent({
       ),
     [document.source, diagnosed.inspection, execution, document.githubSnapshot],
   );
+  const selectedSource = useMemo(
+    () =>
+      view === "graph" && selectedJobId
+        ? workflowSelectedJobSourceRanges(document.source, selectedJobId)
+        : undefined,
+    [document.source, selectedJobId, view],
+  );
+  function openSourceAt(anchor: SourceAnchor) {
+    setLintOpen(false);
+    setSourceTarget({ revision: document.revision, anchor });
+    setView("source");
+  }
   const showActionSteps =
     view === "graph" && selectedJob?.steps.some(({ kind }) => kind === "uses");
   const actionFields = useMemo(
@@ -409,28 +432,28 @@ function WorkflowContent({
     }
   }
 
-  const diagnosticsInPopover =
-    (view === "graph" && jobs.length > 0) ||
-    view === "fields" ||
-    (view === "source" && yamlEditable);
-  const diagnosticPanel =
-    diagnostics.length > 0 ? (
-      <WorkflowDiagnostics
-        document={diagnosed}
-        onSourceLine={(line) => {
+  const diagnosticPanel = diagnostics.length > 0 && (
+    <WorkflowDiagnostics
+      document={diagnosed}
+      reveal
+      lintPending={lint.pending}
+      onSourceLine={openSourceAt}
+      apply={async (repair) => {
+        if (snapshot) return;
+        if (document.revision !== repair.revision) {
+          setFeedback("The workflow changed. Open the fix again.");
+          return;
+        }
+        if (view === "source" && yamlEditable && yamlActions.current) {
+          yamlActions.current.applyRepair(repair);
           setLintOpen(false);
-          setAnchor({ line });
-          setView("source");
-        }}
-        apply={async (command, expectedRevision) => {
-          if (document.revision !== expectedRevision) {
-            setFeedback("The workflow changed. Open the fix again.");
-            return;
-          }
-          if (await commit(command)) setView("diff");
-        }}
-      />
-    ) : null;
+        } else if (await commit(repair.command)) {
+          setLintOpen(false);
+          setView("diff");
+        }
+      }}
+    />
+  );
 
   return (
     <>
@@ -463,7 +486,7 @@ function WorkflowContent({
               size="sm"
               aria-pressed={view === "source"}
               onClick={() => {
-                setAnchor(null);
+                setSourceTarget(undefined);
                 setView("source");
               }}
             >
@@ -515,20 +538,20 @@ function WorkflowContent({
                               : "Unavailable on this server."))}
                   </p>
                 </div>
-                {environment.actionlint.available && (
+                {lint.runRemote && (
                   <Button
                     size="sm"
                     color="secondary"
                     variant="outline"
                     disabled={lint.pending}
-                    onClick={lint.run}
+                    onClick={lint.runRemote}
                   >
                     Run actionlint
                   </Button>
                 )}
               </section>
             )}
-            {diagnosticsInPopover && diagnosticPanel}
+            {diagnosticPanel}
           </LintStatus>
         </div>
         <div
@@ -736,7 +759,7 @@ function WorkflowContent({
         source={document.source}
         revision={document.revision}
         onEdit={editable ? onEdit : undefined}
-        onSourceLine={(line) => setAnchor({ line })}
+        onSourceLine={(line) => openSourceAt({ line })}
         actions={
           onExport || canCopyYaml ? (
             <details className="yaml-file-actions">
@@ -784,14 +807,7 @@ function WorkflowContent({
             path={document.path}
             source={document.source}
             diagnostics={diagnostics}
-            engineStatus={
-              lint.pending
-                ? "Checking with actionlint…"
-                : (lint.report?.message ??
-                  (lint.report?.result
-                    ? "actionlint " + lint.report.result.version
-                    : undefined))
-            }
+            actions={yamlActions}
             revision={document.revision}
             visible={view === "source"}
             anchor={anchor}
@@ -1025,6 +1041,16 @@ function WorkflowContent({
                         {selectedJob.name}
                       </h2>
                       <code>{selectedJob.id}</code>
+                      {selectedSource && (
+                        <Button
+                          size="xs"
+                          color="secondary"
+                          variant="ghost"
+                          onClick={() => openSourceAt(selectedSource.job)}
+                        >
+                          View job YAML
+                        </Button>
+                      )}
                       <Button
                         size="xs"
                         color="secondary"
@@ -1052,6 +1078,7 @@ function WorkflowContent({
                       <ol ref={stepsList} {...stepOrder.list}>
                         {selectedJob.steps.map((step, index) => {
                           const kind = step.kind;
+                          const sourceSpan = selectedSource?.steps[index];
                           const action =
                             kind === "uses"
                               ? valueAtPath(actionFields, [
@@ -1063,6 +1090,22 @@ function WorkflowContent({
                               : undefined;
                           const actionRef = valueAtPath(action, ["uses"]);
                           const inputs = valueAtPath(action, ["with"]);
+                          const advisories =
+                            kind === "uses" && sourceSpan
+                              ? diagnostics.filter(
+                                  ({ code, line, column }) =>
+                                    /^ACT[0-9]+$/.test(code) &&
+                                    line !== undefined &&
+                                    line >= sourceSpan.line &&
+                                    line <= sourceSpan.endLine &&
+                                    (line !== sourceSpan.line ||
+                                      !column ||
+                                      column >= sourceSpan.column) &&
+                                    (line !== sourceSpan.endLine ||
+                                      !column ||
+                                      column < sourceSpan.endColumn),
+                                )
+                              : [];
                           const inputCount =
                             inputs &&
                             typeof inputs === "object" &&
@@ -1119,6 +1162,19 @@ function WorkflowContent({
                                     </div>
                                   )}
                                 </div>
+                                {sourceSpan && (
+                                  <Button
+                                    type="button"
+                                    size="xs"
+                                    color="secondary"
+                                    variant="ghost"
+                                    uniform
+                                    aria-label={`View YAML for step ${index + 1}: ${step.name}`}
+                                    onClick={() => openSourceAt(sourceSpan)}
+                                  >
+                                    <Code aria-hidden="true" />
+                                  </Button>
+                                )}
                                 {editable && selectedJob.steps.length > 1 && (
                                   <div className="edit-actions">
                                     <Button
@@ -1221,6 +1277,23 @@ function WorkflowContent({
                                   <code>{kind}</code>
                                 )}
                               </div>
+                              {advisories.map(
+                                (
+                                  { code, severity, message, line, column },
+                                  advisoryIndex,
+                                ) => (
+                                  <button
+                                    className="diagnostic-source-link inspector-action-advisory"
+                                    type="button"
+                                    key={`${code}:${advisoryIndex}`}
+                                    onClick={() =>
+                                      line && openSourceAt({ line, column })
+                                    }
+                                  >
+                                    <span>{severity}</span> · {message}
+                                  </button>
+                                ),
+                              )}
                               {editable &&
                                 editingStep === index &&
                                 kind !== "unknown" &&
@@ -1348,8 +1421,6 @@ function WorkflowContent({
           </div>
         )}
       </div>
-
-      {!diagnosticsInPopover && diagnosticPanel}
     </>
   );
 }

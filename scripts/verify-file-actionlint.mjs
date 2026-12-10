@@ -37,13 +37,17 @@ try {
     "name: CI\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps: [{run: echo pass}]";
   const invalid = valid.replace("    steps:", "    banana: true\n    steps:");
   await buffer.fill(invalid);
-  const finding = app.getByRole("group", { name: "Current lint finding" });
-  await finding.getByText(/unexpected key "banana"/).waitFor();
-  await finding.getByRole("button", { name: "Line 6" }).click();
+  const diagnostics = app.locator('details[aria-label="Diagnostics"]');
+  const lint = app.getByRole("button", { name: "Lint", exact: true });
+  const openLint = async () => {
+    if ((await lint.getAttribute("aria-expanded")) !== "true")
+      await lint.press("Enter");
+  };
+  const find = (message) =>
+    diagnostics.getByRole("button").filter({ hasText: message });
+  await openLint();
+  await find(/unexpected key "banana"/).click();
   assert.ok(await app.locator(".cm-lintRange-error").count());
-  await app
-    .getByRole("button", { name: "Jump to error on line 6", exact: true })
-    .click();
   assert.ok(
     await buffer.evaluate((node) =>
       node.contains(node.ownerDocument.activeElement),
@@ -59,22 +63,63 @@ try {
       ),
     ),
   );
+  const sample = [
+    "name: CI",
+    "on: push",
+    "permissions: {contents: read}",
+    "jobs:",
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/setup-node@v4",
+    "        with:",
+    "          node-version: 22",
+    "      - run: npm ci",
+  ].join("\n");
+  await buffer.fill(sample);
+  await openLint();
+  await find(/cache/i).waitFor();
+  await find(/unexpected key "banana"/).waitFor({ state: "hidden" });
+  await find(/cache/i).click();
+  await buffer
+    .locator(".cm-line")
+    .filter({ hasText: "actions/setup-node@v4" })
+    .waitFor();
+  await buffer.fill(
+    sample.replace(
+      "node-version: 22",
+      "node-version: 22\n          cache: npm",
+    ),
+  );
+  await find(/cache/i).waitFor({ state: "hidden" });
+  const recheck = page.waitForResponse((response) => {
+    if (!response.url().includes("/fixture/draft-tool")) return false;
+    const request = response.request().postDataJSON();
+    return (
+      request?.name === "lint_workflow_actionlint" &&
+      request.arguments?.source === valid
+    );
+  });
   await buffer.fill(valid);
-  await app.getByRole("button", { name: "Lint", exact: true }).click();
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  const checked = (await (await recheck).json()).structuredContent;
+  assert.deepEqual(checked.diagnostics, []);
+  assert.ok(checked.revision > revisions.at(0).revision);
+  await openLint();
   await app
-    .getByRole("button", { name: "Run actionlint", exact: true })
-    .click();
-  await app
-    .getByRole("region", { name: "actionlint" })
-    .getByText(/Checked revision .* · 0 findings/)
+    .getByRole("region", { name: "Lint results" })
+    .getByText("No lint issues")
     .waitFor();
+  assert.equal(
+    await app
+      .getByRole("button", { name: "Run actionlint", exact: true })
+      .count(),
+    0,
+  );
+  await lint.press("Escape");
   await app.getByRole("button", { name: "YAML", exact: true }).click();
-  await app
-    .getByRole("region", { name: "YAML editor" })
-    .getByText(/(?:Lint clean|Daggler checks clean)/)
-    .waitFor();
+  await buffer.waitFor();
   assert.equal(await app.locator(".cm-lintRange-error").count(), 0);
-  assert.ok(revisions.at(-1).revision > revisions.at(0).revision);
   await app.getByRole("button", { name: "Diff", exact: true }).click();
   await app.getByRole("button", { name: "Save file", exact: true }).click();
   await app.getByText("Saved through the host.", { exact: true }).waitFor();
@@ -100,7 +145,7 @@ try {
   await app.getByRole("button", { name: "YAML", exact: true }).click();
   assert.match(await buffer.innerText(), /My draft/);
   console.log(
-    "Compiled file editor and real MCP actionlint verified on unsaved YAML, including line 6, column 5, navigation, revision change, clearing the finding, clean host refresh, and preserving unsaved edits across an external change.",
+    "Compiled file editor and real MCP actionlint verified on unsaved YAML, including line 6, column 5, navigation, automatic lint, live cache advisories, clean host refresh, and preserving unsaved edits across an external change.",
   );
 } finally {
   await browser.close();
