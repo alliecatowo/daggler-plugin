@@ -1,4 +1,9 @@
-import { file, runOrigin } from "./workflow-fixture.js";
+import {
+  file,
+  runOrigin,
+  repositoryWorkflowOrigin,
+  repositoryWorkflowSource,
+} from "./workflow-fixture.js";
 // Presentation fixtures only. The embedded widget is the production build.
 const repository = { owner: "sample", name: "sandbox" };
 const run = {
@@ -197,6 +202,7 @@ const sessionId =
 sessionStorage.setItem("daggler-preview-session", sessionId);
 const draftTools = new Set([
   "create_run_workflow_draft",
+  "create_repository_workflow_draft",
   "get_workflow_draft",
   "apply_workflow_edit",
   "preview_workflow_diff",
@@ -255,6 +261,35 @@ async function readTool(name, args, meta) {
       });
     case "list_workflow_runs":
       return result(history(args));
+    case "open_repository_workflow":
+      if (
+        args.owner !== repository.owner ||
+        args.repo !== repository.name ||
+        args.workflowId !== repositoryWorkflowOrigin.workflowId ||
+        args.expectedRepositoryId !==
+          repositoryWorkflowOrigin.expectedRepositoryId ||
+        (args.ref !== undefined && args.ref !== repositoryWorkflowOrigin.ref)
+      ) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: "The selected fixture workflow is unavailable.",
+            },
+          ],
+        };
+      }
+      return result(
+        {
+          sourceKind: "provided",
+          path: repositoryWorkflowOrigin.path,
+          fileOrigin: repositoryWorkflowOrigin,
+          privateDrafts: true,
+          view: "source",
+        },
+        { source: repositoryWorkflowSource },
+      );
     case "get_workflow_run":
       if (args.runId === active.id && args.attempt === active.attempt)
         return result(

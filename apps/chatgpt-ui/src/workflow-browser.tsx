@@ -117,6 +117,9 @@ export function WorkflowBrowser({
     expectedRepositoryId,
   };
   const retainedScope = runScopeLabel({ ...filters, workflowId: undefined });
+  const ref = filters?.branch ? `refs/heads/${filters.branch}` : undefined;
+  const openYaml = (workflowId: number) =>
+    void openTool("open_repository_workflow", { ...input, workflowId, ref });
   const choose = (workflowId?: number) =>
     void openTool("list_workflow_runs", {
       ...input,
@@ -163,6 +166,17 @@ export function WorkflowBrowser({
                 </span>
                 <ChevronRight className="catalog-open" aria-hidden="true" />
               </button>
+              <Button
+                color="secondary"
+                size="sm"
+                variant="outline"
+                disabled={!canChangeScope}
+                aria-label={`Open YAML for ${workflow.name} · workflow ${workflow.id}`}
+                className="catalog-source"
+                onClick={() => openYaml(workflow.id)}
+              >
+                Open YAML
+              </Button>
             </li>
           ))}
         </ul>

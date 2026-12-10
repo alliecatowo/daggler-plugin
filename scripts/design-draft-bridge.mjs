@@ -8,7 +8,12 @@ import {
   registerDraftTools,
   WorkflowDraftStore,
 } from "../apps/mcp-server/dist/drafts/index.js";
-import { file, runOrigin } from "../docs/design/live/workflow-fixture.js";
+import {
+  file,
+  runOrigin,
+  repositoryWorkflowOrigin,
+  repositoryWorkflowSource,
+} from "../docs/design/live/workflow-fixture.js";
 
 const environmentTools = new Set([
   "get_workflow_environment",
@@ -16,6 +21,7 @@ const environmentTools = new Set([
 ]);
 const allowed = new Set([
   "create_run_workflow_draft",
+  "create_repository_workflow_draft",
   "get_workflow_draft",
   "apply_workflow_edit",
   "preview_workflow_diff",
@@ -50,6 +56,21 @@ export function createDraftBridge() {
           auth?.token === "local-fixture" ? owner : undefined,
         resourceMetadataUrl: "http://127.0.0.1/fixture",
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        githubRepositorySource: async (_auth, origin) => {
+          if (
+            origin.owner !== repositoryWorkflowOrigin.owner ||
+            origin.repo !== repositoryWorkflowOrigin.repo ||
+            origin.workflowId !== repositoryWorkflowOrigin.workflowId ||
+            origin.ref !== repositoryWorkflowOrigin.ref
+          )
+            throw new Error(
+              "No fixture matches this selected repository workflow.",
+            );
+          return {
+            fileOrigin: repositoryWorkflowOrigin,
+            source: repositoryWorkflowSource,
+          };
+        },
         githubRunSource: async (_auth, origin) => {
           if (
             origin.owner !== runOrigin.owner ||

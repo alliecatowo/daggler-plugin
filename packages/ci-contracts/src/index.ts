@@ -30,6 +30,62 @@ export const runWorkflowOriginSchema = runInput.extend({
 });
 export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
 
+export const repositoryWorkflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+
+const repositoryWorkflowRef = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^\s~^:?*\[\\]+$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("@{") &&
+      !ref.includes("//") &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      ref
+        .split("/")
+        .every(
+          (segment) => !segment.startsWith(".") && !segment.endsWith(".lock"),
+        ),
+  );
+
+export const repositoryWorkflowInput = repositoryInput.extend({
+  workflowId: githubId,
+  expectedRepositoryId: githubId.optional(),
+  ref: repositoryWorkflowRef.optional(),
+});
+
+export const repositoryWorkflowOriginSchema = repositoryWorkflowInput.extend({
+  expectedRepositoryId: githubId,
+  ref: repositoryWorkflowRef,
+  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+  path: repositoryWorkflowPath,
+});
+
+export type RepositoryWorkflowOrigin = z.infer<
+  typeof repositoryWorkflowOriginSchema
+>;
+
+export const repositoryBranchesInput = repositoryInput.extend({
+  expectedRepositoryId: githubId.optional(),
+  page: z.number().int().min(1).max(50).default(1),
+});
+export const repositoryBranchesSchema = z.object({
+  repository: repositorySchema,
+  expectedRepositoryId: githubId,
+  branches: z.array(
+    z.object({ name: z.string(), headSha: z.string().regex(/^[a-f\d]{40}$/i) }),
+  ),
+  page: z.number().int().positive(),
+  hasNextPage: z.boolean(),
+});
+export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
+
 export const liveRunSchema = z.object({
   id: githubId,
   name: z.string(),

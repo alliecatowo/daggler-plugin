@@ -3,6 +3,8 @@ import {
   hasFailureConclusion,
   maxRunListPage,
   runActionReviewedSha,
+  repositoryWorkflowOriginSchema,
+  repositoryWorkflowPath,
   type PublicationComparison,
   type PublicationComparisonInput,
   type SandboxPublishPolicy,
@@ -1000,6 +1002,76 @@ export class GitHubActions {
     );
   }
 
+  async listBranches(
+    request: RepositoryTarget & { page: number; expectedRepositoryId?: number },
+  ) {
+    const { target, repositoryId, repository } =
+      await this.#browseRepository(request);
+    const { data, headers } = await this.#api.rest.repos.listBranches({
+      ...target,
+      page: request.page,
+      per_page: 20,
+    });
+    return {
+      repository,
+      expectedRepositoryId: repositoryId,
+      branches: data.map(({ name, commit }) => ({ name, headSha: commit.sha })),
+      page: request.page,
+      hasNextPage:
+        request.page < maxRunListPage &&
+        (headers.link?.includes('rel="next"') ?? false),
+    };
+  }
+
+  async getRepositoryWorkflowSource(
+    request: RepositoryTarget & {
+      workflowId: number;
+      ref?: string;
+      expectedRepositoryId?: number;
+    },
+  ) {
+    const repository = await this.#findRepository(request);
+    if (
+      request.expectedRepositoryId !== undefined &&
+      request.expectedRepositoryId !== repository.id
+    ) {
+      throw new GitHubToolError(
+        "The selected repository changed. Reopen the workflow catalog.",
+      );
+    }
+    const target = { owner: repository.owner.login, repo: repository.name };
+    const ref = request.ref ?? `refs/heads/${repository.default_branch}`;
+    const [{ data: workflow }, { data: commit }] = await Promise.all([
+      this.#api.rest.actions.getWorkflow({
+        ...target,
+        workflow_id: request.workflowId,
+      }),
+      this.#api.rest.repos.getCommit({ ...target, ref }),
+    ]);
+    if (
+      workflow.id !== request.workflowId ||
+      !repositoryWorkflowPath.safeParse(workflow.path).success
+    ) {
+      throw new GitHubToolError(
+        "GitHub did not return the selected workflow and a supported YAML path.",
+      );
+    }
+    const fileOrigin = repositoryWorkflowOriginSchema.parse({
+      ...target,
+      workflowId: workflow.id,
+      expectedRepositoryId: repository.id,
+      ref,
+      headSha: commit.sha.toLowerCase(),
+      path: workflow.path,
+    });
+    const source = await this.#readWorkflowFile(
+      target,
+      fileOrigin.path,
+      fileOrigin.headSha,
+    );
+    return { fileOrigin, source };
+  }
+
   async getWorkflowSource(request: RunTarget) {
     const { target, repository, run, summary } = await this.#getRun(request);
     const path = run.path?.split("@", 1)[0];
@@ -1012,26 +1084,35 @@ export class GitHubActions {
         "This run does not identify a workflow file and commit in its repository.",
       );
     }
+    const source = await this.#readWorkflowFile(target, path, run.head_sha);
+    return { repository, run: summary, path, source };
+  }
+
+  async #readWorkflowFile(
+    target: RepositoryTarget,
+    path: string,
+    headSha: string,
+  ) {
     const { data } = await this.#api.rest.repos.getContent({
       ...target,
       path,
-      ref: run.head_sha,
+      ref: headSha,
     });
     if (
       Array.isArray(data) ||
       data.type !== "file" ||
       data.encoding !== "base64" ||
+      data.path !== path ||
       data.size > MAX_WORKFLOW_SOURCE_LENGTH
     ) {
       throw new GitHubToolError(
-        "GitHub did not return a supported workflow YAML file at this run’s commit.",
+        "GitHub did not return the requested workflow YAML file at this commit.",
       );
     }
     const bytes = Buffer.from(data.content, "base64");
     if (bytes.byteLength > MAX_WORKFLOW_SOURCE_LENGTH) {
       throw new GitHubToolError("This workflow is too large to display.");
     }
-    const source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return { repository, run: summary, path, source };
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   }
 }

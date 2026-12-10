@@ -282,6 +282,11 @@ export function createMcpServer({
           }
           return { path, source, headSha: run.headSha };
         },
+        githubRepositorySource: async (authInfo, origin) => {
+          const token = await github.authorize(authInfo);
+          if (!token) return;
+          return new GitHubActions(token).getRepositoryWorkflowSource(origin);
+        },
       });
     if (runActions)
       registerSandboxRunTools(server, {

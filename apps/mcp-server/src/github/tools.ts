@@ -19,6 +19,11 @@ import {
   repositoryListInputSchema,
   repositoryListSchema,
   repositorySchema,
+  repositoryWorkflowInput,
+  repositoryBranchesInput,
+  repositoryBranchesSchema,
+  repositoryWorkflowOriginSchema,
+  repositoryWorkflowPath,
   runDetailsSchema,
   runInput,
   runListInputSchema,
@@ -28,6 +33,7 @@ import {
   workflowListInputSchema,
   type LiveRun,
   type SandboxControls,
+  type RepositoryWorkflowOrigin,
 } from "@daggler/ci-contracts";
 
 export interface GitHubToolsOptions {
@@ -40,6 +46,11 @@ export interface GitHubToolsOptions {
     input: { owner: string; repo: string },
     run: LiveRun,
   ): Promise<SandboxControls | undefined>;
+  workflowDispatch?(
+    auth: AuthInfo | undefined,
+    origin: RepositoryWorkflowOrigin,
+    source: string,
+  ): Promise<SandboxControls["dispatch"]>;
   /** Returns null when a saved default no longer has access. */
   defaultRepository?(
     authInfo: AuthInfo | undefined,
@@ -334,6 +345,70 @@ export function registerGitHubTools(
         }),
     );
   }
+  registerAppTool(
+    server,
+    "list_repository_branches",
+    {
+      title: "List repository branches",
+      description:
+        "List branches and head commits for the selected authorized repository.",
+      inputSchema: repositoryBranchesInput,
+      outputSchema: repositoryBranchesSchema,
+      annotations: readOnly,
+      _meta: {
+        ...cardMetadata,
+        ui: { ...cardMetadata.ui, visibility: ["app"] },
+      },
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const branches = await github.listBranches(input);
+        return message(
+          `GitHub returned ${branches.branches.length} branches.`,
+          branches,
+        );
+      }),
+  );
+  registerAppTool(
+    server,
+    "open_repository_workflow",
+    {
+      title: "Open repository workflow YAML",
+      description:
+        "Read the selected workflow ID at a GitHub ref for static inspection, including workflows without runs. Use the repository default branch when no ref is supplied.",
+      inputSchema: repositoryWorkflowInput,
+      outputSchema: z.object({
+        sourceKind: z.literal("provided"),
+        path: repositoryWorkflowPath,
+        fileOrigin: repositoryWorkflowOriginSchema,
+        privateDrafts: z.boolean(),
+        view: z.literal("source"),
+      }),
+      annotations: readOnly,
+      _meta: cardMetadata,
+    },
+    (input, { authInfo }) =>
+      withGitHub(authInfo, async (github) => {
+        const { fileOrigin, source } =
+          await github.getRepositoryWorkflowSource(input);
+        const dispatch = await options
+          .workflowDispatch?.(authInfo, fileOrigin, source)
+          .catch(() => undefined);
+        return {
+          ...message(
+            `Opened ${fileOrigin.path} at GitHub commit ${fileOrigin.headSha}.`,
+            {
+              sourceKind: "provided",
+              path: fileOrigin.path,
+              fileOrigin,
+              privateDrafts: options.privateDrafts === true,
+              view: "source",
+            },
+          ),
+          _meta: { source, ...(dispatch && { dispatch }) },
+        };
+      }),
+  );
   registerAppTool(
     server,
     "open_run_workflow",

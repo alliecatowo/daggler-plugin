@@ -1,5 +1,7 @@
 import {
   runWorkflowOriginSchema,
+  repositoryWorkflowOriginSchema,
+  type RepositoryWorkflowOrigin,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import { createHash, randomUUID } from "node:crypto";
@@ -26,7 +28,12 @@ export type DraftDocument = {
   diff: string;
   accepted?: true;
   origin?: RunWorkflowOrigin;
+  fileOrigin?: RepositoryWorkflowOrigin;
 };
+
+function draftOrigin(origin: RunWorkflowOrigin | RepositoryWorkflowOrigin) {
+  return "runId" in origin ? { origin } : { fileOrigin: origin };
+}
 
 type DraftRow = {
   draft_id: string;
@@ -164,6 +171,8 @@ export class WorkflowDraftStore {
     origin,
     accepted,
   }: DraftRow): DraftDocument {
+    const storedOrigin = origin ? JSON.parse(origin) : undefined;
+    const file = repositoryWorkflowOriginSchema.safeParse(storedOrigin);
     return {
       id: draft_id,
       path,
@@ -172,9 +181,9 @@ export class WorkflowDraftStore {
       inspection: inspectWorkflow(source),
       diff: createWorkflowDiff(base, source, path),
       ...(accepted && { accepted: true }),
-      ...(origin && {
-        origin: runWorkflowOriginSchema.parse(JSON.parse(origin)),
-      }),
+      ...(file.success
+        ? { fileOrigin: file.data }
+        : origin && { origin: runWorkflowOriginSchema.parse(storedOrigin) }),
     };
   }
 
@@ -187,7 +196,7 @@ export class WorkflowDraftStore {
     owner: Owner,
     path: string,
     source: string,
-    origin?: RunWorkflowOrigin,
+    origin?: RunWorkflowOrigin | RepositoryWorkflowOrigin,
   ) {
     if (Buffer.byteLength(source) > MAX_WORKFLOW_SOURCE_LENGTH)
       return undefined;
@@ -224,7 +233,7 @@ export class WorkflowDraftStore {
       inspection,
       revision: 0,
       diff: "",
-      ...(origin && { origin }),
+      ...(origin && draftOrigin(origin)),
     } satisfies DraftDocument;
   }
 
