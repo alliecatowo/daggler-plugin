@@ -527,3 +527,42 @@
 .graph-run-actions button {
   background: var(--atlas-panel);
 }
+.graph .job-tile.atlas-job[data-rerun="true"] {
+  padding-block-start: 27px;
+}
+.atlas-job[data-rerun="true"] .atlas-job-status {
+  inset-inline-end: 35px;
+}
+.atlas-job-rerun {
+  position: absolute;
+  inset-inline-end: 4px;
+  inset-block-start: 0;
+  width: 28px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--radius-md);
+  color: var(--atlas-muted);
+  cursor: pointer;
+}
+.atlas-job-rerun:is(:hover, :focus-visible) {
+  background: var(--atlas-wash);
+  color: var(--atlas-accent);
+}
+.atlas-job-rerun:focus-visible {
+  outline: 2px solid var(--atlas-accent);
+  outline-offset: -2px;
+}
+.atlas-job-rerun svg {
+  width: 14px;
+  height: 14px;
+}
+@media (pointer: coarse) {
+  .atlas-job-rerun {
+    width: 32px;
+    height: 30px;
+  }
+  .atlas-job[data-rerun="true"] .atlas-job-status {
+    inset-inline-end: 39px;
+  }
+}

@@ -15,6 +15,7 @@ export type JobEvidence = {
   label: string;
   tone: "success" | "failure" | "pending" | "warning" | "quiet";
   source: "run" | "lint" | "missing";
+  rerunJobId?: number;
   steps: Array<{
     name: string;
     outcome: "success" | "failure" | "unknown";
@@ -142,7 +143,14 @@ export function projectJobEvidence(
             : "unknown";
         return { name, outcome, label: badge ? badge.label : "No result" };
       });
-      return [job.id, { ...badge, steps }];
+      const rerunJobId =
+        observedJob &&
+        execution?.run.status === "completed" &&
+        execution.sandboxControls?.rerun &&
+        badge.tone === "failure"
+          ? observedJob.id
+          : undefined;
+      return [job.id, { ...badge, steps, rerunJobId }];
     }),
   );
 }

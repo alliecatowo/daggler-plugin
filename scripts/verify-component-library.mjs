@@ -97,7 +97,31 @@ async function verifyVariant(base, theme, narrow) {
     await execution
       .getByRole("listitem", { name: "Check types: Failed" })
       .waitFor();
+    const rerunJob = execution.getByRole("button", {
+      name: "Review rerun of Typecheck",
+      exact: true,
+    });
+    await rerunJob.waitFor();
+    assert.equal(
+      await rerunJob.getAttribute("title"),
+      "Review rerun of Typecheck",
+    );
+    assert.equal(
+      await execution
+        .getByRole("button", { name: "Review rerun of Test", exact: true })
+        .count(),
+      0,
+    );
     await shot("execution", execution);
+    await activate(rerunJob);
+    const jobApproval = app.getByRole("region", {
+      name: "Approve sandbox action",
+    });
+    await jobApproval
+      .getByRole("heading", { name: "Rerun failed GitHub job" })
+      .waitFor();
+    assert.match(await jobApproval.innerText(), /Typecheck/);
+    assert.match(await jobApproval.innerText(), /89 · attempt 2/);
     await open("history");
     await activate(app.getByRole("button", { name: "Explore runs" }));
     const runs = app.getByRole("region", { name: "Workflow runs" });

@@ -4,6 +4,7 @@ import {
   Check,
   Code,
   PlusSm12px,
+  Reload,
   Terminal,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
@@ -44,6 +45,7 @@ export function JobNodeCard({
   selected,
   vertical,
   onAddDependent,
+  onReviewJob,
   children,
 }: {
   job: WorkflowJob;
@@ -51,6 +53,7 @@ export function JobNodeCard({
   selected: boolean;
   vertical?: boolean;
   onAddDependent?: () => void;
+  onReviewJob?: () => void;
   children?: ReactNode;
 }) {
   return (
@@ -58,6 +61,7 @@ export function JobNodeCard({
       className="job-tile atlas-job"
       data-selected={selected}
       data-vertical={vertical}
+      data-rerun={Boolean(onReviewJob)}
     >
       {children}
       <span
@@ -78,6 +82,25 @@ export function JobNodeCard({
       >
         {evidence.label}
       </span>
+      {onReviewJob && (
+        <button
+          type="button"
+          className="atlas-job-rerun nodrag nopan"
+          aria-label={`Review rerun of ${job.name}`}
+          title={`Review rerun of ${job.name}`}
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ")
+              event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            onReviewJob();
+          }}
+        >
+          <Reload aria-hidden="true" />
+        </button>
+      )}
       <div className="atlas-node-heading">
         <Branch aria-hidden="true" />
         <strong title={job.name}>{job.name}</strong>

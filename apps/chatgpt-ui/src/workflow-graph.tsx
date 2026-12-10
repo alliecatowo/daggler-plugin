@@ -51,6 +51,7 @@ type JobNode = Node<
     hasOutgoing: boolean;
     editable?: boolean;
     onAddDependent?: () => void;
+    onReviewJob?: (jobId: number) => void;
   },
   "job"
 >;
@@ -65,8 +66,10 @@ function JobTile({
     hasOutgoing,
     editable,
     onAddDependent,
+    onReviewJob,
   },
 }: NodeProps<JobNode>) {
+  const { rerunJobId } = evidence;
   return (
     <JobNodeCard
       job={job}
@@ -74,6 +77,9 @@ function JobTile({
       selected={selected}
       vertical={vertical}
       onAddDependent={onAddDependent}
+      onReviewJob={
+        onReviewJob && rerunJobId ? () => onReviewJob(rerunJobId) : undefined
+      }
     >
       {(hasIncoming || editable) && (
         <Handle
@@ -328,6 +334,7 @@ type WorkflowGraphProps = {
   origin?: RunWorkflowOrigin;
   execution?: GraphExecution;
   onReviewExecution?: () => void;
+  onReviewJob?: (jobId: number) => void;
   draftId?: string;
   selectedJobId: string | null;
   theme: "dark" | "light";
@@ -347,6 +354,7 @@ export function WorkflowGraph({
   origin,
   execution,
   onReviewExecution,
+  onReviewJob,
   draftId,
   selectedJobId,
   theme,
@@ -573,6 +581,7 @@ export function WorkflowGraph({
             ...node.data,
             vertical,
             editable: Boolean(onConnect),
+            onReviewJob,
             onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
             selected: node.id === selectedJobId,
           },

@@ -365,6 +365,13 @@ async function readTool(name, args, meta) {
         },
       });
     case "prepare_run_action": {
+      const job =
+        args.jobId === undefined
+          ? undefined
+          : details(selected).jobs.find(
+              ({ id, conclusion }) =>
+                id === args.jobId && conclusion === "failure",
+            );
       target = {
         action: args.action,
         owner: repository.owner,
@@ -374,7 +381,11 @@ async function readTool(name, args, meta) {
         ref: "main",
         headSha: run.headSha,
         ...(args.action === "rerun"
-          ? { runId: args.runId, attempt: args.attempt }
+          ? {
+              runId: args.runId,
+              attempt: args.attempt,
+              ...(job && { job: { id: job.id, name: job.name } }),
+            }
           : { inputs: args.inputs }),
       };
       return result(

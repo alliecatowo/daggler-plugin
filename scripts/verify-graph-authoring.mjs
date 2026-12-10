@@ -15,9 +15,17 @@ const exact = {
     id: runOrigin.runId,
     attempt: runOrigin.attempt,
     headSha: runOrigin.headSha,
+    status: "completed",
   },
+  sandboxControls: { rerun: true },
   jobs: [
-    { name: "Test", status: "completed", conclusion: "success", steps: [] },
+    {
+      id: 302,
+      name: "Test",
+      status: "completed",
+      conclusion: "success",
+      steps: [],
+    },
   ],
   jobsTruncated: false,
 };
@@ -42,6 +50,24 @@ const pickTest = (execution, hasRunOrigin) =>
     "test",
   );
 assert.equal(pickTest(exact).label, "Passed");
+assert.equal(pickTest(exact).rerunJobId, undefined);
+const failure = {
+  ...exact,
+  jobs: [{ ...exact.jobs[0], conclusion: "failure" }],
+};
+assert.equal(pickTest(failure).rerunJobId, 302);
+assert.equal(
+  pickTest({ ...failure, jobsTruncated: true }).rerunJobId,
+  undefined,
+);
+assert.equal(
+  pickTest({ ...failure, sandboxControls: { rerun: false } }).rerunJobId,
+  undefined,
+);
+assert.equal(
+  pickTest({ ...failure, jobs: [...failure.jobs, ...failure.jobs] }).rerunJobId,
+  undefined,
+);
 assert.equal(pickTest({ ...exact, jobsTruncated: true }).label, "Unmapped");
 assert.equal(
   pickTest({ ...exact, jobs: [...exact.jobs, ...exact.jobs] }).label,

@@ -78,7 +78,7 @@ const specimens = [
     file: "workflow-graph.tsx",
     purpose: "Trace job and step outcomes to the selected GitHub attempt.",
     check:
-      "Run 89, attempt 2 marks Typecheck and Check types as failed. Review rerun opens the original attempt's workflow-level approval.",
+      "Run 89, attempt 2 marks Typecheck and Check types as failed. The Typecheck corner opens job rerun review. The canvas toolbar opens workflow rerun review.",
     scene: "failure",
     view: ["Read failed step", "Workflow at this commit", "Graph"],
   },
