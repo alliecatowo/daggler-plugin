@@ -951,9 +951,6 @@ export function WorkflowViewer() {
       {github && (
         <GitHubViewer
           view={github}
-          defaultRepositoryUnavailable={
-            state.kind === "github" && state.defaultRepositoryUnavailable
-          }
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />

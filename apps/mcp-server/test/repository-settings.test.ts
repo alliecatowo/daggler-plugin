@@ -171,8 +171,10 @@ test("native repository settings stay within the linked connection and installed
   assert.deepEqual((await read()).structuredContent?.values, {
     defaultRepository: "",
   });
+  const separatePicker = await picker(true);
+  assert.equal(separatePicker.structuredContent?.defaultRepository, undefined);
   assert.equal(
-    (await picker(true)).structuredContent?.defaultRepository,
+    separatePicker.structuredContent?.defaultRepositoryUnavailable,
     undefined,
   );
 
@@ -181,8 +183,11 @@ test("native repository settings stay within the linked connection and installed
   assert.deepEqual((await read()).structuredContent?.values, {
     defaultRepository: "",
   });
+  const replaced = await picker(true);
+  assert.equal(replaced.structuredContent?.defaultRepository, undefined);
+  assert.equal(replaced.structuredContent?.defaultRepositoryUnavailable, true);
   assert.equal(
-    (await picker(true)).structuredContent?.defaultRepository,
+    (await picker()).structuredContent?.defaultRepositoryUnavailable,
     undefined,
   );
   assert.equal(
@@ -204,9 +209,17 @@ test("native repository settings stay within the linked connection and installed
   assert.deepEqual((await read()).structuredContent?.values, {
     defaultRepository: "",
   });
+  const revoked = await picker(true);
+  assert.equal(revoked.structuredContent?.defaultRepository, undefined);
+  assert.equal(revoked.structuredContent?.defaultRepositoryUnavailable, true);
+  assert.deepEqual(revoked.structuredContent?.repositories, []);
   assert.deepEqual((await update("")).structuredContent?.values, {
     defaultRepository: "",
   });
+  assert.equal(
+    (await picker(true)).structuredContent?.defaultRepositoryUnavailable,
+    undefined,
+  );
   assert.equal(store.getRepositoryPreference(firstConnection), undefined);
 
   repositoryId = 72;

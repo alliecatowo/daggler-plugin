@@ -28,10 +28,11 @@ export interface GitHubToolsOptions {
   resourceMetadataUrl: string;
   workflowResourceUri: string;
   privateDrafts?: boolean;
+  /** Returns null when a saved default no longer has access. */
   defaultRepository?(
     authInfo: AuthInfo | undefined,
     github: GitHubActions,
-  ): Promise<RepositoryPreference | undefined>;
+  ): Promise<RepositoryPreference | null | undefined>;
   fetch?: typeof fetch;
 }
 
@@ -141,7 +142,14 @@ export function registerGitHubTools(
           repositories.length
             ? `Found ${repositories.length} accessible GitHub repositories.`
             : "No accessible repositories. Install the GitHub App for a repository you can access.",
-          { kind: "github-repositories", repositories, defaultRepository },
+          {
+            kind: "github-repositories",
+            repositories,
+            defaultRepository: defaultRepository ?? undefined,
+            ...(defaultRepository === null && {
+              defaultRepositoryUnavailable: true,
+            }),
+          },
         );
       }),
   );
