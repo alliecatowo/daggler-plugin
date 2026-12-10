@@ -59,6 +59,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
   workflowDependencyRepairSchema,
+  z.strictObject({ type: z.literal("job.remove"), jobId }),
   z.strictObject({
     type: z.literal("job.setRunner"),
     jobId,
@@ -428,6 +429,8 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
   requireDirect(job);
 
   switch (command.type) {
+    case "job.remove":
+      return removeWorkflowJob(source, jobs, jobId);
     case "job.addNeed":
       validateDependency(jobs, jobId, command.need);
       return replaceDependency(source, job, command.need, true);
@@ -562,6 +565,122 @@ function moveWorkflowStep(
     )
       return unsupported();
     throw error;
+  }
+  return next;
+}
+
+function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
+  if (jobs.items.length === 1) {
+    throw new EditRejected(
+      "INVALID_WORKFLOW",
+      "A workflow must keep at least one job.",
+    );
+  }
+  const inspection = inspectWorkflow(source);
+  const dependentIds = new Set(
+    inspection.edges
+      .filter(({ source }) => source === jobId)
+      .map(({ target }) => target),
+  );
+  // Edit from the end so earlier YAML source offsets stay valid.
+  const dependents = [...dependentIds]
+    .map((id) => {
+      const job = jobs.get(id, true);
+      if (!isMap(job)) return unsupported();
+      return { job, offset: range(job)[0] };
+    })
+    .sort((left, right) => right.offset - left.offset);
+  for (const { job } of dependents) {
+    source = replaceDependency(source, job, jobId, false);
+  }
+
+  const updated = parseDocument(source, {
+    schema: "core",
+    keepSourceTokens: true,
+  });
+  const currentJobs = updated.get("jobs", true);
+  if (!isMap(currentJobs)) return unsupported();
+  const pair = currentJobs.items.find(
+    ({ key }) => isScalar(key) && key.value === jobId,
+  );
+  if (!pair) return unsupported();
+
+  const [keyStart] = range(pair.key);
+  const [, valueEnd] = range(pair.value);
+  const token = currentJobs.srcToken;
+  let next: string;
+  if (token?.type === "flow-collection") {
+    const index = currentJobs.items.indexOf(pair);
+    const comma = [token.items[index], token.items[index + 1]]
+      .flatMap((item) => item?.start ?? [])
+      .find(({ type }) => type === "comma");
+    if (!comma) return unsupported();
+    next =
+      comma.offset < keyStart
+        ? replace(
+            replace(source, keyStart, valueEnd, ""),
+            comma.offset,
+            comma.offset + 1,
+            "",
+          )
+        : replace(
+            replace(source, comma.offset, comma.offset + 1, ""),
+            keyStart,
+            valueEnd,
+            "",
+          );
+  } else if (token?.type === "block-map") {
+    const start = keyStart - indentation(source, keyStart).length;
+    let end = valueEnd;
+    if (source[end - 1] !== "\n") {
+      const newline = source.indexOf("\n", end);
+      const lineEnd = newline === -1 ? source.length : newline + 1;
+      if (!/^\s*(?:#[^\r\n]*)?\r?\n?$/.test(source.slice(end, lineEnd)))
+        return unsupported();
+      end = lineEnd;
+    }
+    next = replace(source, start, end, "");
+  } else {
+    return unsupported();
+  }
+
+  const reference = new RegExp(
+    String.raw`(?:^|[^\w.-])(?:needs|jobs)\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
+    "i",
+  );
+  const remaining = parseDocument(next, { schema: "core" });
+  if (remaining.errors.length) return unsupported();
+  let actual: unknown;
+  try {
+    const expected = updated.toJS({ maxAliasCount: 32 });
+    delete expected.jobs[jobId];
+    actual = remaining.toJS({ maxAliasCount: 32 });
+    if (JSON.stringify(actual) !== JSON.stringify(expected))
+      return unsupported();
+  } catch (error) {
+    if (
+      error instanceof ReferenceError ||
+      error instanceof RangeError ||
+      error instanceof TypeError
+    ) {
+      return unsupported();
+    }
+    throw error;
+  }
+  const values: unknown[] = [actual];
+  const seen = new Set<object>();
+  while (values.length) {
+    const value = values.pop();
+    if (typeof value === "string" && reference.test(value)) {
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        `Update the remaining workflow reference to "${jobId}" before removing this job.`,
+      );
+    }
+    if (value && typeof value === "object" && !seen.has(value)) {
+      seen.add(value);
+      for (const member of Object.values(value)) values.push(member);
+    }
   }
   return next;
 }
