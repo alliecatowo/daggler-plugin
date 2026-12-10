@@ -32,6 +32,7 @@ const nonEmpty = (max: number) =>
 const runnerLabel = nonEmpty(256).refine((value) => !/[\r\n]/.test(value));
 const actionReference = nonEmpty(512).refine((value) => !/\s/.test(value));
 const stepName = nonEmpty(256).optional();
+const stepIndex = z.number().int().nonnegative().max(10_000);
 const actionInput = z.union([z.string().max(4096), z.number(), z.boolean()]);
 const stepSchema = z.discriminatedUnion("type", [
   z.strictObject({
@@ -65,15 +66,21 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({ type: z.literal("step.add"), jobId, step: stepSchema }),
   z.strictObject({
+    type: z.literal("step.move"),
+    jobId,
+    from: stepIndex.describe("Current zero-based step index"),
+    to: stepIndex.describe("New zero-based step index"),
+  }),
+  z.strictObject({
     type: z.literal("step.setRun"),
     jobId,
-    index: z.number().int().nonnegative().max(10_000),
+    index: stepIndex,
     run: nonEmpty(16_384),
   }),
   z.strictObject({
     type: z.literal("step.setUses"),
     jobId,
-    index: z.number().int().nonnegative().max(10_000),
+    index: stepIndex,
     uses: actionReference,
   }),
 ]);
@@ -453,11 +460,110 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       if (!isSeq(steps)) return unsupported();
       return appendItem(source, steps, stepValue(command.step));
     }
+    case "step.move":
+      return moveWorkflowStep(source, document, job, command);
     case "step.setRun":
       return updateStepValue(source, job, command.index, "run", command.run);
     case "step.setUses":
       return updateStepValue(source, job, command.index, "uses", command.uses);
   }
+}
+
+function movableStepRange(source: string, steps: YAMLSeq, index: number) {
+  const item = steps.items[index];
+  if (!isMap(item)) return unsupported();
+  requireDirect(item);
+  const [start, end] = range(item);
+  if (steps.flow) return { start, end };
+
+  const token = steps.srcToken;
+  if (token?.type !== "block-seq") return unsupported();
+  const dash = token.items[index]?.start.find(
+    ({ type }) => type === "seq-item-ind",
+  );
+  if (!dash) return unsupported();
+
+  const indent = indentation(source, dash.offset);
+  let firstLine = dash.offset - indent.length;
+  // Comments immediately above a step at its indentation move with that step.
+  while (firstLine > 0) {
+    const previous = source.lastIndexOf("\n", firstLine - 2) + 1;
+    if (!source.slice(previous, firstLine).startsWith(indent + "#")) break;
+    firstLine = previous;
+  }
+
+  const newline = source.slice(end - 2, end).match(/\r?\n$/)?.[0] ?? "";
+  return { start: firstLine, end: end - newline.length };
+}
+
+function moveWorkflowStep(
+  source: string,
+  document: ReturnType<typeof parseDocument>,
+  job: YAMLMap,
+  { jobId, from, to }: Extract<WorkflowEditCommand, { type: "step.move" }>,
+) {
+  const steps = job.get("steps", true);
+  if (job.has("uses") || !isSeq(steps)) return unsupported();
+  requireDirect(steps);
+  if (from >= steps.items.length || to >= steps.items.length) {
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      "A step position is outside this job’s step list.",
+    );
+  }
+  if (from === to) return source;
+
+  const first = Math.min(from, to);
+  const last = Math.max(from, to);
+  const ranges = steps.items
+    .slice(first, last + 1)
+    .map((_, offset) => movableStepRange(source, steps, first + offset));
+  const order = ranges.map(({ start, end }) => source.slice(start, end));
+  order.splice(to - first, 0, ...order.splice(from - first, 1));
+  const replacement = ranges
+    .map(({ end }, index) => {
+      const after = ranges[index + 1];
+      const gap = after ? source.slice(end, after.start) : "";
+      if (
+        after &&
+        (end > after.start || !(steps.flow ? /^\s*,\s*$/ : /^\s+$/).test(gap))
+      ) {
+        return unsupported();
+      }
+      return order[index] + gap;
+    })
+    .join("");
+  const next = replace(
+    source,
+    ranges[0].start,
+    ranges.at(-1)!.end,
+    replacement,
+  );
+  // Reject edits that would change a block scalar, alias binding, or another
+  // value while moving the source. The only semantic change is list order.
+  try {
+    const expected = document.toJS({ maxAliasCount: 32 });
+    const expectedSteps: unknown[] = expected.jobs[jobId].steps;
+    expectedSteps.splice(to, 0, ...expectedSteps.splice(from, 1));
+    const reordered = parseDocument(next, { schema: "core" });
+    if (
+      reordered.errors.length ||
+      JSON.stringify(reordered.toJS({ maxAliasCount: 32 })) !==
+        JSON.stringify(expected)
+    ) {
+      return unsupported();
+    }
+  } catch (error) {
+    if (error instanceof EditRejected) throw error;
+    if (
+      error instanceof TypeError ||
+      error instanceof ReferenceError ||
+      error instanceof RangeError
+    )
+      return unsupported();
+    throw error;
+  }
+  return next;
 }
 
 function stepScalar(job: YAMLMap, index: number, field: "run" | "uses") {

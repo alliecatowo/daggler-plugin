@@ -243,11 +243,21 @@ try {
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
   await app.getByLabel("Command", { exact: true }).fill("echo first save");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
+  await app
+    .getByRole("group", { name: "Step 2", exact: true })
+    .getByLabel("Command", { exact: true })
+    .fill("echo moved step");
   await app
     .getByRole("button", { name: "Add job", exact: true })
     .last()
     .click();
+  await app
+    .getByRole("button", { name: "Move step 2 up: Step 2" })
+    .press("Enter");
   await diff.click();
+  const movedDiff = await app.getByLabel("Unified workflow diff").innerText();
+  assert.match(movedDiff, /echo moved step[^\n]*\n[+].*echo first save/);
   await save.click();
   await app.getByText("This revision has no source changes.").waitFor();
 
@@ -262,7 +272,7 @@ try {
     .filter({ hasText: "This file changed outside Daggler" })
     .waitFor();
   const localDiff = await app.getByLabel("Unified workflow diff").innerText();
-  assert.match(localDiff, /-.*echo first save/);
+  assert.match(localDiff, /-.*echo moved step/);
   assert.match(localDiff, /[+].*echo second save/);
   const writes = await page.evaluate(() =>
     window.requests
