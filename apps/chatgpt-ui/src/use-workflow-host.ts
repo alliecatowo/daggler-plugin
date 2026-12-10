@@ -265,13 +265,19 @@ export function useWorkflowHost() {
         setState(interruptedReadView(retry));
         return;
       }
+      savePendingGitHubRead(
+        linkedRead ? { entrypoint: link, request: linkedRead } : undefined,
+      );
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
         if (disposed || id !== requestId.current) return;
         if (result._meta?.privateDraftsAvailable === true)
           setPrivateDraftsAvailable(true);
-        setState(toolView(result, linkedRead));
+        const next = toolView(result, linkedRead);
+        if (linkedRead && next.kind !== "error")
+          savePendingGitHubRead(undefined);
+        setState(next);
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
