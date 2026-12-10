@@ -8,11 +8,15 @@ import {
   type WorkflowInspection,
 } from "@daggler/workflow";
 
+export type DraftDecision = "accept" | "discard";
+
 export type WorkflowDocument = {
   sourceKind: "example" | "provided" | "draft";
   documentId: string;
   path: string | null;
   base: string;
+  baseRevision: number;
+  accepted?: boolean;
   source: string;
   revision: number;
   diff: string;
@@ -41,6 +45,7 @@ export function inspectDocument(
     documentId: crypto.randomUUID(),
     path,
     base: source,
+    baseRevision: 0,
     source,
     revision: 0,
     diff: "",
@@ -103,6 +108,7 @@ export function parseDraftDocument(
     ...inspectDocument("draft", data.path, meta.source),
     documentId: data.draftId,
     revision: data.revision,
+    accepted: data.accepted === true,
     diff: meta.diff,
     openDiff: data.view === "diff",
     origin: runWorkflowOriginSchema.safeParse(data.origin).data,
