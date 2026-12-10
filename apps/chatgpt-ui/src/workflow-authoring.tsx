@@ -46,6 +46,7 @@ function starterJobs(
   starter: Starter,
   runsOn: string,
   command: string,
+  lintCommand: string,
 ): JobDefinition[] {
   const job = (
     jobId: string,
@@ -62,13 +63,11 @@ function starterJobs(
     return [
       job("check", "Check", [{ type: "run", name: "Run check", run: command }]),
     ];
-  const test = job("test", "Test", nodeCheckSteps);
+  const setup = nodeCheckSteps.slice(0, -1);
+  const test = job("test", "Test", [...setup, { type: "run", run: command }]);
   if (starter === "node") return [test];
   return [
-    job("lint", "Lint", [
-      ...nodeCheckSteps.slice(0, -1),
-      { type: "run", run: "npm run lint" },
-    ]),
+    job("lint", "Lint", [...setup, { type: "run", run: lintCommand }]),
     test,
   ];
 }
@@ -142,7 +141,11 @@ function WorkflowForm({
   const [name, setName] = useState("Project checks");
   const [trigger, setTrigger] = useState<Trigger>("workflow_dispatch");
   const [runner, setRunner] = useState("ubuntu-latest");
-  const [command, setCommand] = useState('echo "Workflow ready"');
+  const [commands, setCommands] = useState({
+    shell: 'echo "Workflow ready"',
+    test: "npm test",
+  });
+  const [lintCommand, setLintCommand] = useState("npm run lint");
   const [filename, setFilename] = useState<string>();
   const suggested =
     (name
@@ -151,13 +154,19 @@ function WorkflowForm({
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "workflow") + ".yml";
   const path = ".github/workflows/" + (filename ?? suggested);
-  const jobs = starterJobs(starter, runner, command);
+  const commandKey = starter === "command" ? "shell" : "test";
+  const command = commands[commandKey];
+  const jobs = starterJobs(starter, runner, command, lintCommand);
   const source = workflowYaml(name.trim(), trigger, jobs);
+  const canReview = Boolean(
+    name.trim() &&
+    command.trim() &&
+    (starter !== "parallel" || lintCommand.trim()),
+  );
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (name.trim() && (starter !== "command" || command.trim()))
-      create(path, source);
+    if (canReview) create(path, source);
   }
 
   return (
@@ -166,7 +175,9 @@ function WorkflowForm({
         <FileCode aria-hidden="true" />
         <div>
           <h2 id={title}>New workflow</h2>
-          <p>Start a local draft and inspect the YAML as you build.</p>
+          <p>
+            Set up the draft, then edit its jobs, steps or YAML before saving.
+          </p>
         </div>
       </header>
       <div className="author-columns">
@@ -239,15 +250,30 @@ function WorkflowForm({
               <option>windows-latest</option>
             </select>
           </label>
-          {starter === "command" && (
+          <label>
+            {starter === "command" ? "Shell command" : "Test command"}
+            <textarea
+              rows={2}
+              maxLength={16384}
+              required
+              value={command}
+              onChange={(event) =>
+                setCommands({
+                  ...commands,
+                  [commandKey]: event.currentTarget.value,
+                })
+              }
+            />
+          </label>
+          {starter === "parallel" && (
             <label>
-              Shell command
+              Lint command
               <textarea
                 rows={2}
                 maxLength={16384}
                 required
-                value={command}
-                onChange={(e) => setCommand(e.currentTarget.value)}
+                value={lintCommand}
+                onChange={(event) => setLintCommand(event.currentTarget.value)}
               />
             </label>
           )}
@@ -277,12 +303,8 @@ function WorkflowForm({
         >
           Cancel
         </Button>
-        <Button
-          type="submit"
-          color="primary"
-          disabled={!name.trim() || (starter === "command" && !command.trim())}
-        >
-          Create workflow
+        <Button type="submit" color="primary" disabled={!canReview}>
+          Review workflow
         </Button>
       </footer>
     </form>

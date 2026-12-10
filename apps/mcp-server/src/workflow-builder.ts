@@ -1,7 +1,12 @@
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { workflowYaml } from "@daggler/workflow";
+import {
+  inspectWorkflow,
+  MAX_WORKFLOW_SOURCE_LENGTH,
+  workflowYaml,
+} from "@daggler/workflow";
 import { z } from "zod";
+import { newWorkflowFileSchema } from "./workflow-file.ts";
 
 const fields = z.object({
   name: z.string().trim().min(1).max(100),
@@ -42,8 +47,20 @@ export function registerWorkflowBuilder(
     {
       title: "Create workflow",
       description:
-        "Start a new editable GitHub Actions workflow. Set form to true to collect a name, file, event and command in a supported host.",
-      inputSchema: z.object({ form: z.boolean().optional() }),
+        "Prepare an editable GitHub Actions workflow for review. For a specific workflow request, compose new YAML from the user's requirements and supply source and the desired .github/workflows path. Only send generated YAML or YAML the user explicitly provided. Without source, open the starter, or set form to true to collect starter details. Preparing a workflow does not create a file or run it.",
+      inputSchema: z.strictObject({
+        form: z.boolean().optional(),
+        path: newWorkflowFileSchema.shape.path
+          .describe("Target .github/workflows filename for the new workflow.")
+          .optional(),
+        source: newWorkflowFileSchema.shape.source
+          .refine(
+            (value) => Buffer.byteLength(value) <= MAX_WORKFLOW_SOURCE_LENGTH,
+            "Workflow YAML must fit within 256 KiB.",
+          )
+          .describe("New workflow YAML composed for the user's request.")
+          .optional(),
+      }),
       annotations: {
         readOnlyHint: true,
         destructiveHint: false,
@@ -55,11 +72,11 @@ export function registerWorkflowBuilder(
         "openai/ui": { preferredModelDisplayMode: "fullscreen" },
       },
     },
-    async ({ form }) => {
+    async ({ form, path, source: generated }) => {
       const open = (
         source: string,
         path: string,
-        view: "create" | "fields",
+        view: "create" | "fields" | "source",
       ) => ({
         content: [
           {
@@ -74,7 +91,7 @@ export function registerWorkflowBuilder(
           sourceKind: "provided",
           path,
           view,
-          newFile: view === "fields",
+          newFile: view !== "create",
         },
         _meta: {
           privateDraftsAvailable: privateDrafts,
@@ -83,10 +100,33 @@ export function registerWorkflowBuilder(
             path,
             source,
             view,
-            newFile: view === "fields",
+            newFile: view !== "create",
           },
         },
       });
+      if (generated !== undefined || path !== undefined) {
+        if (!path || generated === undefined || form)
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: "Provide both a workflow path and YAML source, or open the starter form.",
+              },
+            ],
+          };
+        if (inspectWorkflow(generated).kind !== "workflow")
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text: "Supply valid GitHub Actions YAML with jobs to open the review.",
+              },
+            ],
+          };
+        return open(generated, path, "source");
+      }
       const builder = () =>
         open(defaultSource, ".github/workflows/ci.yml", "create");
       const elicitation = server.server.getClientCapabilities()?.elicitation;

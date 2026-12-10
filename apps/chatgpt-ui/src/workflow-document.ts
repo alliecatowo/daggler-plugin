@@ -93,7 +93,8 @@ export function parseToolDocument(result?: Record<string, unknown>) {
       revision: z.string(),
     })
     .safeParse(result.localOrigin).data;
-  if (document.localOrigin) document.initialView = "source";
+  if (document.localOrigin || (document.newFile && result.view === "source"))
+    document.initialView = "source";
   const snapshot = result.githubSnapshot;
   const file = repositoryWorkflowOriginSchema.safeParse(result.fileOrigin);
   if (

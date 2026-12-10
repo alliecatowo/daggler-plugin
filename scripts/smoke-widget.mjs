@@ -1867,14 +1867,26 @@ try {
   await newWorkflow.getByLabel("Workflow name").fill("Frontend checks");
   await newWorkflow.getByRole("radio", { name: /Parallel checks/ }).check();
   await newWorkflow.getByLabel("Trigger").selectOption("pull_request");
+  await newWorkflow.getByLabel("Runner").selectOption("windows-latest");
+  await newWorkflow.getByLabel("Test command").fill("npm run test:ci");
+  await newWorkflow.getByLabel("Lint command").fill("npm run lint:ci");
   const starterYaml = await newWorkflow
     .getByLabel("Generated workflow YAML")
     .innerText();
   assert.match(starterYaml, /on: pull_request/);
   assert.match(starterYaml, /lint:[\s\S]*test:/);
-  await newWorkflow.getByRole("button", { name: "Create workflow" }).click();
+  assert.match(starterYaml, /runs-on: windows-latest/);
+  assert.match(starterYaml, /run: npm run test:ci/);
+  assert.match(starterYaml, /run: npm run lint:ci/);
+  await newWorkflow
+    .getByRole("button", { name: "Review workflow" })
+    .press("Enter");
   await app.getByRole("heading", { name: "frontend-checks.yml" }).waitFor();
   await app.getByRole("group", { name: "Inspect Test job" }).click();
+  await app
+    .getByRole("complementary", { name: "Job details" })
+    .getByText("windows-latest", { exact: true })
+    .waitFor();
   await app.getByRole("button", { name: "Add step block" }).click();
   const newBlock = app.getByRole("form", { name: "Add step block" });
   await newBlock.getByLabel("Step name").fill("Summarize");

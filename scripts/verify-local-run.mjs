@@ -123,6 +123,19 @@ try {
     arguments: {},
   });
   assert.equal(homeResult.structuredContent.kind, "workspace-home");
+  const generatedPath = ".github/workflows/guided-check.yml";
+  const generatedSource = source
+    .replace("Project checks", "Guided check")
+    .replace("workflow_dispatch", "push");
+  const generated = await client.callTool({
+    name: "open_workflow_builder",
+    arguments: { path: generatedPath, source: generatedSource },
+  });
+  assert.equal(generated.structuredContent.view, "source");
+  assert.equal(generated._meta.workflowDocument.source, generatedSource);
+  await assert.rejects(readFile(join(fixture, generatedPath)), {
+    code: "ENOENT",
+  });
 
   const host = `<!doctype html>
 <title>Daggler local run QA host</title>
@@ -146,7 +159,10 @@ try {
       } });
     }
     if (method === "ui/notifications/initialized") {
-      if (new URL(location.href).searchParams.has("home")) {
+      const scene = new URL(location.href).searchParams;
+      if (scene.has("generated")) {
+        send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(generated)} });
+      } else if (scene.has("home")) {
         send({ method: "ui/notifications/tool-result", params: ${JSON.stringify(homeResult)} });
       } else {
         send({ method: "ui/notifications/tool-input", params: { arguments: { file: ${JSON.stringify(file)} } } });
@@ -226,7 +242,7 @@ try {
   const form = app.getByRole("dialog");
   await form.getByLabel("Workflow filename").fill("paired-new.yml");
   await form
-    .getByRole("button", { name: "Create workflow", exact: true })
+    .getByRole("button", { name: "Review workflow", exact: true })
     .click();
   const createFile = app.getByRole("button", {
     name: "Create file",
@@ -332,9 +348,31 @@ try {
     await app.getByRole("button", { name: /^Run locally/ }).isDisabled(),
     true,
   );
+  await page.goto(hostUrl + "?generated");
+  await app.getByRole("heading", { name: "guided-check.yml" }).waitFor();
+  const proposed = app.getByRole("textbox", { name: "Workflow YAML" });
+  assert.match(await proposed.textContent(), /on: push/);
+  const revisedSource = generatedSource
+    .replace("on: push", "on: pull_request")
+    .replace("Workflow ready", "Reviewed command");
+  await proposed.fill(revisedSource);
+  await assert.rejects(readFile(join(fixture, generatedPath)), {
+    code: "ENOENT",
+  });
+  await app
+    .getByRole("button", { name: "Create file", exact: true })
+    .press("Enter");
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Created " + generatedPath })
+    .waitFor();
+  assert.equal(
+    await readFile(join(fixture, generatedPath), "utf8"),
+    revisedSource,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio ran the reviewed starter through act/Docker, created a file, and verified a paired file repair handoff and live graph update.",
+    "Packaged stdio ran through act/Docker, verified paired file repair and live graph updates, and saved the edited generated workflow only after approval.",
   );
 } finally {
   await browser?.close();

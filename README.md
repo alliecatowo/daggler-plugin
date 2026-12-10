@@ -44,7 +44,15 @@ The packaged stdio plugin checks the unsaved editor buffer with the pinned `acti
 
 For a paired local checkout, set `DAGGLER_LOCAL_WORKSPACE` to its absolute path in the local stdio server environment. Start that server with `act` 0.2.99 on its executable path and Docker running. Pull the runner image once with `docker pull node:24-bookworm-slim`, or provide a preloaded image in `DAGGLER_ACT_IMAGE`. **Create file** writes new workflows exclusively under the paired checkout’s `.github/workflows` directory. **Run locally** reviews the selected file, source digest, Git commit, event, jobs and image before executing a supported Ubuntu workflow. Review the actual output in the widget. `mise run local:smoke` exercises the packaged plugin against a disposable checkout and Docker.
 
-For a new workflow in chat, ask Daggler to open the workflow builder, or use **New workflow** in the global sidebar on supported hosts. Choose the file name, trigger, runner and steps. You can keep editing the draft, use **Download YAML** on a host with downloads, or create a private revision for collaborative editing.
+### Draft a workflow from chat
+
+Give Daggler a target file and the behavior you want.
+
+> Draft `.github/workflows/compatibility.yml` for pull requests into `main`. Run `npm ci` and `npm test` on Node 22 and 24, then run `npm run build` after both pass. Open the YAML for review.
+
+Daggler opens the generated YAML as an editable draft. Review the workflow, edit it as needed, and use **Create file** in a paired local checkout. On other hosts, use **Download YAML** when available or **Copy YAML**. The destination for **Create file** is a new file under `.github/workflows` in the paired checkout.
+
+Use **New workflow** for a guided starter. The chat-driven flow requires an installed or hosted build that exposes `path` and `source` on `open_workflow_builder`. If the local connection still shows only the starter, refresh the package and open a new chat.
 
 ## Open the plugin
 

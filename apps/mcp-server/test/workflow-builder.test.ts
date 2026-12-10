@@ -73,3 +73,66 @@ test("the sidebar shortcut and native form both create reviewable local drafts",
   assert.equal(cancelled.structuredContent?.kind, "workflow-builder-cancelled");
   assert.equal(cancelled._meta?.workflowDocument, undefined);
 });
+
+test("prepares a complete new workflow from chat as widget-only editable YAML", async (t) => {
+  const server = createMcpServer();
+  const client = new Client({ name: "builder-source-test", version: "1.0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  await client.connect(b);
+  t.after(async () => {
+    await client.close();
+    await server.close();
+  });
+
+  const path = ".github/workflows/review-checks.yml";
+  const source = [
+    "# Generated from the requested requirements.",
+    "name: Review checks",
+    "on:",
+    "  pull_request:",
+    "    branches: [main]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    strategy:",
+    "      matrix:",
+    "        node: [22, 24]",
+    "    steps:",
+    "      - run: npm test",
+    "  report:",
+    "    runs-on: ubuntu-latest",
+    "    needs: test",
+    "    steps:",
+    "      - run: echo review-ready",
+    "",
+  ].join("\n");
+  const name = "open_workflow_builder";
+  const prepared = await client.callTool({ name, arguments: { path, source } });
+  const metadata = {
+    sourceKind: "provided",
+    path,
+    view: "source",
+    newFile: true,
+  };
+  assert.deepEqual(prepared.structuredContent, metadata);
+  assert.deepEqual(prepared._meta?.workflowDocument, { ...metadata, source });
+  assert.doesNotMatch(
+    JSON.stringify(prepared.content),
+    /npm test|review-ready|Generated from/,
+  );
+
+  for (const args of [
+    { path },
+    { source },
+    { path, source, form: true },
+    { path, source: "plain: yaml" },
+    { path: ".github/workflows/../existing.yml", source },
+  ]) {
+    const invalid = await client.callTool({ name, arguments: args });
+    assert.equal(invalid.isError, true);
+    assert.equal(invalid._meta?.workflowDocument, undefined);
+  }
+});
