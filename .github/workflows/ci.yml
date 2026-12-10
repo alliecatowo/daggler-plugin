@@ -27,3 +27,14 @@ jobs:
       - run: mise run install
       - run: mise run browser:install
       - run: mise run ci
+      - name: Test packaged act runner
+        run: |
+          docker pull node:24-bookworm-slim
+          mise run local:smoke
+      - name: Attach tested plugin
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daggler-local-plugin
+          path: dist/daggler.zip
+          if-no-files-found: error
+          retention-days: 30

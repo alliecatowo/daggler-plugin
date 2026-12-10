@@ -41,8 +41,10 @@ function markLine(code: string, source: string, line: number) {
 export function WorkflowSource({
   source,
   anchor,
+  label = "Workflow YAML",
 }: {
   source: string;
+  label?: string;
   anchor: { line: number } | null;
 }) {
   const codeElement = useRef<HTMLElement>(null);
@@ -76,11 +78,7 @@ export function WorkflowSource({
   }, [anchor, markup, source]);
 
   return (
-    <pre
-      className="source-view yaml-source"
-      tabIndex={0}
-      aria-label="Workflow YAML"
-    >
+    <pre className="source-view yaml-source" tabIndex={0} aria-label={label}>
       {markup === null ? (
         <code ref={codeElement}>
           {plainTarget === undefined ? (

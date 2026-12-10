@@ -24,14 +24,81 @@ export const runInput = repositoryInput.extend({
   attempt: githubId.optional(),
 });
 
+export const runDetailsInputSchema = runInput.extend({
+  workflowId: githubId.optional(),
+  headSha: z
+    .string()
+    .regex(/^[a-f\d]{40}$/i)
+    .optional(),
+});
+
 export const runWorkflowOriginSchema = runInput.extend({
   attempt: githubId,
   headSha: z.string().regex(/^[a-f\d]{40}$/i),
 });
 export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
 
+export const repositoryWorkflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+
+const repositoryWorkflowRef = z
+  .string()
+  .min(1)
+  .max(255)
+  .regex(/^[^\s~^:?*\[\\]+$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("@{") &&
+      !ref.includes("//") &&
+      !ref.startsWith("/") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      ref
+        .split("/")
+        .every(
+          (segment) => !segment.startsWith(".") && !segment.endsWith(".lock"),
+        ),
+  );
+
+export const repositoryWorkflowInput = repositoryInput.extend({
+  workflowId: githubId,
+  expectedRepositoryId: githubId.optional(),
+  ref: repositoryWorkflowRef.optional(),
+});
+
+export const repositoryWorkflowOriginSchema = repositoryWorkflowInput.extend({
+  expectedRepositoryId: githubId,
+  ref: repositoryWorkflowRef,
+  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+  path: repositoryWorkflowPath,
+});
+
+export type RepositoryWorkflowOrigin = z.infer<
+  typeof repositoryWorkflowOriginSchema
+>;
+
+export const repositoryBranchesInput = repositoryInput.extend({
+  expectedRepositoryId: githubId.optional(),
+  page: z.number().int().min(1).max(50).default(1),
+});
+export const repositoryBranchesSchema = z.object({
+  repository: repositorySchema,
+  expectedRepositoryId: githubId,
+  branches: z.array(
+    z.object({ name: z.string(), headSha: z.string().regex(/^[a-f\d]{40}$/i) }),
+  ),
+  page: z.number().int().positive(),
+  hasNextPage: z.boolean(),
+});
+export type RepositoryBranches = z.infer<typeof repositoryBranchesSchema>;
+
 export const liveRunSchema = z.object({
   id: githubId,
+  runNumber: githubId.optional(),
+  workflowId: githubId.optional(),
+  path: repositoryWorkflowPath.optional(),
   name: z.string(),
   status: z.string(),
   conclusion: z.string().nullable(),
@@ -71,8 +138,32 @@ export const liveLogSchema = z.object({
 export const maxRunListPage = 50;
 
 export const runListFiltersSchema = z.object({
+  workflowId: githubId.optional(),
+  pullRequestNumber: githubId.optional(),
   branch: z.string().trim().min(1).max(255).optional(),
   status: z.enum(["failure", "in_progress", "completed"]).optional(),
+});
+
+export const repositoryListInputSchema = z.object({
+  limit: githubId.max(50).optional(),
+  includeDefault: z.boolean().optional(),
+});
+
+export const workflowListInputSchema = repositoryInput.extend({
+  page: githubId.max(maxRunListPage).optional(),
+  expectedRepositoryId: githubId.optional(),
+  filters: runListFiltersSchema.optional(),
+});
+export const runListInputSchema = repositoryInput
+  .extend(runListFiltersSchema.shape)
+  .extend({
+    page: githubId.max(maxRunListPage).optional(),
+    expectedRepositoryId: githubId.optional(),
+  });
+
+export const jobLogInputSchema = runInput.extend({
+  jobId: githubId,
+  stepNumber: githubId.optional(),
 });
 
 const failedConclusions = new Set([
@@ -91,12 +182,119 @@ export const runListSchema = z.object({
   evidence: z.literal("github-actions"),
   repository: repositorySchema,
   runs: z.array(liveRunSchema),
-  total: z.number().int().nonnegative(),
+  // GitHub supplies a repository/workflow total before PR association filtering.
+  total: z.number().int().nonnegative().nullable(),
   page: githubId,
   expectedRepositoryId: githubId.optional(),
   filters: runListFiltersSchema.optional(),
   hasNextPage: z.boolean().optional(),
 });
+
+export type RunFilters = z.infer<typeof runListFiltersSchema>;
+
+export type GitHubAppTarget =
+  | (z.infer<typeof repositoryInput> & RunFilters)
+  | (z.infer<typeof runInput> & { attempt: number });
+
+export function parseGitHubAppPath(path: string): GitHubAppTarget | undefined {
+  const queryAt = path.indexOf("?");
+  const pathname = queryAt === -1 ? path : path.slice(0, queryAt);
+  const match =
+    /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
+      pathname,
+    );
+  if (!match || path.includes("#")) return;
+  try {
+    const [, owner, repo, runId, attempt] = match;
+    const repository = repositoryInput.parse({
+      owner: decodeURIComponent(owner),
+      repo: decodeURIComponent(repo),
+    });
+    if (runId) {
+      if (queryAt !== -1) return;
+      return runInput.required().parse({
+        ...repository,
+        runId: Number(runId),
+        attempt: Number(attempt),
+      });
+    }
+    const filters: Record<string, unknown> = Object.create(null);
+    if (queryAt !== -1) {
+      for (const [key, value] of new URLSearchParams(path.slice(queryAt + 1))) {
+        if (
+          !Object.hasOwn(runListFiltersSchema.shape, key) ||
+          Object.hasOwn(filters, key)
+        )
+          return;
+        if (key === "workflowId" || key === "pullRequestNumber") {
+          if (!/^[1-9]\d*$/.test(value)) return;
+          filters[key] = Number(value);
+        } else {
+          filters[key] = value;
+        }
+      }
+    }
+    return { ...repository, ...runListFiltersSchema.parse(filters) };
+  } catch {
+    return undefined;
+  }
+}
+
+export const workflowListSchema = z.object({
+  kind: z.literal("github-workflows"),
+  repository: repositorySchema,
+  expectedRepositoryId: githubId,
+  workflows: z.array(
+    z.object({
+      id: githubId,
+      name: z.string(),
+      path: z.string(),
+      state: z.string(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+  page: githubId,
+  hasNextPage: z.boolean(),
+  filters: runListFiltersSchema.optional(),
+});
+
+export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
+export const runActionRefName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("//") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      !/^[a-f\d]{40}$/i.test(ref),
+    "Use the exact configured branch or tag name.",
+  );
+
+export const runActionInputKey = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+  .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
+export const runActionInputValue = z.union([
+  z.string().max(120),
+  z.number().finite(),
+  z.boolean(),
+]);
+export const sandboxControlsSchema = z.object({
+  rerun: z.boolean(),
+  dispatch: z
+    .object({
+      workflowId: githubId,
+      ref: runActionRefName,
+      choices: z.record(
+        runActionInputKey,
+        z.array(runActionInputValue).min(1).max(10),
+      ),
+    })
+    .optional(),
+});
+export type SandboxControls = z.infer<typeof sandboxControlsSchema>;
 
 export const runDetailsSchema = z.object({
   kind: z.literal("github-run"),
@@ -105,6 +303,7 @@ export const runDetailsSchema = z.object({
   run: liveRunSchema,
   jobs: z.array(liveJobSchema),
   jobsTruncated: z.boolean(),
+  sandboxControls: sandboxControlsSchema.optional(),
 });
 
 export const jobLogSchema = z.object({
@@ -132,11 +331,33 @@ export const repositoryListSchema = z.object({
   ),
 });
 
+export const commitChecksSchema = z.object({
+  kind: z.literal("github-checks"),
+  repository: repositorySchema,
+  headSha: runActionReviewedSha,
+  checks: z.array(
+    z.object({
+      id: githubId,
+      name: z.string(),
+      app: z.string().nullable(),
+      url: z
+        .url({ protocol: /^https$/, hostname: /^github\.com$/ })
+        .nullable()
+        .optional(),
+      status: z.string(),
+      conclusion: z.string().nullable(),
+    }),
+  ),
+  total: z.number().int().nonnegative(),
+});
+
 export const githubViewSchema = z.discriminatedUnion("kind", [
   repositoryListSchema,
   runListSchema,
+  workflowListSchema,
   runDetailsSchema,
   jobLogSchema,
+  commitChecksSchema,
 ]);
 
 export type GitHubView = z.infer<typeof githubViewSchema>;
@@ -144,29 +365,6 @@ export type LiveRun = z.infer<typeof liveRunSchema>;
 
 export const draftReviewTraceKey = "daggler/reviewTrace";
 
-export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
-export const runActionRefName = z
-  .string()
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/)
-  .refine(
-    (ref) =>
-      !ref.includes("..") &&
-      !ref.includes("//") &&
-      !ref.endsWith("/") &&
-      !ref.endsWith(".") &&
-      !/^[a-f\d]{40}$/i.test(ref),
-    "Use the exact configured branch or tag name.",
-  );
-
-export const runActionInputKey = z
-  .string()
-  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
-  .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
-export const runActionInputValue = z.union([
-  z.string().max(120),
-  z.number().finite(),
-  z.boolean(),
-]);
 const dispatchInputs = z
   .record(runActionInputKey, runActionInputValue)
   .refine(
@@ -179,11 +377,14 @@ export const prepareRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    jobId: githubId.optional(),
   }),
   repositoryInput.strict().extend({
     action: z.literal("dispatch"),
     workflowId: githubId,
     ref: runActionRefName,
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs.default({}),
   }),
 ]);
@@ -200,9 +401,12 @@ export const boundRunActionSchema = z.discriminatedUnion("action", [
     action: z.literal("rerun"),
     runId: githubId,
     attempt: githubId,
+    job: z.object({ id: githubId, name: z.string().min(1) }).optional(),
   }),
   approvedTarget.extend({
     action: z.literal("dispatch"),
+    publicationApprovalId: z.uuid().optional(),
+    sourcePath: repositoryWorkflowPath.optional(),
     inputs: dispatchInputs,
   }),
 ]);
@@ -226,6 +430,7 @@ export const receiptSchema = z.object({
   target: boundRunActionSchema,
   githubStatus: z.number().int().min(100).max(599).nullable(),
   runId: githubId.nullable(),
+  attempt: githubId.optional(),
   url: z.url(),
   observedAt: z.iso.datetime(),
   message: z.string(),
@@ -264,6 +469,56 @@ export const publishReceiptSchema = z.object({
   status: z.enum(["published", "unknown"]),
   commitSha: runActionReviewedSha,
   url: z.url(),
+  dispatchEligible: z.literal(true).optional(),
+  dispatch: sandboxControlsSchema.shape.dispatch,
 });
 export type PublishPreview = z.infer<typeof publishPreviewSchema>;
 export type PublishReceipt = z.infer<typeof publishReceiptSchema>;
+
+const publicationComparisonTarget = repositoryInput.extend({
+  repositoryId: githubId,
+  path: sandboxPublishPolicySchema.shape.path,
+  baseSha: runActionReviewedSha,
+  commitSha: runActionReviewedSha,
+});
+const runAttemptSelection = z.strictObject({
+  runId: githubId,
+  attempt: githubId,
+});
+export const publicationComparisonInput = publicationComparisonTarget
+  .extend({
+    baseline: runAttemptSelection.optional(),
+    changed: runAttemptSelection.optional(),
+  })
+  .refine(
+    ({ baseSha, commitSha, baseline, changed }) =>
+      baseSha !== commitSha && Boolean(baseline) === Boolean(changed),
+    "Supply distinct commits and either both exact attempts or neither.",
+  );
+export type PublicationComparisonInput = z.infer<
+  typeof publicationComparisonInput
+>;
+
+const comparisonEvidence = z.object({
+  run: liveRunSchema,
+  jobs: z.array(liveJobSchema),
+  jobsTruncated: z.boolean(),
+  checks: commitChecksSchema.nullable(),
+});
+const publicationComparison = publicationComparisonTarget.extend({
+  evidence: z.literal("github-actions"),
+  workflowId: githubId,
+});
+export const publicationComparisonSchema = z.discriminatedUnion("kind", [
+  publicationComparison.extend({
+    kind: z.literal("github-publication-run-candidates"),
+    baseline: z.array(liveRunSchema),
+    changed: z.array(liveRunSchema),
+  }),
+  publicationComparison.extend({
+    kind: z.literal("github-publication-run-comparison"),
+    baseline: comparisonEvidence,
+    changed: comparisonEvidence,
+  }),
+]);
+export type PublicationComparison = z.infer<typeof publicationComparisonSchema>;

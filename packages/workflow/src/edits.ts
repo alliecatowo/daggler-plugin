@@ -1,4 +1,13 @@
 import { createTwoFilesPatch } from "diff";
+import { jobValue, stepValue } from "./authoring.ts";
+import {
+  fieldValueError,
+  lookupField,
+  resolveFieldPath,
+  workflowFieldCommandSchema,
+  valueAtPath,
+} from "./field-values.ts";
+import type { FieldSpec, FieldValue } from "./field-catalog.ts";
 import {
   isMap,
   isNode,
@@ -20,6 +29,8 @@ import {
 } from "./index.ts";
 
 import {
+  reviewedActionReleaseCommits,
+  workflowActionPinSchema,
   workflowDependencyRepairSchema,
   workflowJobIdSchema as jobId,
 } from "./schema.ts";
@@ -73,16 +84,19 @@ export const workflowStepConversionSchema = z.discriminatedUnion("type", [
 
 export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   yamlScalarEdit,
+  workflowFieldCommandSchema,
   z.strictObject({
     type: z.literal("job.add"),
     jobId,
     name: nonEmpty(256).optional(),
     runsOn: runnerLabel,
     needs: z.array(jobId).max(50).optional(),
+    insertOn: z.strictObject({ source: jobId, target: jobId }).optional(),
     steps: z.array(stepSchema).min(1).max(50),
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
   workflowDependencyRepairSchema,
+  workflowActionPinSchema,
   z.strictObject({ type: z.literal("job.remove"), jobId }),
   z.strictObject({
     type: z.literal("job.setRunner"),
@@ -96,6 +110,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
     from: stepIndex.describe("Current zero-based step index"),
     to: stepIndex.describe("New zero-based step index"),
   }),
+  z.strictObject({ type: z.literal("step.remove"), jobId, index: stepIndex }),
   z.strictObject({
     type: z.literal("step.setRun"),
     jobId,
@@ -172,13 +187,6 @@ function unsupported(): never {
   );
 }
 
-function stepValue(step: WorkflowEditStep) {
-  const name = step.name ? { name: step.name } : {};
-  return step.type === "run"
-    ? { ...name, run: step.run }
-    : { ...name, uses: step.uses, ...(step.with && { with: step.with }) };
-}
-
 function replace(
   source: string,
   start: number,
@@ -223,7 +231,12 @@ function appendBlock(
 ) {
   const [, end] = range(node);
   const newline = source.match(/\r?\n/)?.[0] ?? "\n";
-  const indent = indentation(source, firstChildOffset);
+  const lineStart = source.lastIndexOf("\n", firstChildOffset - 1) + 1;
+  const prefix = source.slice(lineStart, firstChildOffset);
+  const indent =
+    isMap(node) && /^ *- +$/.test(prefix)
+      ? " ".repeat(prefix.length)
+      : indentation(source, firstChildOffset);
   const block = content
     .split("\n")
     .map((line) => (line ? indent + line : line))
@@ -482,7 +495,222 @@ function replaceYamlScalar(
   return replace(source, start, end, before + replacement + after);
 }
 
-function applyCommand(source: string, command: WorkflowEditCommand) {
+function fieldProblem(message: string): never {
+  throw new EditRejected("UNSUPPORTED_TARGET", message);
+}
+
+function directFieldReplacement(
+  source: string,
+  node: unknown,
+  value: unknown,
+): string {
+  if (!isNode(node) || (!isScalar(node) && !isSeq(node) && !isMap(node)))
+    return unsupported();
+  const [start, end] = range(node);
+  const queue: unknown[] = [node];
+  while (queue.length) {
+    const child = queue.pop();
+    if (!isNode(child) || (!isScalar(child) && !isSeq(child) && !isMap(child)))
+      return unsupported();
+    requireDirect(child);
+    if (child !== node && (child.comment || child.commentBefore))
+      return unsupported();
+    if (isMap(child))
+      for (const pair of child.items) queue.push(pair.key, pair.value);
+    if (isSeq(child)) queue.push(...child.items);
+  }
+  if (isScalar(node) && node.srcToken?.type === "block-scalar") {
+    if (typeof value !== "string") return unsupported();
+    return replaceStepValue(source, node, value);
+  }
+  const previous = source.slice(start, end);
+  const newline = previous.endsWith("\r\n")
+    ? "\r\n"
+    : previous.endsWith("\n")
+      ? "\n"
+      : "";
+  const before =
+    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
+  const after = start === end && source[end] === "#" ? " " : "";
+  return replace(
+    source,
+    start,
+    end,
+    before + encode(value, true) + newline + after,
+  );
+}
+
+function nestField(path: (number | string)[], value: unknown): unknown {
+  let nested = value;
+  for (const key of [...path].reverse()) {
+    if (typeof key === "number" && key !== 0) return unsupported();
+    nested = typeof key === "number" ? [nested] : { [key]: nested };
+  }
+  return nested;
+}
+
+function fieldContext(
+  spec: FieldSpec,
+  model: unknown,
+  path: (number | string)[],
+  value: FieldValue,
+) {
+  if (path[0] === "jobs") {
+    const jobPath = path.slice(0, 2);
+    const job = valueAtPath(model, jobPath);
+    if (!job || typeof job !== "object" || Array.isArray(job))
+      return fieldProblem("Choose an existing job.");
+    const caller = Object.hasOwn(job, "uses");
+    if (spec.scope === "Workflow call" && !caller)
+      return fieldProblem("Select a job that calls a reusable workflow.");
+    if (
+      caller &&
+      spec.scope !== "Workflow call" &&
+      ![
+        "name",
+        "if",
+        "needs",
+        "permissions",
+        "concurrency",
+        "strategy",
+      ].includes(String(path[2]))
+    )
+      return fieldProblem("This property requires a runner job.");
+    if (spec.scope === "Step") {
+      const step = valueAtPath(model, path.slice(0, 4));
+      if (!step || typeof step !== "object" || Array.isArray(step))
+        return fieldProblem("Select an existing step.");
+      if (
+        (Object.hasOwn(step, "run") &&
+          (path[4] === "with" || path[4] === "uses")) ||
+        (Object.hasOwn(step, "uses") &&
+          ["run", "shell", "working-directory"].includes(String(path[4])))
+      )
+        return fieldProblem(
+          "Choose a compatible step, or convert this step first.",
+        );
+      if (
+        ["wait", "wait-all", "cancel", "parallel"].includes(String(path[4])) &&
+        !Object.hasOwn(step, path[4]!)
+      )
+        return fieldProblem("This directive requires its own step in YAML.");
+    }
+    if (
+      spec.scope === "Services" &&
+      path[4] !== "image" &&
+      !valueAtPath(model, [...path.slice(0, 4), "image"])
+    )
+      return fieldProblem("Add an image for this service first.");
+    if (
+      spec.scope === "Container" &&
+      path[3] !== "image" &&
+      !valueAtPath(model, [...jobPath, "container", "image"])
+    )
+      return fieldProblem("Add the job container image first.");
+  }
+  if (path[0] === "on" && path.length >= 3) {
+    const leaf = String(path.at(-1));
+    if (/^(branches|paths|tags)(-ignore)?$/.test(leaf)) {
+      const other = leaf.endsWith("-ignore")
+        ? leaf.slice(0, -7)
+        : leaf + "-ignore";
+      if (valueAtPath(model, [...path.slice(0, -1), other]) !== undefined)
+        return fieldProblem(
+          "Remove the conflicting " + other + " filter in YAML first.",
+        );
+    }
+    if (path[2] === "inputs" && leaf !== "type") {
+      const type = valueAtPath(model, [...path.slice(0, 4), "type"]);
+      if (type === undefined) return fieldProblem("Set the input type first.");
+      if (leaf === "options" && type !== "choice")
+        return fieldProblem("Set the input type to choice first.");
+      if (
+        leaf === "default" &&
+        type !== "choice" &&
+        type !== "environment" &&
+        typeof value !== type
+      )
+        return fieldProblem("Use a default matching this input’s type.");
+    }
+  }
+}
+
+function applyField(
+  source: string,
+  doc: ReturnType<typeof parseDocument>,
+  cmd: z.infer<typeof workflowFieldCommandSchema>,
+) {
+  const spec = lookupField(cmd.field);
+  if (!spec) return unsupported();
+  const problem = fieldValueError(spec, cmd.value);
+  if (problem) return fieldProblem(problem);
+  if (spec.path.startsWith("jobs.") && !cmd.jobId)
+    return fieldProblem("Select a job.");
+  const path = resolveFieldPath(spec, cmd);
+  const model = doc.toJS({ maxAliasCount: 32 });
+  fieldContext(spec, model, path, cmd.value);
+  const previous = valueAtPath(model, path);
+  if (JSON.stringify(previous) === JSON.stringify(cmd.value)) return source;
+  let parent: unknown = doc.contents;
+  for (const [index, key] of path.entries()) {
+    if (!isMap(parent) && !isSeq(parent)) return unsupported();
+    requireDirect(parent);
+    if (isMap(parent) && parent.has("<<")) return unsupported();
+    const child: unknown = parent.get(key, true);
+    const remaining = path.slice(index + 1);
+    if (!parent.has(key)) {
+      if (isMap(parent) && typeof key === "string")
+        return appendPair(source, parent, key, nestField(remaining, cmd.value));
+      return unsupported();
+    }
+    if (remaining.length === 0) {
+      if (spec.path === "on" && isMap(child))
+        return fieldProblem(
+          "Edit the named event filters to preserve existing event configuration.",
+        );
+      if (spec.path.endsWith("strategy.matrix") && isMap(child))
+        return fieldProblem(
+          "Replace the defined matrix with an expression in YAML after reviewing its axes.",
+        );
+      if (
+        typeof cmd.value !== "object" &&
+        isScalar(child) &&
+        child.srcToken?.type !== "block-scalar"
+      )
+        return replaceYamlScalar(source, doc.contents, {
+          type: "yaml.setScalar",
+          path,
+          value: cmd.value,
+        });
+      return directFieldReplacement(source, child, cmd.value);
+    }
+    // Common event shorthand can be expanded without discarding existing triggers.
+    if (index === 0 && key === "on" && (isScalar(child) || isSeq(child))) {
+      const old = valueAtPath(model, ["on"]);
+      const events = Array.isArray(old) ? old : [old];
+      if (!events.every((name) => typeof name === "string"))
+        return unsupported();
+      const expanded = Object.fromEntries(events.map((name) => [name, null]));
+      Object.assign(expanded, nestField(remaining, cmd.value));
+      return directFieldReplacement(source, child, expanded);
+    }
+    if (
+      index === 1 &&
+      path[0] === "on" &&
+      isScalar(child) &&
+      child.value === null
+    )
+      return directFieldReplacement(
+        source,
+        child,
+        nestField(remaining, cmd.value),
+      );
+    parent = child;
+  }
+  return unsupported();
+}
+
+function applyCommand(source: string, command: WorkflowEditCommand): string {
   const document = parseDocument(source, {
     keepSourceTokens: true,
     prettyErrors: false,
@@ -491,6 +719,8 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
   const root = document.contents;
   if (command.type === "yaml.setScalar")
     return replaceYamlScalar(source, root, command);
+  if (command.type === "field.set")
+    return applyField(source, document, command);
   const jobs = document.get("jobs", true);
   if (!isMap(root) || !isMap(jobs)) return unsupported();
   requireDirect(root);
@@ -503,12 +733,65 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
     const needs = [...new Set(command.needs)];
     for (const need of needs) validateDependency(jobs, jobId, need);
-    return appendPair(source, jobs, jobId, {
-      ...(command.name && { name: command.name }),
-      "runs-on": command.runsOn,
-      ...(needs.length && { needs }),
-      steps: command.steps.map(stepValue),
+    if (!command.insertOn)
+      return appendPair(source, jobs, jobId, jobValue(command));
+    const edge = command.insertOn;
+    const target = jobs.get(edge.target, true);
+    if (!isMap(target) || !needs.includes(edge.source))
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        "Choose an existing dependency to insert this job.",
+      );
+    const previous = target.get("needs", true);
+    const path: (string | number)[] = ["jobs", edge.target, "needs"];
+    if (isSeq(previous)) {
+      if (
+        previous.items.some(
+          (item) => !isScalar(item) || typeof item.value !== "string",
+        )
+      )
+        return unsupported();
+      const positions = previous.items.flatMap((item, index) =>
+        isScalar(item) && item.value === edge.source ? [index] : [],
+      );
+      if (positions.length !== 1)
+        throw new EditRejected(
+          "INVALID_DEPENDENCY",
+          "The dependency changed. Select the connection again.",
+        );
+      path.push(positions[0]!);
+    } else if (!isScalar(previous) || previous.value !== edge.source) {
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        "The dependency changed. Select the connection again.",
+      );
+    }
+    let downstream: unknown;
+    try {
+      downstream = document.toJS({ maxAliasCount: 32 }).jobs[edge.target];
+    } catch (error) {
+      if (
+        error instanceof ReferenceError ||
+        error instanceof RangeError ||
+        error instanceof TypeError
+      )
+        return unsupported();
+      throw error;
+    }
+    if (containsJobReference(downstream, edge.source, "needs")) {
+      throw new EditRejected(
+        "INVALID_DEPENDENCY",
+        `Job "${edge.target}" reads needs.${edge.source}. Update that reference before replacing its prerequisite.`,
+      );
+    }
+    // Replace only this edge's scalar, preserving its position, comments and sibling prerequisites.
+    const rewired = replaceYamlScalar(source, root, {
+      type: "yaml.setScalar",
+      path,
+      value: jobId,
     });
+    const { insertOn: _, ...addition } = command;
+    return applyCommand(rewired, addition);
   }
 
   if (!jobs.has(jobId))
@@ -556,10 +839,32 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
     }
     case "step.move":
       return moveWorkflowStep(source, document, job, command);
+    case "step.remove":
+      return removeWorkflowStep(source, document, job, command);
     case "step.setRun":
       return updateStepValue(source, job, command.index, "run", command.run);
     case "step.setUses":
       return updateStepValue(source, job, command.index, "uses", command.uses);
+    case "step.pinAction": {
+      const { node, value } = stepScalar(
+        editableStep(job, command.index),
+        "uses",
+      );
+      if (value !== command.ref)
+        throw new EditRejected(
+          "TARGET_NOT_FOUND",
+          "This action reference changed. Review the current uses field before pinning.",
+        );
+      const [start, end] = range(node);
+      const original = source.slice(start, end);
+      if (![value, `'${value}'`, `"${value}"`].includes(original))
+        return unsupported();
+      const pinned =
+        value.split("@", 1)[0] +
+        "@" +
+        reviewedActionReleaseCommits[command.ref];
+      return replace(source, start, end, original.replace(value, pinned));
+    }
     case "step.convert":
       return convertStep(source, job, command.index, command.replacement);
   }
@@ -635,12 +940,76 @@ function moveWorkflowStep(
     ranges.at(-1)!.end,
     replacement,
   );
-  // Reject edits that would change a block scalar, alias binding, or another
-  // value while moving the source. The only semantic change is list order.
+  return verifyStepEdit(document, next, jobId, (steps) =>
+    steps.splice(to, 0, ...steps.splice(from, 1)),
+  );
+}
+
+function removeWorkflowStep(
+  source: string,
+  document: ReturnType<typeof parseDocument>,
+  job: YAMLMap,
+  { jobId, index }: Extract<WorkflowEditCommand, { type: "step.remove" }>,
+) {
+  const steps = job.get("steps", true);
+  if (job.has("uses") || !isSeq(steps)) return unsupported();
+  requireDirect(steps);
+  if (index >= steps.items.length)
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      "The selected step does not exist.",
+    );
+  if (
+    !steps.items.some(
+      (step, i) =>
+        i !== index && isMap(step) && (step.has("run") || step.has("uses")),
+    )
+  ) {
+    throw new EditRejected(
+      "INVALID_WORKFLOW",
+      "A job must keep at least one shell or action step.",
+    );
+  }
+
+  let { start, end } = movableStepRange(source, steps, index);
+  if (steps.flow) {
+    if (index < steps.items.length - 1) {
+      const next = movableStepRange(source, steps, index + 1).start;
+      if (!/^\s*,\s*$/.test(source.slice(end, next))) return unsupported();
+      end = next;
+    } else {
+      const previous = movableStepRange(source, steps, index - 1).end;
+      if (!/^\s*,\s*$/.test(source.slice(previous, start)))
+        return unsupported();
+      start = previous;
+    }
+  } else {
+    const newline = source.slice(end).match(/^[^\S\r\n]*(?:#[^\r\n]*)?\r?\n/);
+    if (newline) end += newline[0].length;
+    else if (end === source.length) {
+      // Preserve the absence of a final newline after deleting the final step.
+      const previous = source.slice(0, start).match(/\r?\n$/);
+      if (previous) start -= previous[0].length;
+    } else return unsupported();
+  }
+
+  const next = replace(source, start, end, "");
+  return verifyStepEdit(document, next, jobId, (steps) =>
+    steps.splice(index, 1),
+  );
+}
+
+function verifyStepEdit(
+  document: ReturnType<typeof parseDocument>,
+  next: string,
+  jobId: string,
+  edit: (steps: unknown[]) => void,
+) {
+  // Compare the parsed source to the intended list change. Reject unexpected
+  // changes to a neighboring block scalar, alias binding, or any other value.
   try {
     const expected = document.toJS({ maxAliasCount: 32 });
-    const expectedSteps: unknown[] = expected.jobs[jobId].steps;
-    expectedSteps.splice(to, 0, ...expectedSteps.splice(from, 1));
+    edit(expected.jobs[jobId].steps);
     const reordered = parseDocument(next, { schema: "core" });
     if (
       reordered.errors.length ||
@@ -737,10 +1106,6 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     return unsupported();
   }
 
-  const reference = new RegExp(
-    String.raw`(?:^|[^\w.-])(?:needs|jobs)\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
-    "i",
-  );
   const remaining = parseDocument(next, { schema: "core" });
   if (remaining.errors.length) return unsupported();
   let actual: unknown;
@@ -760,22 +1125,35 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     }
     throw error;
   }
-  const values: unknown[] = [actual];
+  if (containsJobReference(actual, jobId, "needs|jobs")) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `Update the remaining workflow reference to "${jobId}" before removing this job.`,
+    );
+  }
+  return next;
+}
+
+function containsJobReference(
+  root: unknown,
+  jobId: string,
+  scope: "needs" | "needs|jobs",
+) {
+  const reference = new RegExp(
+    String.raw`(?:^|[^\w.-])(?:${scope})\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
+    "i",
+  );
+  const values: unknown[] = [root];
   const seen = new Set<object>();
   while (values.length) {
     const value = values.pop();
-    if (typeof value === "string" && reference.test(value)) {
-      throw new EditRejected(
-        "INVALID_DEPENDENCY",
-        `Update the remaining workflow reference to "${jobId}" before removing this job.`,
-      );
-    }
+    if (typeof value === "string" && reference.test(value)) return true;
     if (value && typeof value === "object" && !seen.has(value)) {
       seen.add(value);
       for (const member of Object.values(value)) values.push(member);
     }
   }
-  return next;
+  return false;
 }
 
 function editableStep(job: YAMLMap, index: number) {
@@ -1060,22 +1438,42 @@ export function applyWorkflowEdit(
   };
 }
 
-/** Preview one current dependency finding using the revisioned, source-only edit engine. */
+/** Preview a current diagnostic using the revisioned, source-only edit engine. */
 export function previewWorkflowRepair(
   snapshot: WorkflowSnapshot,
   diagnostic: WorkflowDiagnostic,
 ) {
   const command = diagnostic.repair;
+  if (!command) return;
   if (
-    !command ||
-    (diagnostic.code !== "NEEDS_SELF" && diagnostic.code !== "NEEDS_UNKNOWN")
+    command.type === "job.removeNeed" &&
+    diagnostic.code !== "NEEDS_SELF" &&
+    diagnostic.code !== "NEEDS_UNKNOWN"
+  )
+    return;
+  if (
+    command.type === "step.pinAction" &&
+    diagnostic.code !== "SEC_MUTABLE_REF"
   )
     return;
 
-  const matches = (candidate: WorkflowDiagnostic) =>
-    candidate.code === diagnostic.code &&
-    candidate.repair?.jobId === command.jobId &&
-    candidate.repair.need === command.need;
+  const matches = (candidate: WorkflowDiagnostic) => {
+    if (
+      candidate.code !== diagnostic.code ||
+      candidate.repair?.jobId !== command.jobId
+    )
+      return false;
+    if (command.type === "job.removeNeed")
+      return (
+        candidate.repair.type === command.type &&
+        candidate.repair.need === command.need
+      );
+    return (
+      candidate.repair.type === command.type &&
+      candidate.repair.index === command.index &&
+      candidate.repair.ref === command.ref
+    );
+  };
 
   if (!inspectWorkflow(snapshot.source).diagnostics.some(matches)) return;
   const preview = applyWorkflowEdit(snapshot, {
@@ -1088,5 +1486,10 @@ export function previewWorkflowRepair(
     preview.inspection.diagnostics.some(matches)
   )
     return;
-  return { command, revision: snapshot.revision, diff: preview.diff };
+  return {
+    command,
+    revision: snapshot.revision,
+    source: preview.source,
+    diff: preview.diff,
+  };
 }

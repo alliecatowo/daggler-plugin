@@ -1,3 +1,5 @@
+import { isRepositorySnapshot } from "./workflow-document";
+import { DiagnosticRow } from "./atlas/diagnostic-row";
 import {
   previewWorkflowRepair,
   type WorkflowDiagnostic,
@@ -99,10 +101,16 @@ function RepairDisclosure({
         )}
         {preview && preview !== "unavailable" && (
           <>
-            <p>
-              Remove <code>{preview.command.need}</code> from the dependencies
-              of <code>{preview.command.jobId}</code>.
-            </p>
+            {preview.command.type === "step.pinAction" ? (
+              <p>
+                Pin <code>{preview.command.ref}</code> to the reviewed commit.
+              </p>
+            ) : (
+              <p>
+                Remove <code>{preview.command.need}</code> from the dependencies
+                of <code>{preview.command.jobId}</code>.
+              </p>
+            )}
             <WorkflowDiff
               diff={preview.diff}
               label="Proposed YAML change"
@@ -142,45 +150,24 @@ export function WorkflowDiagnostics({
       </h2>
       {diagnostics.length ? (
         <ul>
-          {diagnostics.map((diagnostic, index) => {
-            const line = diagnostic.line;
-            return (
-              <li key={`${document.revision}:${index}`}>
-                <strong data-severity={diagnostic.severity}>
-                  {diagnostic.severity}
-                </strong>
-                <div className="diagnostic-content">
-                  <div className="diagnostic-heading">
-                    <div>
-                      {diagnostic.message} <code>{diagnostic.code}</code>
-                      {line && (
-                        <button
-                          className="diagnostic-source-link"
-                          type="button"
-                          onClick={() => onSourceLine(line)}
-                        >
-                          YAML line {line}
-                          {diagnostic.column
-                            ? `, column ${diagnostic.column}`
-                            : ""}
-                        </button>
-                      )}
-                    </div>
-                    {diagnostic.repair && (
-                      <RepairDisclosure
-                        document={document}
-                        diagnostic={diagnostic}
-                        apply={apply}
-                      />
-                    )}
-                  </div>
-                </div>
-              </li>
-            );
-          })}
+          {diagnostics.map((diagnostic, index) => (
+            <DiagnosticRow
+              key={document.revision + ":" + index}
+              diagnostic={diagnostic}
+              onSourceLine={onSourceLine}
+            >
+              {diagnostic.repair && !isRepositorySnapshot(document) && (
+                <RepairDisclosure
+                  document={document}
+                  diagnostic={diagnostic}
+                  apply={apply}
+                />
+              )}
+            </DiagnosticRow>
+          ))}
         </ul>
       ) : (
-        <p>No diagnostics from static analysis.</p>
+        <p>Lint clean.</p>
       )}
     </footer>
   );

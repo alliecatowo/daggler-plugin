@@ -1,0 +1,49 @@
+.local-run {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  margin-block: 0.75rem;
+  padding: 0.8rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.65rem;
+}
+
+.local-run header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.local-run h3,
+.local-run p,
+.local-run dl,
+.local-run pre {
+  margin: 0;
+}
+
+.local-run > button {
+  justify-self: start;
+}
+
+.local-run dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+}
+
+.local-run dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.local-run pre {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 0.6rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.35rem;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

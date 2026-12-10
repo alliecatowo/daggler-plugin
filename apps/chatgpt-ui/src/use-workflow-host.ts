@@ -5,8 +5,7 @@ import {
   publishPreviewSchema,
   publishReceiptSchema,
   receiptSchema,
-  repositoryInput,
-  runInput,
+  parseGitHubAppPath,
   type GitHubView,
 } from "@daggler/ci-contracts";
 import {
@@ -15,18 +14,34 @@ import {
   inspectWorkflow,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
-import { App, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
+import {
+  App,
+  applyHostStyleVariables,
+  type McpUiHostContext,
+} from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   OpenAIExtensions,
   OpenAIFileEntrypointInputSchema,
 } from "@openai/mcp-extensions/app";
 import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  githubReadRequestSchema,
+  readPendingGitHubRead,
+  savePendingGitHubRead,
+  type GitHubReadRequest,
+} from "./github-read-recovery";
+import {
+  environmentSchema,
+  type WorkflowEnvironment,
+  type WorkflowTool,
+} from "./workflow-lint";
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
   exampleDocument,
   inspectDocument,
+  isRepositorySnapshot,
   largeFileMessage,
   maxWorkflowBytes,
   parseDraftDocument,
@@ -34,6 +49,12 @@ import {
   type DraftDecision,
   type WorkflowDocument,
 } from "./workflow-document";
+
+import {
+  readFileVersion,
+  receiveFileVersion,
+  writableFile,
+} from "./host-workflow-file";
 
 const embedded = window.parent !== window;
 const themePreferenceKey = "daggler:theme";
@@ -49,70 +70,45 @@ function initialTheme(): Theme {
   return "dark";
 }
 
-type GitHubRequest = {
-  name: string;
-  arguments: Record<string, unknown>;
-};
-
-const retryableGitHubReads = new Set([
-  "list_repositories",
-  "list_workflow_runs",
-  "get_workflow_run",
-  "get_failed_job_log",
-  "open_run_workflow",
-]);
-
 type ViewerState =
+  | { kind: "cancelled" }
   | { kind: "loading" }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "publish"; view: PublishView }
-  | { kind: "error"; message: string; retry?: GitHubRequest };
+  | { kind: "error"; message: string; retry?: GitHubReadRequest };
 
-function deepLinkTool(path: string): GitHubRequest | undefined {
-  const match =
-    /^\/repositories\/([^/]+)\/([^/]+)(?:\/runs\/([1-9]\d*)\/attempts\/([1-9]\d*))?$/.exec(
-      path,
-    );
-  if (!match) return;
-  try {
-    const [, owner, repo, runId, attempt] = match;
-    const repository = {
-      owner: decodeURIComponent(owner),
-      repo: decodeURIComponent(repo),
-    };
-    return runId
-      ? {
-          name: "get_workflow_run",
-          arguments: runInput.parse({
-            ...repository,
-            runId: Number(runId),
-            attempt: Number(attempt),
-          }),
-        }
-      : {
-          name: "list_workflow_runs",
-          arguments: repositoryInput.parse(repository),
-        };
-  } catch {
-    return undefined;
-  }
+function deepLinkTool(path: string): GitHubReadRequest | undefined {
+  const target = parseGitHubAppPath(path);
+  if (target)
+    return "runId" in target
+      ? { name: "get_workflow_run", arguments: target }
+      : { name: "list_workflow_runs", arguments: target };
+}
+
+function interruptedReadView(retry: GitHubReadRequest): ViewerState {
+  return {
+    kind: "error",
+    message: "Retry your previous GitHub read to check the current connection.",
+    retry,
+  };
 }
 
 function toolView(
   result: CallToolResult,
-  request?: GitHubRequest,
+  retry?: GitHubReadRequest,
 ): ViewerState {
   if (result.isError) {
     const message = result.content.find((entry) => entry.type === "text");
     return {
       kind: "error",
       message: message?.text ?? "GitHub could not complete the request.",
-      retry:
-        request && retryableGitHubReads.has(request.name) ? request : undefined,
+      retry,
     };
   }
+  if (result.structuredContent?.kind === "workflow-builder-cancelled")
+    return { kind: "cancelled" };
   const github = githubViewSchema.safeParse(result.structuredContent);
   if (github.success) return { kind: "github", view: github.data };
   const receipt = receiptSchema.safeParse(result.structuredContent);
@@ -153,7 +149,13 @@ function toolView(
   const document = parseToolDocument(
     metadata && typeof metadata === "object"
       ? (metadata as Record<string, unknown>)
-      : result.structuredContent,
+      : {
+          ...result.structuredContent,
+          ...(typeof result._meta?.source === "string" && {
+            source: result._meta.source,
+          }),
+          dispatch: result._meta?.dispatch,
+        },
   );
   return document
     ? {
@@ -170,6 +172,18 @@ function toolView(
 }
 
 export function useWorkflowHost() {
+  const [environment] = useState<WorkflowEnvironment | undefined>(() => {
+    const content = window.document.querySelector<HTMLMetaElement>(
+      'meta[name="daggler-environment"]',
+    )?.content;
+    if (!content) return;
+    try {
+      return environmentSchema.safeParse(JSON.parse(content)).data;
+    } catch {
+      return undefined;
+    }
+  });
+  const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
   const requestId = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
     null,
@@ -180,6 +194,8 @@ export function useWorkflowHost() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [displayMode, setDisplayMode] =
     useState<McpUiHostContext["displayMode"]>();
+  const [canExport, setCanExport] = useState(!embedded);
+  const [canPin, setCanPin] = useState(false);
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [canAsk, setCanAsk] = useState(false);
   const [inlineDetails, setInlineDetails] = useState(false);
@@ -194,14 +210,25 @@ export function useWorkflowHost() {
 
     const app = new App(
       { name: "Daggler", version: "0.0.0" },
-      { availableDisplayModes: ["inline", "fullscreen"] },
+      { availableDisplayModes: ["inline", "fullscreen", "pip"] },
     );
     const extensions = new OpenAIExtensions(app);
     let disposed = false;
     let fileEntrypoint = false;
+    let stopWatching: (() => void) | undefined;
     let activeLink: string | undefined;
+    let interruptedRead = readPendingGitHubRead();
+
+    function takeInterruptedRead(entrypoint: string) {
+      const pending = interruptedRead;
+      interruptedRead = undefined;
+      if (pending?.entrypoint === entrypoint) return pending.request;
+      if (pending) savePendingGitHubRead(undefined);
+    }
 
     const applyHostContext = (context?: McpUiHostContext) => {
+      if (context?.styles?.variables)
+        applyHostStyleVariables(context.styles.variables);
       if (context?.theme) {
         setTheme(context.theme);
       }
@@ -210,6 +237,7 @@ export function useWorkflowHost() {
         if (context.displayMode !== "inline") setInlineDetails(false);
       }
       if (context?.availableDisplayModes) {
+        setCanPin(context.availableDisplayModes.includes("pip"));
         setCanFullscreen(context.availableDisplayModes.includes("fullscreen"));
       }
     };
@@ -223,18 +251,26 @@ export function useWorkflowHost() {
       activeLink = home ? undefined : link;
       const id = ++requestId.current;
       history.current = [];
+      const linkedRead = home ? undefined : deepLinkTool(link);
       const tool = home
         ? { name: "open_example_workflow", arguments: {} }
-        : deepLinkTool(link);
+        : linkedRead;
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
+        return;
+      }
+      const retry = takeInterruptedRead(link);
+      if (retry) {
+        setState(interruptedReadView(retry));
         return;
       }
       setState({ kind: "loading" });
       try {
         const result = await app.callServerTool(tool);
-        if (!disposed && id === requestId.current)
-          setState(toolView(result, tool));
+        if (disposed || id !== requestId.current) return;
+        if (result._meta?.privateDraftsAvailable === true)
+          setPrivateDraftsAvailable(true);
+        setState(toolView(result, linkedRead));
       } catch {
         if (!disposed && id === requestId.current) {
           setState({
@@ -242,7 +278,7 @@ export function useWorkflowHost() {
             message: home
               ? "The example workflow could not be loaded."
               : "The linked GitHub view could not be loaded.",
-            retry: home ? undefined : tool,
+            retry: linkedRead,
           });
         }
       }
@@ -256,6 +292,7 @@ export function useWorkflowHost() {
       const input = OpenAIFileEntrypointInputSchema.safeParse(args);
       if (!input.success) return;
 
+      stopWatching?.();
       fileEntrypoint = true;
       const id = ++requestId.current;
       setState({ kind: "loading" });
@@ -269,34 +306,39 @@ export function useWorkflowHost() {
           );
 
         const { name, resourceUri } = input.data.file;
-        const result = await resources.read({
-          uri: resourceUri,
-          representation: "text",
-        });
-        const file = result.contents.find((entry) => entry.uri === resourceUri);
+        const version = await readFileVersion(resources, resourceUri);
         if (disposed || id !== requestId.current) return;
-        if (!file)
-          throw new Error("The host did not return the selected file.");
-        let source: string;
-        if ("text" in file) {
-          source = file.text;
-        } else {
-          if (file.blob.length > Math.ceil(maxWorkflowBytes / 3) * 4)
-            throw new Error(largeFileMessage);
-          const bytes = Uint8Array.from(atob(file.blob), (byte) =>
-            byte.charCodeAt(0),
-          );
-          source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        }
-        const document = inspectDocument("provided", name, source);
-        const etag = file.openaiMetadata?.etag;
-        if (file.openaiMetadata?.writable && etag) {
-          document.hostFile = { uri: resourceUri, etag };
-        }
-        setState({
-          kind: "ready",
-          document,
+        const doc = inspectDocument("provided", name, version.source);
+        doc.initialView = "source";
+        doc.hostFile = writableFile(version);
+        setState({ kind: "ready", document: doc });
+        let active = true;
+        let sequence = 0;
+        const remove = resources.addUpdateHandler(async (notification) => {
+          if (!active || notification.params.uri !== resourceUri) return;
+          const started = ++sequence;
+          try {
+            const latest = await readFileVersion(resources, resourceUri);
+            if (!active || disposed || started !== sequence) return;
+            setState((current) =>
+              current.kind === "ready" &&
+              current.document.documentId === doc.documentId
+                ? {
+                    kind: "ready",
+                    document: receiveFileVersion(current.document, latest),
+                  }
+                : current,
+            );
+          } catch {
+            /* The version-checked Save still detects a conflicting update. */
+          }
         });
+        void resources.subscribe({ uri: resourceUri }).catch(() => {});
+        stopWatching = () => {
+          active = false;
+          remove();
+          void resources.unsubscribe({ uri: resourceUri }).catch(() => {});
+        };
       } catch (error) {
         if (!disposed && id === requestId.current) {
           setState({
@@ -311,12 +353,30 @@ export function useWorkflowHost() {
     });
 
     app.addEventListener("toolresult", (result) => {
-      if (disposed || fileEntrypoint || activeLink) return;
+      const link = extensions.deepLink.getCurrent()?.url;
+      if (disposed || fileEntrypoint || activeLink || (link && link !== "/"))
+        return;
       ++requestId.current;
       try {
         history.current = [];
         setInlineDetails(false);
-        setState(toolView(result));
+        if (
+          result._meta?.privateDraftsAvailable === true ||
+          result.structuredContent?.sourceKind === "draft"
+        )
+          setPrivateDraftsAvailable(true);
+        const next = toolView(result);
+        const retry = takeInterruptedRead("/");
+        if (
+          retry &&
+          (next.kind === "error" ||
+            next.kind === "github" ||
+            (next.kind === "ready" && next.document.sourceKind === "example"))
+        ) {
+          setState(interruptedReadView(retry));
+        } else {
+          setState(next);
+        }
       } catch {
         setState({
           kind: "error",
@@ -328,6 +388,7 @@ export function useWorkflowHost() {
     const connected = app.connect().then(() => {
       if (disposed) return;
       activeHost.current = { app, extensions };
+      setCanExport(Boolean(app.getHostCapabilities()?.downloadFile));
       applyHostContext(app.getHostContext());
       setCanAsk(
         Boolean(extensions.message || app.getHostCapabilities()?.message?.text),
@@ -345,6 +406,7 @@ export function useWorkflowHost() {
 
     return () => {
       disposed = true;
+      stopWatching?.();
       activeHost.current = null;
       void app.close().catch(() => {});
     };
@@ -368,6 +430,18 @@ export function useWorkflowHost() {
     const result = await host.app.requestDisplayMode({ mode: "fullscreen" });
     if (result.mode !== "fullscreen") throw new Error("Fullscreen unavailable");
     setDisplayMode(result.mode);
+  }
+
+  async function pinRun() {
+    const host = activeHost.current;
+    if (!canPin || !host) return false;
+    try {
+      const result = await host.app.requestDisplayMode({ mode: "pip" });
+      setDisplayMode(result.mode);
+      return result.mode === "pip";
+    } catch {
+      return false;
+    }
   }
 
   async function askChatGPT(text: string) {
@@ -399,7 +473,10 @@ export function useWorkflowHost() {
       if (id === requestId.current) {
         setState({
           kind: "ready",
-          document: inspectDocument("provided", file.name, source),
+          document: {
+            ...inspectDocument("provided", file.name, source),
+            initialView: "source",
+          },
         });
       }
     } catch {
@@ -415,6 +492,14 @@ export function useWorkflowHost() {
     }
   }
 
+  function createWorkflow(path: string, source: string) {
+    setInlineDetails(true);
+    const document = inspectDocument("provided", path, source);
+    ++requestId.current;
+    history.current.push(state);
+    setState({ kind: "ready", document: { ...document, newFile: true } });
+  }
+
   function openExample() {
     ++requestId.current;
     if (state.kind === "error" && state.retry) history.current.push(state);
@@ -424,18 +509,61 @@ export function useWorkflowHost() {
   async function openGitHubTool(
     name: string,
     args: Record<string, unknown>,
-    { retainPrevious = true }: { retainPrevious?: boolean } = {},
+    {
+      retainPrevious = true,
+      restoreRuns = false,
+    }: { retainPrevious?: boolean; restoreRuns?: boolean } = {},
   ) {
     const host = activeHost.current;
     if (!host) return;
     const tool = { name, arguments: args };
+    const parsed = githubReadRequestSchema.safeParse(tool);
+    const retry = parsed.success ? parsed.data : undefined;
     const id = ++requestId.current;
+    if (restoreRuns && name === "list_workflow_runs") {
+      for (let index = history.current.length - 1; index >= 0; index--) {
+        const prior = history.current[index];
+        if (
+          prior.kind === "github" &&
+          prior.view.kind === "github-runs" &&
+          prior.view.repository.owner === args.owner &&
+          prior.view.repository.name === args.repo
+        ) {
+          history.current.splice(index);
+          setState(prior);
+          return;
+        }
+      }
+    }
     if (retainPrevious) history.current.push(state);
+    savePendingGitHubRead(
+      retry
+        ? {
+            entrypoint: host.extensions.deepLink.getCurrent()?.url ?? "/",
+            request: retry,
+          }
+        : undefined,
+    );
     setState({ kind: "loading" });
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;
-      let next = toolView(result, tool);
+      if (
+        name === "open_local_workflow" &&
+        !args.ref &&
+        typeof result._meta?.filePath === "string" &&
+        host.extensions.files
+      ) {
+        try {
+          await host.extensions.files.open(result._meta.filePath);
+        } catch {
+          /* The source can also open inside this workspace. */
+        }
+        if (id !== requestId.current) return;
+      }
+      if (result._meta?.privateDraftsAvailable === true)
+        setPrivateDraftsAvailable(true);
+      let next = toolView(result, retry);
       if (
         tool.name === "list_repositories" &&
         tool.arguments.includeDefault === true &&
@@ -460,13 +588,14 @@ export function useWorkflowHost() {
                 view: { ...next.view, defaultRepositoryUnavailable: true },
               };
       }
+      if (retry && next.kind !== "error") savePendingGitHubRead(undefined);
       setState(next);
     } catch {
       if (id === requestId.current) {
         setState({
           kind: "error",
           message: "The GitHub request could not be completed.",
-          retry: retryableGitHubReads.has(tool.name) ? tool : undefined,
+          retry,
         });
       }
     }
@@ -491,7 +620,7 @@ export function useWorkflowHost() {
       if (
         document.documentId !== documentId ||
         document.sourceKind === "draft" ||
-        document.githubSnapshot ||
+        isRepositorySnapshot(document) ||
         document.source === source
       )
         return current;
@@ -519,6 +648,8 @@ export function useWorkflowHost() {
     command: WorkflowEditCommand,
   ) {
     if (editInFlight.current) return "An edit is already in progress.";
+    if (isRepositorySnapshot(document))
+      return "Create a private draft to edit this GitHub revision.";
     if (document.sourceKind !== "draft") {
       const edit = applyWorkflowEdit(
         {
@@ -659,7 +790,10 @@ export function useWorkflowHost() {
     }
   }
 
-  async function refreshDraft(document: WorkflowDocument) {
+  async function refreshDraft(
+    document: WorkflowDocument,
+    onCurrent?: (revision: number) => void,
+  ) {
     const host = activeHost.current;
     if (!host) return "Open this private draft in the connected host.";
     if (editInFlight.current)
@@ -680,9 +814,104 @@ export function useWorkflowHost() {
       ) {
         return "The host did not return this draft.";
       }
-      if (id === requestId.current) setState(next);
+      if (id === requestId.current) {
+        setState(next);
+        onCurrent?.(next.document.revision);
+      }
     } catch {
       return "The draft could not be refreshed.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
+  async function exportYaml(doc: WorkflowDocument) {
+    const name = doc.path?.split("/").at(-1) || "workflow.yml";
+    const host = activeHost.current;
+    try {
+      if (host) {
+        const result = await host.app.downloadFile({
+          contents: [
+            {
+              type: "resource",
+              resource: {
+                uri: "file:///" + encodeURIComponent(name),
+                mimeType: "application/yaml",
+                text: doc.source,
+              },
+            },
+          ],
+        });
+        return result.isError
+          ? "The host declined the download."
+          : "Exported " + name + ".";
+      }
+      const url = URL.createObjectURL(
+        new Blob([doc.source], { type: "application/yaml" }),
+      );
+      const anchor = window.document.createElement("a");
+      anchor.href = url;
+      anchor.download = name;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      return "Exported " + name + ".";
+    } catch {
+      return "Could not download the YAML. Use Copy YAML.";
+    }
+  }
+
+  async function saveNewFile(doc: WorkflowDocument) {
+    const host = activeHost.current;
+    if (!doc.newFile || !doc.path || !host || editInFlight.current)
+      return "Open the new workflow in the paired workspace.";
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const result = await host.app.callServerTool({
+        name: "create_local_workflow_file",
+        arguments: { path: doc.path, source: doc.source },
+      });
+      if (result.isError)
+        return (
+          result.content.find((c) => c.type === "text")?.text ??
+          "The file could not be created."
+        );
+      if (result.structuredContent?.path !== doc.path)
+        return "The workspace did not confirm this file.";
+      if (id === requestId.current)
+        setState((current) => {
+          if (
+            current.kind !== "ready" ||
+            current.document.documentId !== doc.documentId
+          )
+            return current;
+          return {
+            kind: "ready",
+            document: {
+              ...current.document,
+              newFile: false,
+              base: doc.source,
+              baseRevision: doc.revision,
+              diff: createWorkflowDiff(
+                doc.source,
+                current.document.source,
+                doc.path ?? undefined,
+              ),
+            },
+          };
+        });
+      if (host.extensions.files && typeof result._meta?.filePath === "string") {
+        try {
+          await host.extensions.files.open(result._meta.filePath);
+        } catch {
+          return (
+            "Created " + doc.path + ". Open it from the workspace to edit."
+          );
+        }
+      }
+      return "Created " + doc.path + ".";
+    } catch {
+      return "The workspace did not confirm creation. Check the file before retrying.";
     } finally {
       editInFlight.current = false;
     }
@@ -701,8 +930,24 @@ export function useWorkflowHost() {
         ifMatch: file.etag,
         text: document.source,
       });
-      if (result.outcome === "conflict")
-        return "This file changed outside Daggler. Reopen it and review your diff before trying again.";
+      if (result.outcome === "conflict") {
+        try {
+          const latest = await readFileVersion(resources, file.uri);
+          if (id === requestId.current)
+            setState((current) =>
+              current.kind === "ready" &&
+              current.document.documentId === document.documentId
+                ? {
+                    kind: "ready",
+                    document: receiveFileVersion(current.document, latest),
+                  }
+                : current,
+            );
+        } catch {
+          /* Keep the open buffer if the host cannot reread the file. */
+        }
+        return "This file changed outside Daggler. Review the latest file before saving.";
+      }
       if (result.outcome === "too-large")
         return "The file exceeds the host’s save limit.";
       if (id === requestId.current)
@@ -737,6 +982,21 @@ export function useWorkflowHost() {
     }
   }
 
+  function resolveFile(doc: WorkflowDocument, choice: "buffer" | "file") {
+    const version = doc.externalFile;
+    if (!version) return;
+    setState((current) =>
+      current.kind === "ready" &&
+      current.document.documentId === doc.documentId &&
+      current.document.externalFile === version
+        ? {
+            kind: "ready",
+            document: receiveFileVersion(current.document, version, choice),
+          }
+        : current,
+    );
+  }
+
   const shareSelection = useCallback(function (
     document: WorkflowDocument | null,
     jobId: string | null,
@@ -768,8 +1028,18 @@ export function useWorkflowHost() {
     void request.catch(() => {});
   }, []);
 
+  const callWorkflowTool: WorkflowTool = useCallback(async (name, args) => {
+    const host = activeHost.current;
+    if (!host) throw new Error("Open this workflow in the connected host.");
+    return host.app.callServerTool({ name, arguments: args });
+  }, []);
   return {
     state,
+    environment,
+    callWorkflowTool,
+    canPin,
+    pinRun,
+    isPinned: displayMode === "pip",
     theme,
     changeTheme: embedded ? undefined : changeTheme,
     showInlineCard: displayMode === "inline" && !inlineDetails,
@@ -777,13 +1047,18 @@ export function useWorkflowHost() {
     openWorkspace,
     askChatGPT: canAsk ? askChatGPT : undefined,
     openLocalFile: embedded ? undefined : openLocalFile,
+    createWorkflow,
+    privateDraftsAvailable,
     openExample,
     shareSelection,
     editWorkflow,
     editYaml,
     reviewWorkflow,
     refreshDraft,
+    resolveFile,
     saveHostFile,
+    saveNewFile,
+    exportYaml: canExport ? exportYaml : undefined,
     openGitHubTool,
     openGitHubLink,
     goBack,

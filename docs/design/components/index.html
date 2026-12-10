@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Daggler · Production components</title>
+    <link rel="stylesheet" href="library.css" />
+    <script defer src="library.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#component">Skip to component</a>
+    <header>
+      <div>
+        <a class="brand" href="../index.html">Daggler</a><span>/</span
+        ><strong>Component library</strong>
+      </div>
+      <nav aria-label="Design resources">
+        <a href="../fields/index.html">Field explorer ↗</a
+        ><a href="../surfaces/index.html">Surface atlas ↗</a>
+      </nav>
+    </header>
+    <main>
+      <aside>
+        <label for="mobile-index">Components</label
+        ><select id="mobile-index"></select>
+        <nav aria-label="Production components" id="index"></nav>
+        <a class="sheet-link" href="production-sheet.png">Download sheet ↓</a>
+      </aside>
+      <article id="component">
+        <div class="kicker">Production widget <i></i> Chromium fixture</div>
+        <h1 id="title"></h1>
+        <p id="purpose"></p>
+        <div class="tools">
+          <fieldset>
+            <legend>Theme</legend>
+            <button data-theme="light">Light</button
+            ><button data-theme="dark">Dark</button>
+          </fieldset>
+          <fieldset>
+            <legend>Viewport</legend>
+            <button data-layout="wide">Desktop</button
+            ><button data-layout="narrow">Touch</button>
+          </fieldset>
+          <button id="live-button" aria-pressed="false">Try in widget ↗</button>
+        </div>
+        <div class="stage" id="stage">
+          <img id="capture" alt="" /><iframe
+            hidden
+            title="Interactive production widget fixture"
+            id="live"
+          ></iframe>
+        </div>
+        <p id="live-status" role="status" hidden></p>
+        <div class="caption">
+          <span id="size"></span><a id="open-png">Open capture ↗</a>
+        </div>
+        <section class="check">
+          <h2>Verified interaction</h2>
+          <p id="interaction"></p>
+        </section>
+        <details class="compare">
+          <summary>Before and after · canvas</summary>
+          <p>
+            Build selected in ci.yml. Same 1160px fixture window, light theme
+            and device scale.
+          </p>
+          <div>
+            <figure>
+              <a href="before-canvas.png"
+                ><img
+                  loading="lazy"
+                  src="before-canvas.png"
+                  alt="Earlier workflow graph with Build selected"
+              /></a>
+              <figcaption>Previous packaged widget · e88fec6</figcaption>
+            </figure>
+            <figure>
+              <a href="captures/wide-light-canvas.png"
+                ><img
+                  loading="lazy"
+                  src="captures/wide-light-canvas.png"
+                  alt="Current production job and stem controls with Build selected"
+              /></a>
+              <figcaption>Current production widget</figcaption>
+            </figure>
+          </div>
+        </details>
+      </article>
+    </main>
+  </body>
+</html>

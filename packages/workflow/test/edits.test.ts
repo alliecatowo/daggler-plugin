@@ -542,6 +542,80 @@ test("rejects moving an aliased step when the result would change its binding", 
   assert.ok(!result.ok && result.code === "UNSUPPORTED_TARGET");
 });
 
+test("removes the selected block step and its comment while retaining each neighboring comment", () => {
+  const first = "      # start\n      - uses: actions/checkout@v4 # checkout";
+  const middle = "      # remove me\n      - run: |\n          npm ci";
+  const last = "      # preserve me\n      - run: npm test # keep";
+  const source = base
+    .replace(
+      "      - run: |\n          echo 'build'",
+      [first, middle, last].join("\n"),
+    )
+    .replaceAll("\n", "\r\n");
+  const removed = edit(
+    [{ type: "step.remove", jobId: "build", index: 1 }],
+    source,
+  );
+  assert.ok(removed.ok);
+  assert.equal(
+    removed.source,
+    source.replace(middle.replaceAll("\n", "\r\n") + "\r\n", ""),
+  );
+  assert.deepEqual(
+    removed.inspection.jobs[0]?.steps.map(({ kind }) => kind),
+    ["uses", "run"],
+  );
+});
+
+test("removes either inline step without changing the sibling or final newline", () => {
+  const action = "{uses: actions/checkout@v4}";
+  const shell = '{run: "pnpm test"}';
+  const source = base.replace(`[${shell}]`, `[${action}, ${shell}]`).trimEnd();
+  for (const [index, retained] of [
+    [0, shell],
+    [1, action],
+  ] as const) {
+    const removed = edit(
+      [{ type: "step.remove", jobId: "test", index }],
+      source,
+    );
+    assert.ok(removed.ok);
+    assert.equal(
+      removed.source,
+      source.replace(`[${action}, ${shell}]`, `[${retained}]`),
+    );
+  }
+});
+
+test("preserves an unterminated block list when removing its last step", () => {
+  const source = base
+    .replace(
+      '    steps: [{run: "pnpm test"}] # preserve this format',
+      "    steps:\n      - uses: actions/checkout@v4\n      - run: npm test",
+    )
+    .trimEnd();
+  const removed = edit(
+    [{ type: "step.remove", jobId: "test", index: 1 }],
+    source,
+  );
+  assert.ok(removed.ok);
+  assert.equal(removed.source, source.replace("\n      - run: npm test", ""));
+});
+
+test("rejects missing steps and a removal that would leave no shell or action step", () => {
+  const missing = edit([{ type: "step.remove", jobId: "build", index: 5 }]);
+  assert.ok(!missing.ok && missing.code === "TARGET_NOT_FOUND");
+  const source = base.replace(
+    '[{run: "pnpm test"}]',
+    '[{run: "pnpm test"}, {wait-all: null}]',
+  );
+  const lastRunnable = edit(
+    [{ type: "step.remove", jobId: "test", index: 0 }],
+    source,
+  );
+  assert.ok(!lastRunnable.ok && lastRunnable.code === "INVALID_WORKFLOW");
+});
+
 test("removes a job and only its dependent needs edges in one revision", () => {
   const result = edit([{ type: "job.remove", jobId: "build" }]);
   assert.ok(result.ok);
@@ -695,4 +769,44 @@ test("uses existing workflow validation when a scalar would break a known field"
   ]);
   assert(!result.ok);
   assert.equal(result.code, "VALIDATION_FAILED");
+});
+
+test("previews and applies a verified exact-release pin without changing neighboring source", () => {
+  const ref = "actions/checkout@v4.2.2";
+  const commit = "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683";
+  const source = base
+    .replace(
+      "      - run: |\n          echo 'build'",
+      `      - uses: '${ref}' # preserve note\n      - run: npm ci`,
+    )
+    .replace(
+      '[{run: "pnpm test"}]',
+      '[{uses: actions/checkout@v4}, {run: "pnpm test"}]',
+    )
+    .replaceAll("\n", "\r\n")
+    .trimEnd();
+  const records = inspectWorkflow(source).diagnostics.filter(
+    ({ code }) => code === "SEC_MUTABLE_REF",
+  );
+  assert.equal(records.length, 2);
+  const snapshot = { source, revision: 3, path: ".github/workflows/ci.yml" };
+  const pin = previewWorkflowRepair(snapshot, records[0]);
+  assert.ok(pin);
+  assert.equal(pin.source, source.replace(ref, commit));
+  assert.equal(applyPatch(source, pin.diff), pin.source);
+  assert.equal(previewWorkflowRepair(snapshot, records[1]), undefined);
+  assert.equal(
+    previewWorkflowRepair(
+      { ...snapshot, source: source.replace(ref, "actions/checkout@v4") },
+      records[0],
+    ),
+    undefined,
+  );
+  const wrongTarget = edit(
+    [pin.command],
+    source.replace(ref, "actions/checkout@v4"),
+  );
+  assert.ok(!wrongTarget.ok && wrongTarget.code === "TARGET_NOT_FOUND");
+  const stale = edit([pin.command], source, 2);
+  assert.ok(!stale.ok && stale.code === "REVISION_CONFLICT");
 });

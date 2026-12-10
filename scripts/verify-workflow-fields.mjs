@@ -1,0 +1,122 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { chromium } from "playwright-core";
+import { createDesignServer } from "./preview-design.mjs";
+const server = createDesignServer();
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage({
+    viewport: { width: 1210, height: 875 },
+  });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  await page.goto("http://127.0.0.1:" + server.address().port + "/workspace/");
+  const app = page.frameLocator("iframe"),
+    shelf = app.getByRole("region", { name: "Workflow field editor" });
+  await shelf
+    .getByRole("heading", { name: "Node versions", exact: true })
+    .waitFor();
+  await shelf.getByLabel("Target job").selectOption("test");
+  await shelf
+    .getByRole("textbox", { name: "New value for Axis values" })
+    .fill("26");
+  await shelf.getByRole("button", { name: "Add", exact: true }).click();
+  const proposed = shelf.getByRole("list", {
+    name: "Proposed matrix axis values",
+  });
+  assert.deepEqual(await proposed.getByRole("listitem").allTextContents(), [
+    "22",
+    "24",
+    "26",
+  ]);
+  await shelf.getByRole("button", { name: "Add field", exact: true }).click();
+  await shelf
+    .getByRole("status")
+    .filter({ hasText: "Applied to the workflow" })
+    .waitFor();
+  const count = await shelf.getByLabel("YAML fragment").innerText();
+  assert.match(count, /\b26\b/);
+  if (process.argv.includes("--capture"))
+    await shelf.screenshot({ path: "docs/design/workspace/fields.png" });
+  await shelf
+    .getByRole("searchbox", { name: "Find a field" })
+    .fill("Job timeout");
+  await shelf
+    .getByRole("spinbutton", { name: "Job timeout", exact: true })
+    .fill("14");
+  await shelf.getByRole("button", { name: "Add field", exact: true }).click();
+  await shelf
+    .getByRole("status")
+    .filter({ hasText: "Applied to the workflow" })
+    .waitFor();
+  await shelf.getByRole("button", { name: "Open YAML", exact: true }).click();
+  const source = await app
+    .locator(".cm-content[contenteditable=true]")
+    .innerText();
+  assert.match(source, /timeout-minutes: 14/);
+  assert.match(source, /- 26/);
+  await app.getByRole("button", { name: "Run", exact: true }).click();
+  await app.getByRole("button", { name: /^Simulate/ }).click();
+  await app.getByRole("region", { name: "Event simulation" }).waitFor();
+  await app.getByRole("button", { name: "Fields", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await shelf.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+  await page.setViewportSize({ width: 1160, height: 900 });
+  await page.goto(
+    "http://127.0.0.1:" + server.address().port + "/live/?scene=file",
+  );
+  const editor = app.getByRole("textbox", { name: "Workflow YAML" });
+  const yaml = `name: Guard fixture
+on:
+  push:
+    branches: [main]
+jobs:
+  test:
+    name: Test
+    runs-on: [self-hosted, linux]
+    container:
+      image: node:24
+      credentials:
+        username: alice
+        password: FAKE_REGISTRY_PASSWORD
+    steps:
+      - run: npm test
+`;
+  await editor.fill(yaml);
+  await app.getByRole("button", { name: "Fields", exact: true }).click();
+  const finder = shelf.getByRole("searchbox", { name: "Find a field" });
+  await finder.fill("Runner label");
+  await shelf
+    .getByRole("heading", { name: "Runner label", exact: true })
+    .waitFor();
+  await shelf.getByText("Edit this YAML value in the source editor.").waitFor();
+  assert.equal(await shelf.getByLabel("YAML fragment").count(), 0);
+  await finder.fill("Trigger events");
+  await shelf.getByText("Edit this YAML value in the source editor.").waitFor();
+  assert.doesNotMatch(await shelf.innerText(), /\[object Object\]/);
+  await finder.fill("Credential reference");
+  await shelf
+    .getByText(
+      "Replace the registry password with a GitHub secret reference in YAML.",
+    )
+    .waitFor();
+  assert.doesNotMatch(await shelf.innerText(), /FAKE_REGISTRY_PASSWORD/);
+  assert.equal(await shelf.getByLabel("YAML fragment").count(), 0);
+  await finder.fill("Registry username");
+  await shelf
+    .getByRole("textbox", { name: "Registry username" })
+    .fill("new-user");
+  assert.equal(await shelf.getByText("Review diff").count(), 0);
+  await shelf.getByRole("button", { name: "Open YAML", exact: true }).click();
+  assert.match(await editor.innerText(), /FAKE_REGISTRY_PASSWORD/);
+  assert.deepEqual(errors, []);
+  console.log(
+    "Verified matrix chips, typed fields on the selected job, two YAML edits, simulation, narrow layout, and source fallback for incompatible forms and literal registry passwords.",
+  );
+} finally {
+  await browser.close();
+  server.close();
+}

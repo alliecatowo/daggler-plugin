@@ -1,14 +1,27 @@
+import { JobNodeCard, StemAction } from "./atlas/job-node";
 import type { WorkflowInspection } from "@daggler/workflow";
+import type { RunWorkflowOrigin } from "@daggler/ci-contracts";
+import {
+  matchingGraphExecution,
+  projectJobEvidence,
+  type GraphExecution,
+  type JobEvidence,
+} from "./workflow-graph-evidence";
 import {
   Branch,
   Expand,
-  PlusSm12px,
-  Terminal,
+  Minus,
+  Plus,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
+  BaseEdge,
+  getSmoothStepPath,
+  type EdgeProps,
+  type OnConnectEnd,
+  type ReactFlowInstance,
   Handle,
   MarkerType,
   Panel,
@@ -21,101 +34,201 @@ import {
   type OnNodesChange,
   type XYPosition,
   useReactFlow,
+  useNodesInitialized,
+  useStore,
 } from "@xyflow/react";
 import { z } from "zod";
+import "./investigation.css";
 
 type WorkflowJob = WorkflowInspection["jobs"][number];
 type JobNode = Node<
   {
     job: WorkflowJob;
+    evidence: JobEvidence;
     selected: boolean;
+    vertical?: boolean;
     hasIncoming: boolean;
     hasOutgoing: boolean;
     editable?: boolean;
     onAddDependent?: () => void;
+    onReviewJob?: (jobId: number) => void;
   },
   "job"
 >;
 
-export function stepCount(count: number) {
-  return `${count} ${count === 1 ? "step" : "steps"}`;
-}
-
 function JobTile({
-  data: { job, selected, hasIncoming, hasOutgoing, editable, onAddDependent },
+  data: {
+    job,
+    evidence,
+    selected,
+    vertical,
+    hasIncoming,
+    hasOutgoing,
+    editable,
+    onAddDependent,
+    onReviewJob,
+  },
 }: NodeProps<JobNode>) {
+  const { rerunJobId } = evidence;
   return (
-    <div className="job-tile" data-selected={selected}>
+    <JobNodeCard
+      job={job}
+      evidence={evidence}
+      selected={selected}
+      vertical={vertical}
+      onAddDependent={onAddDependent}
+      onReviewJob={
+        onReviewJob && rerunJobId ? () => onReviewJob(rerunJobId) : undefined
+      }
+    >
       {(hasIncoming || editable) && (
         <Handle
           type="target"
-          position={Position.Left}
+          position={vertical ? Position.Top : Position.Left}
           isConnectable={editable}
         />
-      )}
-      <div className="job-tile-icon">
-        <Terminal aria-hidden="true" />
-      </div>
-      <div className="job-tile-copy">
-        <strong title={job.name}>{job.name}</strong>
-        <span>{stepCount(job.steps.length)}</span>
-      </div>
-      {selected && onAddDependent && (
-        <Button
-          className="job-tile-add nodrag nopan"
-          color="secondary"
-          variant="ghost"
-          size="xs"
-          uniform
-          title={`Add job after ${job.name}`}
-          aria-label={`Add job after ${job.name}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onAddDependent();
-          }}
-        >
-          <PlusSm12px aria-hidden="true" />
-        </Button>
       )}
       {(hasOutgoing || editable) && (
         <Handle
           type="source"
-          position={Position.Right}
+          title={
+            editable
+              ? "Drag to connect a job or create one on the canvas"
+              : undefined
+          }
+          position={vertical ? Position.Bottom : Position.Right}
           isConnectable={editable}
         />
       )}
-    </div>
+    </JobNodeCard>
   );
 }
 
+type Dependency = Edge<
+  { onInsert?: (source: string, target: string) => void },
+  "dependency"
+>;
+
+function DependencyEdge(props: EdgeProps<Dependency>) {
+  const [path, x, y] = getSmoothStepPath(props);
+  const insert = props.data?.onInsert;
+  return (
+    <>
+      <BaseEdge
+        id={props.id}
+        path={path}
+        markerEnd={props.markerEnd}
+        style={props.style}
+        interactionWidth={28}
+      />
+      {insert && (
+        <foreignObject
+          className="atlas-edge-outlet"
+          x={x - 16}
+          y={y - 16}
+          width={32}
+          height={32}
+        >
+          <StemAction
+            label={`Insert job between ${props.source} and ${props.target}`}
+            onActivate={() => insert(props.source, props.target)}
+          />
+        </foreignObject>
+      )}
+    </>
+  );
+}
+
+export const JOB_DRAG_TYPE = "application/x-daggler-job";
+export type JobPlacement = { jobId: string; position: XYPosition };
+
+function layoutCoordinates(position: XYPosition, vertical: boolean) {
+  return vertical ? { x: position.y / 0.6, y: position.x / 0.88 } : position;
+}
+
+function clientPoint(event: MouseEvent | TouchEvent) {
+  const pointer = "changedTouches" in event ? event.changedTouches[0] : event;
+  return pointer ? { x: pointer.clientX, y: pointer.clientY } : null;
+}
+
+const edgeTypes = { dependency: DependencyEdge };
 const nodeTypes = { job: JobTile };
-const fitOptions = { padding: 0.18, maxZoom: 1.15 };
+const fitOptions = { padding: 0.18, maxZoom: 1.1 };
 const edgeOptions = {
-  type: "smoothstep",
+  type: "dependency",
   markerEnd: {
     type: MarkerType.ArrowClosed,
     color: "var(--color-text-tertiary)",
   },
 };
 
-function FitButton() {
+function GraphControls({ dragging }: { dragging: boolean }) {
   const flow = useReactFlow();
+  const initialized = useNodesInitialized();
+  const width = useStore((state) => state.width);
+  const height = useStore((state) => state.height);
+  const lastSize = useRef({ width: 0, height: 0 });
+  useEffect(() => {
+    if (
+      !initialized ||
+      !flow.viewportInitialized ||
+      dragging ||
+      width < 2 ||
+      height < 2
+    )
+      return;
+    if (width === lastSize.current.width && height === lastSize.current.height)
+      return;
+    // Hosts can mount the graph while its enclosing sheet is still collapsed.
+    const frame = requestAnimationFrame(() => {
+      lastSize.current = { width, height };
+      void flow.fitView(fitOptions);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [width, height, initialized, dragging, flow]);
   return (
-    <Button
-      size="md"
-      color="secondary"
-      variant="outline"
-      uniform
-      title="Fit graph"
-      aria-label="Fit graph"
-      onClick={() => void flow.fitView(fitOptions)}
-    >
-      <Expand aria-hidden="true" />
-    </Button>
+    <div className="atlas-graph-controls" role="group" aria-label="Graph zoom">
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        aria-label="Zoom out"
+        title="Zoom out"
+        onClick={() => void flow.zoomOut()}
+      >
+        <Minus aria-hidden="true" />
+      </Button>
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        aria-label="Zoom in"
+        title="Zoom in"
+        onClick={() => void flow.zoomIn()}
+      >
+        <Plus aria-hidden="true" />
+      </Button>
+      <Button
+        size="sm"
+        color="secondary"
+        variant="ghost"
+        uniform
+        title="Fit graph"
+        aria-label="Fit graph"
+        onClick={() => void flow.fitView(fitOptions)}
+      >
+        <Expand aria-hidden="true" />
+      </Button>
+    </div>
   );
 }
 
-function initialNodes(inspection: WorkflowInspection): JobNode[] {
+function initialNodes(
+  inspection: WorkflowInspection,
+  evidence: ReadonlyMap<string, JobEvidence>,
+): JobNode[] {
   const incoming = new Map(inspection.jobs.map(({ id }) => [id, 0]));
   const outgoing = new Map<string, string[]>();
   const hasIncoming = new Set<string>();
@@ -182,11 +295,12 @@ function initialNodes(inspection: WorkflowInspection): JobNode[] {
       type: "job",
       ariaLabel: `Inspect ${job.name} job`,
       position: {
-        x: index * 218,
-        y: (row - (groupSizes.get(index)! - 1) / 2) * 98,
+        x: index * 275,
+        y: (row - (groupSizes.get(index)! - 1) / 2) * 188,
       },
       data: {
         job,
+        evidence: evidence.get(job.id)!,
         selected: false,
         hasIncoming: hasIncoming.has(job.id),
         hasOutgoing: outgoing.has(job.id),
@@ -216,6 +330,11 @@ function readLayout(key?: string): Map<string, XYPosition> {
 
 type WorkflowGraphProps = {
   inspection: WorkflowInspection;
+  source: string;
+  origin?: RunWorkflowOrigin;
+  execution?: GraphExecution;
+  onReviewExecution?: () => void;
+  onReviewJob?: (jobId: number) => void;
   draftId?: string;
   selectedJobId: string | null;
   theme: "dark" | "light";
@@ -223,10 +342,19 @@ type WorkflowGraphProps = {
   onConnect?: (from: string, to: string) => void;
   onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
+  onInsertBetween?: (source: string, target: string) => void;
+  onCreateAt?: (position: XYPosition, prerequisite?: string) => void;
+  placement?: JobPlacement | null;
+  onPlacementApplied?: () => void;
 };
 
 export function WorkflowGraph({
   inspection,
+  source,
+  origin,
+  execution,
+  onReviewExecution,
+  onReviewJob,
   draftId,
   selectedJobId,
   theme,
@@ -234,7 +362,23 @@ export function WorkflowGraph({
   onConnect,
   onDisconnect,
   onAddDependent,
+  onInsertBetween,
+  onCreateAt,
+  placement,
+  onPlacementApplied,
 }: WorkflowGraphProps) {
+  const [vertical, setVertical] = useState(
+    () => window.matchMedia("(max-width: 600px)").matches,
+  );
+  useEffect(() => {
+    const narrow = window.matchMedia("(max-width: 600px)");
+    const change = () => setVertical(narrow.matches);
+    narrow.addEventListener("change", change);
+    return () => narrow.removeEventListener("change", change);
+  }, []);
+  // Keep one saved layout. A rotated projection gives narrow hosts readable stages.
+  const project = (position: XYPosition) =>
+    vertical ? { x: position.y * 0.88, y: position.x * 0.6 } : position;
   const layoutKey = draftId ? `daggler:layout:${draftId}` : undefined;
   const [positions, setPositions] = useState(() => readLayout(layoutKey));
   const [measurements, setMeasurements] = useState(
@@ -251,24 +395,100 @@ export function WorkflowGraph({
       // The graph remains usable when storage is unavailable.
     }
   }, [dragging, layoutKey, positions]);
-  const nodes = useMemo(() => initialNodes(inspection), [inspection]);
+  const exactExecution = matchingGraphExecution(origin, execution);
+  const nodes = useMemo(
+    () =>
+      initialNodes(
+        inspection,
+        projectJobEvidence(source, inspection, exactExecution, Boolean(origin)),
+      ),
+    [source, inspection, exactExecution, origin],
+  );
+  const flow = useRef<ReactFlowInstance<JobNode, Dependency> | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const connectionStart = useRef<XYPosition | null>(null);
+  const [placedNode, setPlacedNode] = useState<string | null>(null);
+  useEffect(() => {
+    if (!placement || !nodes.some((node) => node.id === placement.jobId))
+      return;
+    setPositions((prior) =>
+      new Map(prior).set(placement.jobId, placement.position),
+    );
+    setPlacedNode(placement.jobId);
+    onPlacementApplied?.();
+  }, [placement, nodes, onPlacementApplied]);
+  useEffect(() => {
+    if (!placedNode || !measurements.get(placedNode)?.width) return;
+    const frame = requestAnimationFrame(() => {
+      void flow.current?.fitView(fitOptions);
+      setPlacedNode(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [measurements, placedNode]);
+
+  function createAt(point: XYPosition, prerequisite?: string) {
+    const pane = container.current?.querySelector(".react-flow__pane");
+    const hit = document.elementFromPoint(point.x, point.y);
+    if (
+      !pane ||
+      !hit ||
+      !(
+        hit === pane ||
+        (pane.contains(hit) &&
+          !hit.closest(
+            ".react-flow__node, .react-flow__edge, .react-flow__panel",
+          ))
+      ) ||
+      !flow.current
+    )
+      return;
+    const { x, y } = flow.current.screenToFlowPosition(point);
+    // Place the dependency's input port at the drop. Center an independent job.
+    const topLeft = {
+      x: x - (vertical ? 74 : prerequisite ? 0 : 93),
+      y: y - (vertical && prerequisite ? 0 : 45),
+    };
+    onCreateAt?.(layoutCoordinates(topLeft, vertical), prerequisite);
+  }
+
+  const endConnection: OnConnectEnd = (event, connection) => {
+    const start = connectionStart.current;
+    connectionStart.current = null;
+    const point = clientPoint(event);
+    if (
+      !onCreateAt ||
+      !point ||
+      !start ||
+      connection.toNode ||
+      connection.isValid ||
+      connection.fromHandle?.type !== "source" ||
+      !connection.fromNode
+    )
+      return;
+    if (Math.hypot(point.x - start.x, point.y - start.y) < 6) return;
+    createAt(point, connection.fromNode.id);
+  };
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
-    .map(({ source, target }): Edge => {
+    .map(({ source, target }): Dependency => {
       const id = JSON.stringify([source, target]);
       return {
         id,
         source,
         target,
-        selected: Boolean(onDisconnect) && id === selectedEdgeId,
-        selectable: Boolean(onDisconnect),
-        focusable: Boolean(onDisconnect),
+        type: "dependency",
+        data: { onInsert: onInsertBetween },
+        ariaLabel: `Dependency from ${source} to ${target}`,
+        selected:
+          Boolean(onDisconnect || onInsertBetween) && id === selectedEdgeId,
+        selectable: Boolean(onDisconnect || onInsertBetween),
+        focusable: Boolean(onDisconnect || onInsertBetween),
       };
     });
   const selectedEdge = edges.find(({ selected }) => selected);
 
-  const updateEdges: OnEdgesChange<Edge> = (changes) => {
+  const updateEdges: OnEdgesChange<Dependency> = (changes) => {
     const selection = changes.find(
       (change) => change.type === "select" && change.selected,
     );
@@ -323,7 +543,7 @@ export function WorkflowGraph({
       setPositions((prior) => {
         const next = new Map(prior);
         for (const { id, position } of moved) {
-          if (position) next.set(id, position);
+          if (position) next.set(id, layoutCoordinates(position, vertical));
         }
         return next;
       });
@@ -331,29 +551,48 @@ export function WorkflowGraph({
   };
 
   return (
-    <div className="graph" aria-label="GitHub Actions job dependencies">
-      <ReactFlow
+    <div
+      ref={container}
+      className="graph"
+      onDragOver={(event) => {
+        if (!onCreateAt || !event.dataTransfer.types.includes(JOB_DRAG_TYPE))
+          return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+      }}
+      onDrop={(event) => {
+        if (!onCreateAt || event.dataTransfer.getData(JOB_DRAG_TYPE) !== "job")
+          return;
+        event.preventDefault();
+        createAt({ x: event.clientX, y: event.clientY });
+      }}
+      data-vertical={vertical}
+      aria-label="GitHub Actions job dependencies"
+    >
+      <ReactFlow<JobNode, Dependency>
+        key={vertical ? "vertical" : "horizontal"}
         nodes={nodes.map((node) => ({
           ...node,
-          position: positions.get(node.id) ?? node.position,
+          position: project(positions.get(node.id) ?? node.position),
           // React Flow hides nodes and their edges when controlled measurements are lost.
           measured: measurements.get(node.id),
           selected: node.id === selectedJobId,
           data: {
             ...node.data,
+            vertical,
             editable: Boolean(onConnect),
+            onReviewJob,
             onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
             selected: node.id === selectedJobId,
           },
         }))}
         edges={edges}
         nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
         defaultEdgeOptions={edgeOptions}
         colorMode={theme}
         minZoom={0.05}
         maxZoom={2}
-        fitView
-        fitViewOptions={fitOptions}
         deleteKeyCode={null}
         nodesConnectable={Boolean(onConnect)}
         isValidConnection={({ source, target }) =>
@@ -362,6 +601,13 @@ export function WorkflowGraph({
             (edge) => edge.source === source && edge.target === target,
           )
         }
+        onInit={(instance) => {
+          flow.current = instance;
+        }}
+        onConnectStart={(event) => {
+          connectionStart.current = clientPoint(event);
+        }}
+        onConnectEnd={endConnection}
         onConnect={({ source, target }) => onConnect?.(source, target)}
         zoomOnScroll={false}
         zoomOnDoubleClick={false}
@@ -375,11 +621,28 @@ export function WorkflowGraph({
         }}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={18} size={1.1} color="var(--color-border-default)" />
+        <Background gap={12} size={0.8} color="var(--atlas-dot)" />
         <Panel position="top-left" className="graph-label">
-          <Branch aria-hidden="true" /> Dependencies
+          <Branch aria-hidden="true" />{" "}
+          {exactExecution
+            ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
+            : "Dependencies"}
         </Panel>
-        {selectedEdge && (
+        {exactExecution && onReviewExecution && (
+          <Panel position="top-right" className="graph-run-actions">
+            <Button
+              size="sm"
+              color="secondary"
+              variant="outline"
+              onClick={onReviewExecution}
+            >
+              {exactExecution.sandboxControls?.rerun
+                ? "Review rerun"
+                : "View attempt"}
+            </Button>
+          </Panel>
+        )}
+        {selectedEdge && onDisconnect && (
           <Panel position="bottom-left">
             <Button
               color="secondary"
@@ -394,7 +657,7 @@ export function WorkflowGraph({
           </Panel>
         )}
         <Panel position="bottom-right">
-          <FitButton />
+          <GraphControls dragging={dragging} />
         </Panel>
       </ReactFlow>
     </div>
