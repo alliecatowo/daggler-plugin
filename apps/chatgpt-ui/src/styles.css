@@ -866,6 +866,14 @@ body {
   line-height: 1.2;
 }
 
+.yaml-editor-keyboard-help {
+  margin: 0;
+  padding: 6px 18px;
+  color: var(--color-text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
 .yaml-editor .cm-editor {
   height: clamp(330px, 68vh, 720px);
   font-family: inherit;

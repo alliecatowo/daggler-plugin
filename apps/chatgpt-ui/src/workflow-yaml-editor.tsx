@@ -23,7 +23,7 @@ import {
 } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import { indentationMarkers } from "@replit/codemirror-indentation-markers";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { largeFileMessage, maxWorkflowBytes } from "./workflow-document";
 
 const fromWorkflow = Annotation.define<boolean>();
@@ -75,6 +75,7 @@ export function WorkflowYamlEditor({
   const text = useRef(source);
   const edit = useRef(onEdit);
   const [feedback, setFeedback] = useState<string>();
+  const keyboardHelpId = useId();
   useLayoutEffect(() => {
     edit.current = onEdit;
   }, [onEdit]);
@@ -106,6 +107,7 @@ export function WorkflowYamlEditor({
         syntaxHighlighting(highlighter),
         EditorView.contentAttributes.of({
           "aria-label": "Workflow YAML",
+          "aria-describedby": keyboardHelpId,
           spellcheck: "false",
         }),
         EditorState.changeFilter.of((transaction) => {
@@ -141,7 +143,7 @@ export function WorkflowYamlEditor({
       editor.current = null;
       view.destroy();
     };
-  }, []);
+  }, [keyboardHelpId]);
 
   useLayoutEffect(() => {
     const view = editor.current;
@@ -173,6 +175,9 @@ export function WorkflowYamlEditor({
         <span>YAML</span>
       </header>
       <div ref={container} />
+      <p className="yaml-editor-keyboard-help" id={keyboardHelpId}>
+        Press Escape, then Tab to leave the editor.
+      </p>
       {feedback && (
         <p className="edit-feedback" role="alert">
           {feedback}

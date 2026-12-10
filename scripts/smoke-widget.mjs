@@ -488,6 +488,21 @@ try {
   assert.equal(savedYaml.replaceAll("\r\n", "").includes("\n"), false);
   await workspace.getByRole("button", { name: "YAML" }).click();
   const raw = app.getByRole("textbox", { name: "Workflow YAML" });
+  assert.equal(
+    await raw.evaluate((node) => {
+      const id = node.getAttribute("aria-describedby");
+      return node.ownerDocument.getElementById(id)?.textContent.trim();
+    }),
+    "Press Escape, then Tab to leave the editor.",
+  );
+  await raw.press("Escape");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await raw.evaluate((node) =>
+      node.closest(".cm-editor").contains(node.ownerDocument.activeElement),
+    ),
+    false,
+  );
   await raw.fill(savedYaml.replace("echo last step", "echo second save"));
   await page.evaluate(() => window.confirmFileSave());
   await app
