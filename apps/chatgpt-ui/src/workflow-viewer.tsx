@@ -9,29 +9,57 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { GitHubViewer } from "./github-viewer";
 import { useWorkflowHost } from "./use-workflow-host";
+import { AddJob, EditJob } from "./workflow-controls";
 import type { WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
 
-type View = "graph" | "source";
+type View = "graph" | "source" | "diff";
 
 type DocumentViewProps = {
   document: WorkflowDocument;
   theme: "dark" | "light";
   onSelect: (jobId: string | null) => void;
+  onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
+  onSave: () => Promise<string>;
+  refreshDraft: () => void;
 };
 
-function WorkflowContent({ document, theme, onSelect }: DocumentViewProps) {
-  const [view, setView] = useState<View>("graph");
+function WorkflowContent({
+  document,
+  theme,
+  onSelect,
+  onEdit,
+  onSave,
+  refreshDraft,
+}: DocumentViewProps) {
+  const [view, setView] = useState<View>(document.openDiff ? "diff" : "graph");
+  const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
+    null,
+  );
+  const [editingJob, setEditingJob] = useState(false);
+  const [feedback, setFeedback] = useState<string>();
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
+  const editable =
+    kind === "workflow" &&
+    !diagnostics.some(({ severity }) => severity === "error");
   const prerequisites = document.inspection.edges
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
 
   function select(id: string | null) {
     setSelectedJobId(id);
+    setAddingJob(null);
+    setEditingJob(false);
     onSelect(id);
+  }
+
+  async function commit(command: WorkflowEditCommand) {
+    const failure = await onEdit(command);
+    setFeedback(failure);
+    if (!failure && command.type === "job.add") select(command.jobId);
+    return !failure;
   }
 
   return (
@@ -56,17 +84,110 @@ function WorkflowContent({ document, theme, onSelect }: DocumentViewProps) {
           >
             <Code aria-hidden="true" /> YAML
           </Button>
+          {(document.diff || view === "diff") && (
+            <Button
+              color="secondary"
+              variant={view === "diff" ? "soft" : "ghost"}
+              size="sm"
+              aria-pressed={view === "diff"}
+              onClick={() => setView("diff")}
+            >
+              Diff
+            </Button>
+          )}
         </div>
-        <span className="evidence">
-          <ShieldCheck aria-hidden="true" /> Static analysis
-        </span>
+        <div className="view-switch">
+          {document.sourceKind === "draft" && (
+            <Button
+              color="secondary"
+              variant="ghost"
+              size="sm"
+              onClick={refreshDraft}
+            >
+              Refresh revision
+            </Button>
+          )}
+          {view === "diff" && document.diff && document.hostFile && (
+            <Button
+              color="primary"
+              size="sm"
+              onClick={() => void onSave().then(setFeedback)}
+            >
+              Save file
+            </Button>
+          )}
+          {view === "diff" && document.diff && !document.hostFile && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void navigator.clipboard.writeText(document.source).then(
+                  () => setFeedback("Copied YAML."),
+                  () => {
+                    setView("source");
+                    setFeedback(
+                      "Clipboard unavailable. Select the YAML to copy it.",
+                    );
+                  },
+                );
+              }}
+            >
+              Copy YAML
+            </Button>
+          )}
+          {editable && view === "graph" && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => setAddingJob({})}
+            >
+              Add job
+            </Button>
+          )}
+          <span className="evidence">
+            <ShieldCheck aria-hidden="true" /> Static analysis
+          </span>
+        </div>
       </div>
 
+      {feedback && (
+        <p className="edit-feedback" role="alert">
+          {feedback}
+        </p>
+      )}
       {view === "source" && (
         <pre className="source-view" tabIndex={0} aria-label="Workflow YAML">
           <code>{document.source}</code>
         </pre>
       )}
+      {view === "diff" &&
+        (document.diff ? (
+          <pre
+            className="source-view review-diff"
+            tabIndex={0}
+            aria-label="Unified workflow diff"
+          >
+            {document.diff.split("\n").map((line, index) => (
+              <span
+                key={index}
+                data-change={
+                  line[0] === "+"
+                    ? "added"
+                    : line[0] === "-"
+                      ? "removed"
+                      : undefined
+                }
+              >
+                {line}
+                {"\n"}
+              </span>
+            ))}
+          </pre>
+        ) : (
+          <p className="viewer-message">This revision has no source changes.</p>
+        ))}
 
       <div hidden={view !== "graph"} className="graph-workspace">
         {jobs.length > 0 && (
@@ -76,13 +197,26 @@ function WorkflowContent({ document, theme, onSelect }: DocumentViewProps) {
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
+              onConnect={
+                editable
+                  ? (need, jobId) =>
+                      void commit({ type: "job.addNeed", jobId, need })
+                  : undefined
+              }
             />
             <aside
               className="inspector"
               aria-label="Job details"
               aria-live="polite"
             >
-              {selectedJob ? (
+              {addingJob ? (
+                <AddJob
+                  key={addingJob.prerequisite ?? ""}
+                  prerequisite={addingJob.prerequisite}
+                  commit={commit}
+                  close={() => setAddingJob(null)}
+                />
+              ) : selectedJob ? (
                 <>
                   <div className="inspector-title">
                     <span className="inspector-label">Selected job</span>
@@ -111,6 +245,39 @@ function WorkflowContent({ document, theme, onSelect }: DocumentViewProps) {
                     </ol>
                   ) : (
                     <p>No steps listed.</p>
+                  )}
+                  {editable && (
+                    <div className="edit-actions">
+                      <Button
+                        color="secondary"
+                        variant="soft"
+                        size="sm"
+                        aria-expanded={editingJob}
+                        onClick={() => setEditingJob(!editingJob)}
+                      >
+                        Edit job
+                      </Button>
+                      <Button
+                        color="secondary"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() =>
+                          setAddingJob({ prerequisite: selectedJob.id })
+                        }
+                      >
+                        Add dependent
+                      </Button>
+                    </div>
+                  )}
+                  {editable && editingJob && (
+                    <EditJob
+                      key={selectedJob.id}
+                      jobId={selectedJob.id}
+                      runner={selectedJob.runsOn}
+                      prerequisites={prerequisites}
+                      availableJobs={jobs.map(({ id }) => id)}
+                      commit={commit}
+                    />
                   )}
                 </>
               ) : (
@@ -177,7 +344,9 @@ export function WorkflowViewer() {
     theme,
     openLocalFile,
     openExample,
-    shareExampleSelection,
+    shareSelection,
+    editWorkflow,
+    saveHostFile,
     openGitHubTool,
     openGitHubLink,
     goBack,
@@ -188,9 +357,9 @@ export function WorkflowViewer() {
   const github = state.kind === "github" ? state.view : null;
 
   useEffect(() => {
-    if (!document || document.sourceKind !== "example")
-      shareExampleSelection(null, null);
-  }, [document, shareExampleSelection]);
+    if (!document || document.sourceKind === "provided")
+      shareSelection(null, null);
+  }, [document, shareSelection]);
 
   return (
     <main className="viewer" data-theme={theme}>
@@ -210,6 +379,12 @@ export function WorkflowViewer() {
                 <span>
                   Example workflow<span aria-hidden="true"> · </span>
                 </span>
+              )}
+              {document?.sourceKind === "draft" && (
+                <>Draft revision {document.revision} · </>
+              )}
+              {document?.sourceKind !== "draft" && Boolean(document?.diff) && (
+                <>Local draft · </>
               )}
               {document?.path ?? "GitHub Actions"}
             </p>
@@ -279,16 +454,20 @@ export function WorkflowViewer() {
       )}
       {document && (
         <WorkflowContent
-          key={JSON.stringify([
-            document.sourceKind,
-            document.path,
-            document.source,
-          ])}
+          key={document.documentId}
           document={document}
           theme={theme}
-          onSelect={(jobId) => shareExampleSelection(document, jobId)}
+          onSelect={(jobId) => shareSelection(document, jobId)}
+          onEdit={(command) => editWorkflow(document, command)}
+          onSave={() => saveHostFile(document)}
+          refreshDraft={() =>
+            void openGitHubTool("get_workflow_draft", {
+              draftId: document.documentId,
+            })
+          }
         />
       )}
     </main>
   );
 }
+import type { WorkflowEditCommand } from "@daggler/workflow";

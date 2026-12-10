@@ -1,0 +1,293 @@
+import {
+  MAX_WORKFLOW_SOURCE_LENGTH,
+  WORKFLOW_EXAMPLE,
+  workflowEditCommandsSchema,
+  workflowInspectionSchema,
+} from "@daggler/workflow";
+import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
+import { WorkflowDraftStore, type DraftDocument } from "./store.ts";
+
+export { WorkflowDraftStore } from "./store.ts";
+
+export interface DraftToolsOptions {
+  authorize(
+    authInfo: AuthInfo | undefined,
+  ): Promise<string | number | undefined>;
+  resourceMetadataUrl: string;
+  workflowResourceUri: string;
+  store: WorkflowDraftStore;
+}
+
+const scope = "ci:read";
+const draftId = z.uuid().describe("The draft ID returned by Daggler.");
+const workflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+const workflowSource = z
+  .string()
+  .min(1)
+  .max(MAX_WORKFLOW_SOURCE_LENGTH)
+  .refine(
+    (source) => Buffer.byteLength(source) <= MAX_WORKFLOW_SOURCE_LENGTH,
+    "Workflow source is too large.",
+  );
+const inputId = z.object({ draftId });
+const revision = z.number().int().nonnegative();
+const output = z.object({
+  sourceKind: z.literal("draft"),
+  draftId,
+  path: workflowPath,
+  revision,
+  inspection: workflowInspectionSchema,
+  hasDiff: z.boolean(),
+  view: z.literal("diff").optional(),
+  changed: z.boolean().optional(),
+  replayed: z.boolean().optional(),
+  resultingRevision: revision.optional(),
+});
+type OperationOutput = Pick<
+  z.infer<typeof output>,
+  "view" | "changed" | "replayed" | "resultingRevision"
+>;
+const suggestedPath = ".github/workflows/workflow.yml";
+const examplePath = ".github/workflows/ci.yml";
+
+const annotateRead = {
+  readOnlyHint: true,
+  openWorldHint: false,
+  destructiveHint: false,
+  idempotentHint: true,
+};
+const annotateUpdate = { ...annotateRead, readOnlyHint: false };
+const annotateCreate = {
+  ...annotateRead,
+  readOnlyHint: false,
+  idempotentHint: false,
+};
+
+function message(text: string): CallToolResult {
+  return { content: [{ type: "text", text }] };
+}
+
+function draftResponse(
+  document: DraftDocument,
+  text: string,
+  operation: OperationOutput = {},
+): CallToolResult {
+  return {
+    ...message(text),
+    structuredContent: {
+      sourceKind: "draft",
+      draftId: document.id,
+      revision: document.revision,
+      path: document.path,
+      inspection: document.inspection,
+      hasDiff: Boolean(document.diff),
+      ...operation,
+    },
+    // Workflow source and diffs are display data. Existing YAML can contain
+    // untrusted instructions or private command text that the model does not need.
+    _meta: { source: document.source, diff: document.diff },
+  };
+}
+
+function failure(
+  code: string,
+  text: string,
+  details: Record<string, unknown> = {},
+): CallToolResult {
+  return {
+    ...message(text),
+    isError: true,
+    _meta: { code, ...details },
+  };
+}
+
+export function registerDraftTools(
+  server: McpServer,
+  options: DraftToolsOptions,
+) {
+  const resourceMetadataUrl = new URL(options.resourceMetadataUrl).href;
+  const _meta = {
+    securitySchemes: [{ type: "oauth2", scopes: [scope] }],
+    ui: { resourceUri: options.workflowResourceUri },
+  };
+  const { store } = options;
+
+  async function withOwner(
+    authInfo: AuthInfo | undefined,
+    run: (owner: string | number) => CallToolResult,
+  ) {
+    const owner = authInfo?.scopes.includes(scope)
+      ? await options.authorize(authInfo)
+      : undefined;
+    if (
+      (typeof owner === "number" && Number.isSafeInteger(owner) && owner > 0) ||
+      (typeof owner === "string" && owner.length > 0)
+    ) {
+      return run(owner);
+    }
+    const text =
+      "Connect your GitHub account to create or access private Daggler drafts.";
+    return {
+      ...message(text),
+      isError: true,
+      _meta: {
+        code: "UNAUTHENTICATED",
+        "mcp/www_authenticate": [
+          `Bearer resource_metadata="${resourceMetadataUrl}", error="insufficient_scope", error_description="${text}"`,
+        ],
+      },
+    };
+  }
+
+  registerAppTool(
+    server,
+    "create_workflow_draft",
+    {
+      title: "Create a private workflow draft",
+      description:
+        "Store a private Daggler draft from GitHub Actions YAML that the user explicitly approves uploading, or start from the built-in example if requested. Does not modify a source file or repository. Do not supply unapproved local file contents.",
+      inputSchema: z.object({
+        source: workflowSource
+          .optional()
+          .describe(
+            "Workflow YAML explicitly provided and approved for uploading by the user.",
+          ),
+        path: workflowPath
+          .optional()
+          .describe(
+            "Workflow path used as a display label. The server does not read this path.",
+          ),
+        example: z
+          .literal(true)
+          .optional()
+          .describe("Use only when the user asked to start from the example."),
+      }),
+      outputSchema: output,
+      annotations: annotateCreate,
+      _meta,
+    },
+    ({ source, path, example }, { authInfo }) =>
+      withOwner(authInfo, (owner) => {
+        if ((source === undefined) === (example === undefined)) {
+          return failure(
+            "INVALID_SOURCE",
+            "Choose either approved workflow YAML or the example.",
+          );
+        }
+        const draft = store.create(
+          owner,
+          path ?? (example ? examplePath : suggestedPath),
+          source ?? WORKFLOW_EXAMPLE,
+        );
+        if (!draft)
+          return failure(
+            "INVALID_WORKFLOW",
+            "Provide YAML with a GitHub Actions workflow structure and jobs.",
+          );
+        return draftResponse(
+          draft,
+          "Created a private workflow draft at revision 0.",
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "get_workflow_draft",
+    {
+      title: "Open a private workflow draft",
+      description:
+        "Open your private Daggler draft by its returned ID and load the current revision and workflow graph.",
+      inputSchema: inputId,
+      outputSchema: output,
+      annotations: annotateRead,
+      _meta,
+    },
+    ({ draftId }, { authInfo }) =>
+      withOwner(authInfo, (owner) => {
+        const draft = store.get(owner, draftId);
+        return draft
+          ? draftResponse(
+              draft,
+              `Opened private workflow draft at revision ${draft.revision}.`,
+            )
+          : failure("NOT_FOUND", "Workflow draft not found.");
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "preview_workflow_diff",
+    {
+      title: "Preview a private workflow draft diff",
+      description:
+        "Show the unified YAML diff from the original draft source through the current revision. This is static review only.",
+      inputSchema: inputId,
+      outputSchema: output,
+      annotations: annotateRead,
+      _meta,
+    },
+    ({ draftId }, { authInfo }) =>
+      withOwner(authInfo, (owner) => {
+        const draft = store.get(owner, draftId);
+        if (!draft) return failure("NOT_FOUND", "Workflow draft not found.");
+        return draftResponse(
+          draft,
+          draft.diff.length > 0
+            ? `Showing the cumulative draft diff at revision ${draft.revision}.`
+            : "The current draft matches its original source.",
+          { view: "diff" },
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "apply_workflow_edit",
+    {
+      title: "Apply targeted edits to a workflow draft",
+      description:
+        "Apply a batch of typed changes to your private Daggler draft at its current revision and render the updated workflow. Use the same operation ID for retrying the same edit. This never modifies a GitHub repository or local file.",
+      inputSchema: inputId.extend({
+        expectedRevision: revision,
+        operationId: z
+          .uuid()
+          .describe(
+            "Generate a unique UUID for each new edit and reuse it only for retries of that exact edit.",
+          ),
+        commands: workflowEditCommandsSchema,
+      }),
+      outputSchema: output,
+      annotations: annotateUpdate,
+      _meta,
+    },
+    (input, { authInfo }) =>
+      withOwner(authInfo, (owner) => {
+        const result = store.apply(owner, input);
+        if (!result.ok)
+          return failure(
+            result.code,
+            result.message,
+            "commandIndex" in result
+              ? { commandIndex: result.commandIndex }
+              : {},
+          );
+        const text = result.replayed
+          ? `This edit was already processed at revision ${result.resultingRevision}. Showing the current draft.`
+          : result.changed
+            ? `Applied draft changes at revision ${result.resultingRevision}.`
+            : "The edit did not change the workflow source.";
+        return draftResponse(result.document, text, {
+          changed: result.changed,
+          replayed: result.replayed,
+          resultingRevision: result.resultingRevision,
+        });
+      }),
+  );
+}

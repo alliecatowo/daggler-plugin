@@ -171,6 +171,12 @@ export function createDagglerAuth({
     githubIdentity(auth: AuthInfo | undefined) {
       return provider.githubIdentity(auth);
     },
+    githubSubscriptionGrant(auth: AuthInfo | undefined) {
+      return provider.githubSubscriptionGrant(auth);
+    },
+    githubIdentityForGrant(grantId: string) {
+      return provider.githubIdentityForGrant(grantId);
+    },
     async authenticate(header: string | undefined) {
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header ?? "")?.[1];
       if (!token) return undefined;

@@ -2,36 +2,22 @@ import { LineCounter, isNode, parseDocument } from "yaml";
 
 export { WORKFLOW_EXAMPLE } from "./example.ts";
 
-export type WorkflowDiagnostic = {
-  code: string;
-  severity: "error" | "warning";
-  message: string;
-  line?: number;
-  column?: number;
-};
+import type {
+  WorkflowDiagnostic,
+  WorkflowStep,
+  WorkflowJob,
+  WorkflowEdge,
+  WorkflowInspection,
+} from "./schema.ts";
 
-export type WorkflowStep = {
-  name: string;
-  kind: "run" | "uses" | "unknown";
-};
-
-export type WorkflowJob = {
-  id: string;
-  name: string;
-  runsOn: string | null;
-  steps: WorkflowStep[];
-};
-
-export type WorkflowEdge = { source: string; target: string };
-
-export type WorkflowInspection = {
-  kind: "workflow" | "invalid" | "unsupported";
-  evidence: "static";
-  name: string | null;
-  jobs: WorkflowJob[];
-  edges: WorkflowEdge[];
-  diagnostics: WorkflowDiagnostic[];
-};
+export {
+  workflowInspectionSchema,
+  type WorkflowDiagnostic,
+  type WorkflowStep,
+  type WorkflowJob,
+  type WorkflowEdge,
+  type WorkflowInspection,
+} from "./schema.ts";
 
 export const MAX_WORKFLOW_SOURCE_LENGTH = 256 * 1024;
 
@@ -372,6 +358,7 @@ export function inspectWorkflow(source: string): WorkflowInspection {
 
 export {
   applyWorkflowEdit,
+  createWorkflowDiff,
   workflowEditCommandSchema,
   workflowEditCommandsSchema,
   type WorkflowEditCommand,

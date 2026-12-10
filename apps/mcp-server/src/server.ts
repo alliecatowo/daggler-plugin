@@ -19,6 +19,7 @@ import {
 } from "@openai/mcp-extensions";
 import { z } from "zod";
 import type { DagglerAuth } from "./auth/index.ts";
+import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
@@ -63,7 +64,8 @@ const inspectionSchema = z.object({
 export function createMcpServer({
   uiFile = defaultUi,
   auth,
-}: { uiFile?: URL; auth?: DagglerAuth } = {}) {
+  drafts,
+}: { uiFile?: URL; auth?: DagglerAuth; drafts?: WorkflowDraftStore } = {}) {
   const server = new McpServer(
     { name: "daggler", version: "0.1.0" },
     {
@@ -209,6 +211,14 @@ export function createMcpServer({
       resourceMetadataUrl: auth.resourceMetadataUrl,
       workflowResourceUri: WORKFLOW_RESOURCE_URI,
     });
+    if (drafts)
+      registerDraftTools(server, {
+        authorize: async (authInfo) =>
+          (await auth.githubIdentity(authInfo))?.userId,
+        resourceMetadataUrl: auth.resourceMetadataUrl,
+        workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        store: drafts,
+      });
   }
 
   return server;

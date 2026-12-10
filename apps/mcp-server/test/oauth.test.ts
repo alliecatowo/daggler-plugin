@@ -224,6 +224,15 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
     [identity, identity],
   );
   assert.equal(refreshes, 1);
+  const verified = await active.verifyAccessToken(tokens.access_token);
+  const subscriptionGrant = await active.githubSubscriptionGrant(verified);
+  assert.deepEqual(subscriptionGrant?.identity, identity);
+  assert.ok(subscriptionGrant?.id);
+  assert.deepEqual(
+    await active.githubIdentityForGrant(subscriptionGrant.id),
+    identity,
+  );
+
   const refresh = () =>
     fetch(
       metadata.token_endpoint,
@@ -238,6 +247,10 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.ok(rotated.refresh_token);
   assert.notEqual(rotated.refresh_token, tokens.refresh_token);
   assert.equal((await refresh()).status, 400);
+  assert.equal(
+    await active.githubIdentityForGrant(subscriptionGrant.id),
+    undefined,
+  );
   assert.equal(
     await active.authenticate(`Bearer ${rotated.access_token}`),
     undefined,

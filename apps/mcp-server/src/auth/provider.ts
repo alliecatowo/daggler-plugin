@@ -467,6 +467,12 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   async githubIdentity(
     auth: AuthInfo | undefined,
   ): Promise<GitHubIdentity | undefined> {
+    return (await this.githubSubscriptionGrant(auth))?.identity;
+  }
+
+  async githubSubscriptionGrant(
+    auth: AuthInfo | undefined,
+  ): Promise<{ id: string; identity: GitHubIdentity } | undefined> {
     if (
       !auth?.scopes.includes(DAGGLER_CI_READ_SCOPE) ||
       !this.matchesResource(auth.resource)
@@ -474,11 +480,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       return;
     const grant = this.store.get("access", auth.token);
     if (!grant || grant.clientId !== auth.clientId) return;
-    const account = this.store.get("connection", grant.connectionId);
+    const id = grant.connectionId;
+    const identity = await this.githubIdentityForGrant(id);
+    return identity && { id, identity };
+  }
+
+  async githubIdentityForGrant(
+    id: string,
+  ): Promise<GitHubIdentity | undefined> {
+    if (!base64url32.test(id)) return;
+    const account = this.store.get("connection", id);
     if (!account) return;
     let current: LinkedAccount | undefined = account;
     if (account.accessExpiresAt && account.accessExpiresAt <= now() + 60) {
-      const id = grant.connectionId;
       let refresh = this.refreshing.get(id);
       if (!refresh) {
         refresh = this.refreshAccount(id, account).finally(() =>

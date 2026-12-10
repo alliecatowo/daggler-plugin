@@ -1,0 +1,54 @@
+# Deploy and verify Daggler
+
+The current staging origin is `https://daggler-mcp.onrender.com`. The hosted MCP endpoint is `/mcp` and its health endpoint is `/healthz`. The local plugin still uses its bundled stdio server.
+
+## Hosted MCP
+
+Use a Render Node web service with the repository root as the build directory, Node matching `mise.toml`, build command `pnpm install --frozen-lockfile && pnpm -r build`, and start command `pnpm --filter @daggler/mcp-server start`. Set the health check path to `/healthz`. The hosted server uses Render's assigned `PORT`.
+
+| Variable                       | Value                                                                                                                               |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `DAGGLER_PUBLIC_URL`           | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                       |
+| `DAGGLER_GITHUB_CLIENT_ID`     | Client ID of the Daggler GitHub App.                                                                                                |
+| `DAGGLER_GITHUB_CLIENT_SECRET` | GitHub App client secret, stored as a Render secret environment variable.                                                           |
+| `DAGGLER_AUTH_DB`              | Server-only SQLite path. With a disk mounted at `/var/data`, use `/var/data/daggler.sqlite`.                                        |
+| `DAGGLER_AUTH_KEY`             | A stable 32-byte base64url encryption key, stored as a separate Render secret. Keep this key paired with the database for recovery. |
+| `DAGGLER_OAUTH_REDIRECT_URIS`  | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                            |
+
+For the anonymous preview, configure the origin and leave all four OAuth credential and storage variables unset. Enable them together when the GitHub App is ready.
+
+### GitHub App
+
+Run the [manifest registration helper](../scripts/register-github-app.mjs) and use the displayed loopback URL to review the private, read-only app in GitHub. The helper saves credentials to a local mode-0600 file. Install the app on a selected test repository before verifying authenticated tools. The app OAuth callback is `/oauth/github/callback` on the deployed origin, and the GitHub webhook destination is `/webhooks/github`. [GitHub App manifest guide](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)
+
+```sh
+mise exec -- node scripts/register-github-app.mjs https://daggler-mcp.onrender.com
+```
+
+### Persistent state
+
+Render Free loses local SQLite state on redeploy, restart, and idle spin-down. The current implementation fits a paid web service with a small disk mounted at `/var/data`. Keep the SQLite database and its WAL files together under that mount. The disk is available at runtime. One disk-backed instance serves the deployment, with a short interruption during replacement deploys. Use SQLite-consistent backups and keep the encryption key separately. Scaling to multiple instances or requiring uninterrupted rollouts calls for migrating the stores to a managed shared database. [Render Free limits](https://render.com/docs/free) · [Render persistent disks](https://render.com/docs/disks)
+
+## Verify and package
+
+For an anonymous-only staging deployment, the preview check calls the HTTPS health route and verifies the example tool and its MCP Apps HTML. Use an origin where the GitHub OAuth tools are disabled.
+
+```sh
+mise exec -- node scripts/verify-remote-plugin.mjs --anonymous https://daggler-mcp.onrender.com
+mise exec -- node scripts/pack-remote-plugin.mjs --anonymous https://daggler-mcp.onrender.com
+```
+
+After configuring OAuth, run the complete check and generate the remote release package:
+
+```sh
+mise exec -- node scripts/verify-remote-plugin.mjs https://daggler-mcp.onrender.com
+mise exec -- node scripts/pack-remote-plugin.mjs https://daggler-mcp.onrender.com
+```
+
+The complete check verifies the resource URL, issuer, registered endpoint declarations, S256, scope, and the sign-in challenge returned by an anonymous `list_repositories` call. The pack command runs the same checks and derives its mixed-auth/DCR configuration from live discovery. These checks require no credentials and do not register clients or create GitHub resources.
+
+The remote release archive is `dist/daggler-remote.zip`. The anonymous preview archive is `dist/daggler-remote-anonymous.zip`. The local stdio archive remains `dist/daggler.zip`. The hosted archives include the manifests and onboarding skill, while the implementation remains on the remote MCP server. The namespaced auth declaration follows OpenAI's current fixed-URL package documentation. The generic Agent Plugins 1.0.0 MCP JSON Schema does not yet list this namespaced extension. [OpenAI authentication configuration for remote packages](https://developers.openai.com/plugins/build/plugins#configure-mcp-authentication)
+
+## Verify in ChatGPT
+
+In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm the example opens anonymously. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)

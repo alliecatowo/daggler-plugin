@@ -1,4 +1,9 @@
 import { githubViewSchema, type GitHubView } from "@daggler/ci-contracts";
+import {
+  applyWorkflowEdit,
+  createWorkflowDiff,
+  type WorkflowEditCommand,
+} from "@daggler/workflow";
 import { App } from "@modelcontextprotocol/ext-apps";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -11,6 +16,7 @@ import {
   inspectDocument,
   largeFileMessage,
   maxWorkflowBytes,
+  parseDraftDocument,
   parseToolDocument,
   type WorkflowDocument,
 } from "./workflow-document";
@@ -34,6 +40,8 @@ function toolView(result: CallToolResult): ViewerState {
   }
   const github = githubViewSchema.safeParse(result.structuredContent);
   if (github.success) return { kind: "github", view: github.data };
+  const draft = parseDraftDocument(result.structuredContent, result._meta);
+  if (draft) return { kind: "ready", document: draft };
 
   const metadata = result._meta?.workflowDocument;
   const document = parseToolDocument(
@@ -56,6 +64,7 @@ export function useWorkflowHost() {
   );
   const previouslySharedSelection = useRef(false);
   const history = useRef<ViewerState[]>([]);
+  const editInFlight = useRef(false);
   const [theme, setTheme] = useState<"light" | "dark">(
     preferredTheme.matches ? "dark" : "light",
   );
@@ -123,9 +132,14 @@ export function useWorkflowHost() {
           );
           source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         }
+        const document = inspectDocument("provided", name, source);
+        const etag = file.openaiMetadata?.etag;
+        if (file.openaiMetadata?.writable && etag) {
+          document.hostFile = { uri: resourceUri, etag };
+        }
         setState({
           kind: "ready",
-          document: inspectDocument("provided", name, source),
+          document,
         });
       } catch (error) {
         if (!disposed && id === requestId.current) {
@@ -237,27 +251,124 @@ export function useWorkflowHost() {
     void activeHost.current?.app.openLink({ url }).catch(() => {});
   }
 
-  function shareExampleSelection(
+  async function editWorkflow(
+    document: WorkflowDocument,
+    command: WorkflowEditCommand,
+  ) {
+    if (editInFlight.current) return "An edit is already in progress.";
+    if (document.sourceKind !== "draft") {
+      const edit = applyWorkflowEdit(
+        {
+          source: document.source,
+          path: document.path ?? undefined,
+          revision: document.revision,
+        },
+        { expectedRevision: document.revision, commands: [command] },
+      );
+      if (!edit.ok) return edit.message;
+      if (edit.changed)
+        setState({
+          kind: "ready",
+          document: {
+            ...document,
+            source: edit.source,
+            revision: edit.revision,
+            inspection: edit.inspection,
+            diff: createWorkflowDiff(
+              document.base,
+              edit.source,
+              document.path ?? undefined,
+            ),
+          },
+        });
+      return;
+    }
+    const host = activeHost.current;
+    if (!host)
+      return "Open this private draft in the connected host to edit it.";
+    const args = {
+      draftId: document.documentId,
+      expectedRevision: document.revision,
+      operationId: crypto.randomUUID(),
+      commands: [command],
+    };
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const response = await host.app.callServerTool({
+        name: "apply_workflow_edit",
+        arguments: args,
+      });
+      const next = toolView(response);
+      if (next.kind === "error") return next.message;
+      if (id === requestId.current) setState(next);
+    } catch {
+      return "The edit could not be confirmed. Refresh the draft before trying again.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
+  async function saveHostFile(document: WorkflowDocument) {
+    const resources = activeHost.current?.extensions.resources;
+    const file = document.hostFile;
+    if (!resources || !file || !document.diff)
+      return "There are no host file changes to save.";
+    if (editInFlight.current) return "An edit is already in progress.";
+    const id = requestId.current;
+    editInFlight.current = true;
+    try {
+      const result = await resources.write(file.uri, {
+        ifMatch: file.etag,
+        text: document.source,
+      });
+      if (result.outcome === "conflict")
+        return "This file changed outside Daggler. Reopen it and review your diff before trying again.";
+      if (result.outcome === "too-large")
+        return "The file exceeds the host’s save limit.";
+      if (id === requestId.current)
+        setState({
+          kind: "ready",
+          document: {
+            ...document,
+            base: document.source,
+            diff: "",
+            hostFile: { uri: file.uri, etag: result.etag },
+          },
+        });
+      return "Saved through the host.";
+    } catch {
+      return "The host did not confirm the save. Reopen the file to verify its contents.";
+    } finally {
+      editInFlight.current = false;
+    }
+  }
+
+  function shareSelection(
     document: WorkflowDocument | null,
     jobId: string | null,
   ) {
     const host = activeHost.current;
     if (!host) return;
     const job =
-      document?.sourceKind === "example"
+      document?.sourceKind === "example" || document?.sourceKind === "draft"
         ? document.inspection.jobs.find(({ id }) => id === jobId)
         : undefined;
     if (!job && !previouslySharedSelection.current) return;
 
     previouslySharedSelection.current = Boolean(job);
-    const content = job
-      ? [
-          {
-            type: "text" as const,
-            text: `Daggler selection in the static example workflow: job "${job.id}" (${job.name}).`,
-          },
-        ]
-      : [];
+    const content =
+      job && document
+        ? [
+            {
+              type: "text" as const,
+              text:
+                document.sourceKind === "draft"
+                  ? `Daggler private draft ${document.documentId} at revision ${document.revision}. Selected job ID: ${job.id}.`
+                  : `Daggler selection in the static example workflow: job "${job.id}" (${job.name}).`,
+            },
+          ]
+        : [];
     const request = host.extensions.modelContext
       ? host.extensions.modelContext.update({ content })
       : host.app.updateModelContext({ content });
@@ -269,7 +380,9 @@ export function useWorkflowHost() {
     theme,
     openLocalFile,
     openExample,
-    shareExampleSelection,
+    shareSelection,
+    editWorkflow,
+    saveHostFile,
     openGitHubTool,
     openGitHubLink,
     goBack,

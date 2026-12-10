@@ -1,6 +1,7 @@
 import type { WorkflowInspection } from "@daggler/workflow";
 import { Branch, Expand, Terminal } from "@openai/apps-sdk-ui/components/Icon";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { useMemo, useState } from "react";
 import {
   Background,
   Handle,
@@ -12,7 +13,7 @@ import {
   type Node,
   type NodeProps,
   type OnNodesChange,
-  useNodesState,
+  type XYPosition,
   useReactFlow,
 } from "@xyflow/react";
 
@@ -23,6 +24,7 @@ type JobNode = Node<
     selected: boolean;
     hasIncoming: boolean;
     hasOutgoing: boolean;
+    editable?: boolean;
   },
   "job"
 >;
@@ -32,12 +34,16 @@ export function stepCount(count: number) {
 }
 
 function JobTile({
-  data: { job, selected, hasIncoming, hasOutgoing },
+  data: { job, selected, hasIncoming, hasOutgoing, editable },
 }: NodeProps<JobNode>) {
   return (
     <div className="job-tile" data-selected={selected}>
-      {hasIncoming && (
-        <Handle type="target" position={Position.Left} isConnectable={false} />
+      {(hasIncoming || editable) && (
+        <Handle
+          type="target"
+          position={Position.Left}
+          isConnectable={editable}
+        />
       )}
       <div className="job-tile-icon">
         <Terminal aria-hidden="true" />
@@ -46,8 +52,12 @@ function JobTile({
         <strong title={job.name}>{job.name}</strong>
         <span>{stepCount(job.steps.length)}</span>
       </div>
-      {hasOutgoing && (
-        <Handle type="source" position={Position.Right} isConnectable={false} />
+      {(hasOutgoing || editable) && (
+        <Handle
+          type="source"
+          position={Position.Right}
+          isConnectable={editable}
+        />
       )}
     </div>
   );
@@ -165,6 +175,7 @@ type WorkflowGraphProps = {
   selectedJobId: string | null;
   theme: "dark" | "light";
   onSelect: (id: string | null) => void;
+  onConnect?: (from: string, to: string) => void;
 };
 
 export function WorkflowGraph({
@@ -172,10 +183,12 @@ export function WorkflowGraph({
   selectedJobId,
   theme,
   onSelect,
+  onConnect,
 }: WorkflowGraphProps) {
-  const [nodes, , onNodesChange] = useNodesState<JobNode>(
-    initialNodes(inspection),
+  const [positions, setPositions] = useState<Map<string, XYPosition>>(
+    () => new Map(),
   );
+  const nodes = useMemo(() => initialNodes(inspection), [inspection]);
   const nodeIds = new Set(nodes.map(({ id }) => id));
   const edges = inspection.edges
     .filter(({ source, target }) => nodeIds.has(source) && nodeIds.has(target))
@@ -192,7 +205,11 @@ export function WorkflowGraph({
       (change) => change.type === "select" && change.selected,
     );
     if (selection?.type === "select") onSelect(selection.id);
-    onNodesChange(changes);
+    for (const change of changes) {
+      if (change.type !== "position" || !change.position) continue;
+      const position = change.position;
+      setPositions((prior) => new Map(prior).set(change.id, position));
+    }
   };
 
   return (
@@ -200,8 +217,13 @@ export function WorkflowGraph({
       <ReactFlow
         nodes={nodes.map((node) => ({
           ...node,
+          position: positions.get(node.id) ?? node.position,
           selected: node.id === selectedJobId,
-          data: { ...node.data, selected: node.id === selectedJobId },
+          data: {
+            ...node.data,
+            editable: Boolean(onConnect),
+            selected: node.id === selectedJobId,
+          },
         }))}
         edges={edges}
         nodeTypes={nodeTypes}
@@ -212,7 +234,14 @@ export function WorkflowGraph({
         fitView
         fitViewOptions={fitOptions}
         deleteKeyCode={null}
-        nodesConnectable={false}
+        nodesConnectable={Boolean(onConnect)}
+        isValidConnection={({ source, target }) =>
+          source !== target &&
+          !inspection.edges.some(
+            (edge) => edge.source === source && edge.target === target,
+          )
+        }
+        onConnect={({ source, target }) => onConnect?.(source, target)}
         zoomOnScroll={false}
         zoomOnDoubleClick={false}
         onNodesChange={updateNodes}

@@ -4,6 +4,9 @@ import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { createDagglerAuthFromEnv, type DagglerAuth } from "./auth/index.ts";
+import { WorkflowDraftStore } from "./drafts/index.ts";
+import { createCiEvents } from "./events/index.ts";
+import { GITHUB_WEBHOOK_PATH } from "./github/webhooks.ts";
 import { createMcpServer } from "./server.ts";
 
 const inspectPort = 6274;
@@ -14,6 +17,8 @@ interface HttpOptions {
   allowedOrigins?: readonly string[];
   uiFile?: URL;
   auth?: DagglerAuth;
+  drafts?: WorkflowDraftStore;
+  events?: ReturnType<typeof createCiEvents>;
 }
 
 export function createHttpServer({
@@ -21,6 +26,8 @@ export function createHttpServer({
   allowedOrigins = [],
   uiFile,
   auth,
+  drafts,
+  events,
 }: HttpOptions = {}) {
   const allowedLocalOrigins = new Set([
     `http://localhost:${inspectPort}`,
@@ -44,6 +51,16 @@ export function createHttpServer({
     }
 
     if (auth?.handle(request, response)) return;
+
+    if (events && request.url === GITHUB_WEBHOOK_PATH) {
+      try {
+        await events.handleGitHubWebhook(request, response);
+      } catch {
+        if (!response.headersSent) response.writeHead(500);
+        response.end();
+      }
+      return;
+    }
 
     if (origin !== undefined && !allowedLocalOrigins.has(origin)) {
       response.writeHead(403).end("Forbidden");
@@ -80,7 +97,7 @@ export function createHttpServer({
       return;
     }
 
-    const mcp = createMcpServer({ uiFile, auth });
+    const mcp = createMcpServer({ uiFile, auth, drafts });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -90,6 +107,7 @@ export function createHttpServer({
     });
 
     try {
+      events?.register(mcp);
       const authenticatedRequest: IncomingMessage & { auth?: AuthInfo } =
         request;
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(
@@ -145,11 +163,34 @@ if (import.meta.main) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error("DAGGLER_MCP_PORT must be an integer from 1 to 65535.");
   }
+  const auth = createDagglerAuthFromEnv({
+    ...process.env,
+    DAGGLER_PUBLIC_URL: endpoint?.origin,
+  });
+  const drafts =
+    auth && process.env.DAGGLER_AUTH_DB
+      ? new WorkflowDraftStore(process.env.DAGGLER_AUTH_DB)
+      : undefined;
+  const key = process.env.DAGGLER_AUTH_KEY;
+  const databasePath = process.env.DAGGLER_AUTH_DB;
+  const githubSecret = process.env.DAGGLER_GITHUB_WEBHOOK_SECRET;
+  const events =
+    auth && key && databasePath && githubSecret
+      ? createCiEvents({
+          databasePath,
+          encryptionKey: Buffer.from(key, "base64url"),
+          githubSecret,
+          githubSubscriptionGrant: auth.githubSubscriptionGrant,
+          githubIdentityForGrant: auth.githubIdentityForGrant,
+          revokeGitHubUser: auth.revokeGitHubUser,
+          resourceMetadataUrl: new URL(auth.resourceMetadataUrl),
+          callbackHosts: configList(process.env.DAGGLER_EVENT_CALLBACK_HOSTS),
+        })
+      : undefined;
   const server = createHttpServer({
-    auth: createDagglerAuthFromEnv({
-      ...process.env,
-      DAGGLER_PUBLIC_URL: endpoint?.origin,
-    }),
+    auth,
+    drafts,
+    events,
     allowedHosts: [
       ...(endpoint ? [endpoint.host] : []),
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_HOSTS) ?? []).map((host) =>
@@ -161,6 +202,12 @@ if (import.meta.main) {
       ...(configList(process.env.DAGGLER_MCP_ALLOWED_ORIGINS) ?? []),
     ],
   });
+  server.once("close", async () => {
+    await events?.close();
+    drafts?.close();
+    auth?.close();
+  });
+  process.once("SIGTERM", () => server.close());
   server.listen(
     port,
     endpoint?.protocol === "https:" ? "0.0.0.0" : "127.0.0.1",

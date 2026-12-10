@@ -81,6 +81,13 @@ export function githubAuthenticationExpired(error: unknown) {
   return requestStatus(error) === 401;
 }
 
+export function githubEventAccessRevoked(error: unknown) {
+  return (
+    error instanceof GitHubToolError ||
+    [401, 404, 410].includes(requestStatus(error) ?? 0)
+  );
+}
+
 export function githubErrorMessage(error: unknown) {
   if (error instanceof GitHubToolError) return error.message;
   switch (requestStatus(error)) {
@@ -117,9 +124,7 @@ export class GitHubActions {
             url.username ||
             url.password
           ) {
-            throw new GitHubToolError(
-              "GitHub returned an unexpected API destination.",
-            );
+            throw new Error("GitHub returned an unexpected API destination.");
           }
           return fetchFn(input, {
             ...init,
@@ -181,18 +186,58 @@ export class GitHubActions {
     return repositories;
   }
 
-  async #authorizeRepo(target: RepositoryTarget) {
+  async #findRepository(target: RepositoryTarget) {
     for await (const repository of this.#repositories(target.owner)) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
         repository.name.toLowerCase() === target.repo.toLowerCase()
       ) {
-        return { owner: repository.owner.login, repo: repository.name };
+        return repository;
       }
     }
     throw new GitHubToolError(
       "This repository is not available to your GitHub App account. Install Daggler for this repository and verify your repository access.",
     );
+  }
+
+  async #authorizeRepo(target: RepositoryTarget) {
+    const repository = await this.#findRepository(target);
+    return { owner: repository.owner.login, repo: repository.name };
+  }
+
+  async resolveEventScope(
+    request: RepositoryTarget & {
+      runId?: number;
+      attempt?: number;
+      workflowId?: number;
+    },
+  ) {
+    const repository = await this.#findRepository(request);
+    const target = { owner: repository.owner.login, repo: repository.name };
+    if (request.runId !== undefined) {
+      const params = { ...target, run_id: request.runId };
+      const { data } =
+        request.attempt === undefined
+          ? await this.#api.rest.actions.getWorkflowRun(params)
+          : await this.#api.rest.actions.getWorkflowRunAttempt({
+              ...params,
+              attempt_number: request.attempt,
+            });
+      if (
+        request.workflowId !== undefined &&
+        data.workflow_id !== request.workflowId
+      ) {
+        throw new GitHubToolError(
+          "That GitHub run belongs to a different workflow.",
+        );
+      }
+    } else if (request.workflowId !== undefined) {
+      await this.#api.rest.actions.getWorkflow({
+        ...target,
+        workflow_id: request.workflowId,
+      });
+    }
+    return { repositoryId: repository.id };
   }
 
   async listRuns({

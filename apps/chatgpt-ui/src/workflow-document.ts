@@ -5,9 +5,15 @@ import {
 } from "@daggler/workflow";
 
 export type WorkflowDocument = {
-  sourceKind: "example" | "provided";
+  sourceKind: "example" | "provided" | "draft";
+  documentId: string;
   path: string | null;
+  base: string;
   source: string;
+  revision: number;
+  diff: string;
+  hostFile?: { uri: string; etag: string };
+  openDiff?: boolean;
   inspection: WorkflowInspection;
 };
 
@@ -23,7 +29,16 @@ export function inspectDocument(
   if (new TextEncoder().encode(source).byteLength > maxWorkflowBytes) {
     throw new Error(largeFileMessage);
   }
-  return { sourceKind, path, source, inspection: inspectWorkflow(source) };
+  return {
+    sourceKind,
+    documentId: crypto.randomUUID(),
+    path,
+    base: source,
+    source,
+    revision: 0,
+    diff: "",
+    inspection: inspectWorkflow(source),
+  };
 }
 
 export function exampleDocument() {
@@ -43,4 +58,28 @@ export function parseToolDocument(result?: Record<string, unknown>) {
     return null;
   }
   return inspectDocument(result.sourceKind, result.path, result.source);
+}
+
+export function parseDraftDocument(
+  data: Record<string, unknown> | undefined,
+  meta: Record<string, unknown> | undefined,
+) {
+  if (
+    data?.sourceKind !== "draft" ||
+    typeof data.draftId !== "string" ||
+    typeof data.path !== "string" ||
+    typeof data.revision !== "number" ||
+    !Number.isSafeInteger(data.revision) ||
+    data.revision < 0 ||
+    typeof meta?.source !== "string" ||
+    typeof meta.diff !== "string"
+  )
+    return null;
+  return {
+    ...inspectDocument("draft", data.path, meta.source),
+    documentId: data.draftId,
+    revision: data.revision,
+    diff: meta.diff,
+    openDiff: data.view === "diff",
+  };
 }

@@ -422,7 +422,14 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
       if (runner.value === command.runsOn) return source;
       const [start, end] = range(runner);
       if (source.slice(start, end).includes("\n")) return unsupported();
-      return replace(source, start, end, encode(command.runsOn, true));
+      const before = start === end && source[start - 1] === ":" ? " " : "";
+      const after = start === end && source[end] === "#" ? " " : "";
+      return replace(
+        source,
+        start,
+        end,
+        before + encode(command.runsOn, true) + after,
+      );
     }
     case "step.add": {
       if (job.has("uses")) return unsupported();
@@ -512,6 +519,25 @@ function patchPath(path?: string) {
     : ".github/workflows/workflow.yml";
 }
 
+/** Create an applicable unified diff between two workflow versions. */
+export function createWorkflowDiff(
+  before: string,
+  after: string,
+  path?: string,
+) {
+  if (before === after) return "";
+  const name = patchPath(path);
+  return createTwoFilesPatch(
+    `a/${name}`,
+    `b/${name}`,
+    before,
+    after,
+    undefined,
+    undefined,
+    { context: 3 },
+  );
+}
+
 /**
  * Produce an updated snapshot and a unified diff without doing any I/O.
  * Callers must compare-and-swap the stored revision and record operation IDs
@@ -595,22 +621,11 @@ export function applyWorkflowEdit(
       message: diagnostic.message,
     };
 
-  const path = patchPath(snapshot.path);
   return {
     ok: true,
     source,
     revision: snapshot.revision + Number(changed),
-    diff: changed
-      ? createTwoFilesPatch(
-          `a/${path}`,
-          `b/${path}`,
-          snapshot.source,
-          source,
-          undefined,
-          undefined,
-          { context: 3 },
-        )
-      : "",
+    diff: createWorkflowDiff(snapshot.source, source, snapshot.path),
     inspection,
     changed,
   };
