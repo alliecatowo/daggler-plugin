@@ -16,6 +16,7 @@ type Repository =
 const apiVersion = "2026-03-10";
 const maxInstallations = 100;
 const maxRepoPages = 30;
+const maxRepositorySearchPages = 3;
 const maxJobPages = 3;
 const requestTimeout = 8_000;
 
@@ -138,7 +139,13 @@ export class GitHubActions {
     });
   }
 
-  async *#repositories(owner?: string, requireWrite = false) {
+  async *#repositories(
+    owner?: string,
+    {
+      requireWrite = false,
+      pageLimit = maxRepoPages,
+    }: { requireWrite?: boolean; pageLimit?: number } = {},
+  ) {
     const installations =
       await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
         per_page: maxInstallations,
@@ -161,7 +168,7 @@ export class GitHubActions {
         { installation_id: installation.id, per_page: 100 },
       )) {
         yield* data;
-        if (++pages >= maxRepoPages) return;
+        if (++pages >= pageLimit) return;
       }
     }
   }
@@ -175,9 +182,21 @@ export class GitHubActions {
     };
   }
 
-  async listRepositories(limit: number) {
+  async listRepositories(
+    limit: number,
+    search?: { query: string; owner?: string },
+  ) {
     const repositories = [];
-    for await (const repository of this.#repositories()) {
+    for await (const repository of this.#repositories(search?.owner, {
+      pageLimit: search?.query ? maxRepositorySearchPages : maxRepoPages,
+    })) {
+      if (
+        search?.query &&
+        !`${repository.owner.login}/${repository.name}`
+          .toLowerCase()
+          .includes(search.query)
+      )
+        continue;
       repositories.push(summarizeRepo(repository));
       if (repositories.length === limit) break;
     }
@@ -185,10 +204,9 @@ export class GitHubActions {
   }
 
   async #findRepository(target: RepositoryTarget, requireWrite = false) {
-    for await (const repository of this.#repositories(
-      target.owner,
+    for await (const repository of this.#repositories(target.owner, {
       requireWrite,
-    )) {
+    })) {
       if (
         repository.owner.login.toLowerCase() === target.owner.toLowerCase() &&
         repository.name.toLowerCase() === target.repo.toLowerCase()
@@ -202,8 +220,17 @@ export class GitHubActions {
   }
 
   async #authorizeRepo(target: RepositoryTarget) {
+    const { owner, repo } = await this.resolveRepository(target);
+    return { owner, repo };
+  }
+
+  async resolveRepository(target: RepositoryTarget) {
     const repository = await this.#findRepository(target);
-    return { owner: repository.owner.login, repo: repository.name };
+    return {
+      repositoryId: repository.id,
+      owner: repository.owner.login,
+      repo: repository.name,
+    };
   }
 
   async #authorizeSandboxRepository(target: RepositoryTarget) {
@@ -378,12 +405,25 @@ export class GitHubActions {
     branch,
     status,
     page,
+    expectedRepositoryId,
   }: RepositoryTarget & {
     branch?: string;
     status?: "failure" | "in_progress" | "completed";
     page: number;
+    expectedRepositoryId?: number;
   }) {
-    const target = await this.#authorizeRepo({ owner, repo });
+    const { repositoryId, ...target } = await this.resolveRepository({
+      owner,
+      repo,
+    });
+    if (
+      expectedRepositoryId !== undefined &&
+      expectedRepositoryId !== repositoryId
+    ) {
+      throw new GitHubToolError(
+        "The default repository has changed. Choose a connected repository to continue.",
+      );
+    }
     const { data, headers } =
       await this.#api.rest.actions.listWorkflowRunsForRepo({
         ...target,

@@ -7,6 +7,7 @@ import { Button } from "@openai/apps-sdk-ui/components/Button";
 
 type GitHubProps = {
   view: GitHubView;
+  defaultRepositoryUnavailable?: boolean;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
 };
@@ -45,10 +46,21 @@ const runFilters = [
   ["Completed", "completed"],
 ] as const;
 
-export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
+export function GitHubViewer({
+  view,
+  defaultRepositoryUnavailable,
+  openTool,
+  openLink,
+}: GitHubProps) {
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
+        {defaultRepositoryUnavailable && (
+          <p role="status" className="text-sm text-secondary">
+            Couldn’t open your default repository. Choose a connected
+            repository.
+          </p>
+        )}
         {view.repositories.length > 0 ? (
           <ul className="ci-rows">
             {view.repositories.map(
@@ -97,7 +109,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
   }
 
   if (view.kind === "github-runs") {
-    const { filters, page, hasNextPage } = view;
+    const { filters, page, hasNextPage, expectedRepositoryId } = view;
     const fetchRuns = (
       targetPage: number,
       status: NonNullable<typeof filters>["status"],
@@ -106,6 +118,7 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
         ...repository,
         ...(filters?.branch && { branch: filters.branch }),
         ...(status && { status }),
+        ...(expectedRepositoryId && { expectedRepositoryId }),
         page: targetPage,
       });
     };
@@ -118,6 +131,14 @@ export function GitHubViewer({ view, openTool, openLink }: GitHubProps) {
             Showing {view.runs.length} of {view.total}
           </span>
         </header>
+        <Button
+          color="secondary"
+          variant="ghost"
+          size="sm"
+          onClick={() => void openTool("list_repositories", {})}
+        >
+          Browse repositories
+        </Button>
         <div
           className="ci-actions"
           role="group"
