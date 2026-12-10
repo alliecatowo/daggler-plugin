@@ -42,6 +42,13 @@ export type WorkflowDocument = {
   inspection: WorkflowInspection;
 };
 
+export function isRepositorySnapshot(document: WorkflowDocument) {
+  return (
+    document.sourceKind === "provided" &&
+    Boolean(document.githubSnapshot || document.fileOrigin)
+  );
+}
+
 export const maxWorkflowBytes = 256 * 1024;
 export const largeFileMessage =
   "This viewer supports YAML files up to 256 KiB.";

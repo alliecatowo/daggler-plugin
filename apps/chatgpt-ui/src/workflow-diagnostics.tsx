@@ -1,3 +1,4 @@
+import { isRepositorySnapshot } from "./workflow-document";
 import { DiagnosticRow } from "./atlas/diagnostic-row";
 import {
   previewWorkflowRepair,
@@ -155,7 +156,7 @@ export function WorkflowDiagnostics({
               diagnostic={diagnostic}
               onSourceLine={onSourceLine}
             >
-              {diagnostic.repair && (
+              {diagnostic.repair && !isRepositorySnapshot(document) && (
                 <RepairDisclosure
                   document={document}
                   diagnostic={diagnostic}

@@ -41,6 +41,7 @@ import type { RunActionView } from "./run-approval";
 import {
   exampleDocument,
   inspectDocument,
+  isRepositorySnapshot,
   largeFileMessage,
   maxWorkflowBytes,
   parseDraftDocument,
@@ -619,8 +620,7 @@ export function useWorkflowHost() {
       if (
         document.documentId !== documentId ||
         document.sourceKind === "draft" ||
-        document.githubSnapshot ||
-        (document.sourceKind === "provided" && document.fileOrigin) ||
+        isRepositorySnapshot(document) ||
         document.source === source
       )
         return current;
@@ -648,6 +648,8 @@ export function useWorkflowHost() {
     command: WorkflowEditCommand,
   ) {
     if (editInFlight.current) return "An edit is already in progress.";
+    if (isRepositorySnapshot(document))
+      return "Create a private draft to edit this GitHub revision.";
     if (document.sourceKind !== "draft") {
       const edit = applyWorkflowEdit(
         {

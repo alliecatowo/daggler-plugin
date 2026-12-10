@@ -39,7 +39,11 @@ import { WorkflowBlocks } from "./workflow-blocks";
 import { WorkflowFields } from "./workflow-fields";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
-import type { DraftDecision, WorkflowDocument } from "./workflow-document";
+import {
+  isRepositorySnapshot,
+  type DraftDecision,
+  type WorkflowDocument,
+} from "./workflow-document";
 import {
   JOB_DRAG_TYPE,
   WorkflowGraph,
@@ -170,10 +174,7 @@ function WorkflowContent({
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
-  const snapshot = Boolean(
-    document.githubSnapshot ||
-    (document.sourceKind === "provided" && document.fileOrigin),
-  );
+  const snapshot = isRepositorySnapshot(document);
   const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
@@ -1515,10 +1516,7 @@ export function WorkflowViewer() {
           ) : null}
           {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
             document &&
-            document.inspection.kind === "workflow" &&
-            !document.inspection.diagnostics.some(
-              ({ severity }) => severity === "error",
-            ) && (
+            document.inspection.kind === "workflow" && (
               <Button
                 color="primary"
                 size="sm"
