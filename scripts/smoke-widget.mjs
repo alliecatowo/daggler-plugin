@@ -178,6 +178,7 @@ try {
   await page.goto(`${url}/?mode=fullscreen`);
   await workspace.waitFor();
   assert.equal(await card.count(), 0);
+  assert.equal(await app.getByRole("button", { name: "Open YAML" }).count(), 0);
 
   const buildJob = app.getByRole("group", { name: "Inspect Build job" });
   await buildJob.click();
@@ -355,6 +356,8 @@ try {
     ),
     false,
   );
+  await page.goto(`${url}/widget`);
+  await page.getByRole("button", { name: "Open YAML" }).waitFor();
   assert.deepEqual(errors, []);
   console.log(
     "Verified native result views, default repository navigation, composer drafts, and revision-guarded YAML saves.",
