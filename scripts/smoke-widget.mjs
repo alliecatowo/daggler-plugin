@@ -170,6 +170,105 @@ const publishReceipt = {
   },
 };
 
+const comparisonTarget = {
+  kind: "github-publication-run-candidates",
+  evidence: "github-actions",
+  owner: publishTarget.owner,
+  repo: publishTarget.repo,
+  repositoryId: publishTarget.repositoryId,
+  workflowId: 61,
+  path: publishTarget.path,
+  baseSha: publishTarget.baseSha,
+  commitSha: publishReceipt.structuredContent.commitSha,
+};
+function comparisonRun(id, attempt, headSha, conclusion) {
+  return {
+    id,
+    name: "Sandbox CI",
+    attempt,
+    status: "completed",
+    conclusion,
+    branch: "main",
+    headSha,
+    startedAt: null,
+    updatedAt: "2026-12-10T17:00:00Z",
+    url: `https://github.com/sample/sandbox/actions/runs/${id}/attempts/${attempt}`,
+  };
+}
+const comparisonBaseline = comparisonRun(
+  101,
+  2,
+  comparisonTarget.baseSha,
+  "failure",
+);
+const comparisonPublished = comparisonRun(
+  202,
+  1,
+  comparisonTarget.commitSha,
+  "success",
+);
+const comparisonCandidates = {
+  ...comparisonTarget,
+  baseline: [comparisonBaseline],
+  changed: [comparisonPublished],
+};
+const comparisonResult = {
+  ...comparisonTarget,
+  kind: "github-publication-run-comparison",
+  baseline: {
+    run: comparisonBaseline,
+    jobs: [
+      {
+        id: 3,
+        name: "Baseline lint",
+        status: "completed",
+        conclusion: "failure",
+        startedAt: null,
+        completedAt: null,
+        url: null,
+        steps: [],
+      },
+    ],
+    jobsTruncated: false,
+    checks: null,
+  },
+  changed: {
+    run: comparisonPublished,
+    jobs: [
+      {
+        id: 4,
+        name: "Published lint",
+        status: "completed",
+        conclusion: "success",
+        startedAt: null,
+        completedAt: null,
+        url: null,
+        steps: [],
+      },
+    ],
+    jobsTruncated: false,
+    checks: {
+      kind: "github-checks",
+      repository: {
+        owner: comparisonTarget.owner,
+        name: comparisonTarget.repo,
+      },
+      headSha: comparisonPublished.headSha,
+      total: 1,
+      checks: [
+        {
+          id: 5,
+          name: "Provider checks",
+          app: "GitHub Actions",
+          url: null,
+          status: "completed",
+          conclusion: "success",
+        },
+      ],
+    },
+  },
+};
+
 const recoveryRun = {
   id: 718,
   name: "Recover after sign-in",
@@ -211,6 +310,8 @@ const hostHtml = `<!doctype html>
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
   let rejectDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
+  let publishedRunAvailable = false;
+  window.revealPublishedRun = () => { publishedRunAvailable = true; };
   const github = query.has("github");
   const recoverGitHub = query.has("recoverGitHub");
   let authorized = false;
@@ -342,6 +443,13 @@ const hostHtml = `<!doctype html>
     }
     if (method === "tools/call" && params.name === "confirm_workflow_publish") {
       send({id, result: ${JSON.stringify(publishReceipt)}});
+    }
+    if (method === "tools/call" && params.name === "compare_published_workflow_runs") {
+      const candidates = ${JSON.stringify(comparisonCandidates)};
+      const result = params.arguments.baseline && params.arguments.changed
+        ? ${JSON.stringify(comparisonResult)}
+        : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
+      send({id, result: {content: [], structuredContent: result}});
     }
     if (method === "tools/call" && params.name === "open_example_workflow") {
       send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
@@ -1538,6 +1646,46 @@ try {
   assert.deepEqual(await toolCalls(), [
     { name: "confirm_workflow_publish", arguments: { approvalToken } },
   ]);
+  const comparison = publication.getByRole("region", {
+    name: "Published workflow outcomes",
+  });
+  await comparison.getByRole("button", { name: "Find GitHub runs" }).click();
+  await comparison
+    .getByRole("status")
+    .getByText("Awaiting a matching GitHub run at the published commit.")
+    .waitFor();
+  await page.evaluate(() => window.revealPublishedRun());
+  await comparison.getByRole("button", { name: "Refresh GitHub runs" }).click();
+  await comparison
+    .getByRole("group", { name: "Baseline at reviewed commit" })
+    .getByLabel("GitHub run")
+    .selectOption("101");
+  await comparison
+    .getByRole("group", { name: "Run at published commit" })
+    .getByLabel("GitHub run")
+    .selectOption("202");
+  await comparison.getByRole("button", { name: "Compare attempts" }).click();
+  await comparison
+    .getByRole("region", { name: "Baseline attempt" })
+    .getByText("Baseline lint · failure")
+    .waitFor();
+  await comparison
+    .getByRole("region", { name: "Published-commit attempt" })
+    .getByText("Provider checks")
+    .waitFor();
+  assert.deepEqual((await toolCalls()).at(-1), {
+    name: "compare_published_workflow_runs",
+    arguments: {
+      owner: comparisonTarget.owner,
+      repo: comparisonTarget.repo,
+      repositoryId: comparisonTarget.repositoryId,
+      path: comparisonTarget.path,
+      baseSha: comparisonTarget.baseSha,
+      commitSha: comparisonTarget.commitSha,
+      baseline: { runId: 101, attempt: 2 },
+      changed: { runId: 202, attempt: 1 },
+    },
+  });
   await page.goto(url + "/?mode=fullscreen");
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
   const newWorkflow = app.getByRole("dialog", { name: "New workflow" });
