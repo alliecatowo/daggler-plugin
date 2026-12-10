@@ -50,6 +50,19 @@ For a new workflow in chat, ask Daggler to open the workflow builder, or use **N
 
 Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
 
+### Refresh the existing local install
+
+After updating a bootstrapped source checkout, run:
+
+```sh
+mise run plugin:refresh -- --dry-run
+mise run plugin:refresh
+```
+
+Both commands build and smoke-test the package before checking the registered source. The dry run prints the selected source without changing it. Refresh targets the existing enabled `daggler@daggler-dev` in the configured local marketplace and updates its `dist/daggler` distribution, even when you run it from a separate development worktree. It preserves the configured MCP environment, including `DAGGLER_LOCAL_WORKSPACE`, then reinstalls the same plugin ID with the Codex CLI and checks that the installed files match the new package. The configured marketplace and the installed session remain separate from the hosted Work plugin.
+
+Start a new Codex session or reopen the desktop app to load the updated files. If refresh fails after replacing the package, the command restores the previous source and attempts to restore the previously installed copy. If recovery fails, it prints the path holding the recovery files.
+
 To test the HTTP endpoint independently before using a host, run:
 
 ```sh

@@ -62,6 +62,11 @@ description = "Build a standalone local OpenAI plugin directory and ZIP"
 depends = ["build"]
 run = "node scripts/pack-plugin.mjs"
 
+[tasks."plugin:refresh"]
+description = "Build, test and refresh the existing local Daggler installation"
+depends = ["build"]
+run = "node scripts/refresh-local-plugin.mjs"
+
 [tasks.check]
 description = "Build, typecheck, test and smoke the packaged plugin"
 depends = ["typecheck", "test", "format:check", "plugin:smoke"]

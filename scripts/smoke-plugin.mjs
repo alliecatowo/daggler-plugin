@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
-const root = fileURLToPath(new URL("../dist/daggler/", import.meta.url));
+const root = process.argv[2]
+  ? resolve(process.argv[2])
+  : fileURLToPath(new URL("../dist/daggler/", import.meta.url));
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: ["apps/mcp-server/dist/stdio.mjs"],

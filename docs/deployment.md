@@ -17,6 +17,10 @@ Use a Render Node web service with the repository root as the build directory, N
 | `DAGGLER_OAUTH_REDIRECT_URIS`   | Optional comma-separated exact OAuth client callback URLs. ChatGPT's stable callback is already allowed.                                     |
 | `DAGGLER_EVENT_CALLBACK_HOSTS`  | Optional comma-separated exact HTTPS callback hostnames. The defaults include OpenAI’s native event receiver at `connectors.api.openai.com`. |
 
+After CI passes, compare the `commit` from `/healthz` with the reviewed GitHub commit. This value comes from Render's `RENDER_GIT_COMMIT`. A healthy service can still be running a previous build.
+
+For public MCP submission, set `DAGGLER_OPENAI_APPS_CHALLENGE` to the exact text from the Platform portal and deploy it on the selected MCP origin. The service returns that text at `/.well-known/openai-apps-challenge`. Verify the domain in Platform before scanning the released tools.
+
 For the anonymous preview, configure the origin and leave all four OAuth credential and storage variables unset. Enable them together when the GitHub App is ready.
 
 ### GitHub App
