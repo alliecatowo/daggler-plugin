@@ -47,3 +47,28 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.local-run-log-line {
+  display: block;
+}
+
+.local-run-log-level {
+  display: inline-block;
+  padding-inline: 0.25rem;
+  border-radius: 0.2rem;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-weight: 650;
+}
+
+.local-run-log-level[data-level="warning"] {
+  color: light-dark(#80530d, #f7cb72);
+}
+
+.local-run-log-level[data-level="error"] {
+  color: light-dark(#a3282d, #ff9a9e);
+}
+
+.local-run-log-context {
+  margin-inline-start: 0.4rem;
+  font-weight: 600;
+}

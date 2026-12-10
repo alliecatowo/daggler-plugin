@@ -17,7 +17,8 @@ import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { runCommand } from "./process.ts";
+import { formatActLog, parseActLog, type LocalRunLog } from "./logs.ts";
+import { maxCommandOutput, runCommand } from "./process.ts";
 import { LocalRunError, localWorkflow } from "./workflow.ts";
 
 const defaultImage = "node:24-bookworm-slim";
@@ -56,7 +57,8 @@ type Run = {
   handle: string;
   target: RunTarget;
   status: Status;
-  output: string;
+  logs: LocalRunLog[];
+  logBytes: number;
   truncated: boolean;
   controller: AbortController;
 };
@@ -125,6 +127,28 @@ function running(run: Run | undefined) {
   return run?.status === "starting" || run?.status === "running";
 }
 
+function logSize(log: LocalRunLog) {
+  return Buffer.byteLength(formatActLog(log)) + 1;
+}
+
+function appendLog(run: Run, log: LocalRunLog) {
+  let size = logSize(log);
+  if (size > maxCommandOutput) {
+    run.truncated = true;
+    const tail = Buffer.from(formatActLog(log)).subarray(
+      -(maxCommandOutput - 6),
+    );
+    log = { level: log.level, text: "… " + tail.toString("utf8") };
+    size = logSize(log);
+  }
+  run.logs.push(log);
+  run.logBytes += size;
+  while (run.logBytes > maxCommandOutput) {
+    run.logBytes -= logSize(run.logs.shift()!);
+    run.truncated = true;
+  }
+}
+
 function runResult(run: Run): CallToolResult {
   return {
     content: [{ type: "text", text: `Local Docker run: ${run.status}.` }],
@@ -132,7 +156,8 @@ function runResult(run: Run): CallToolResult {
       kind: "local-run",
       evidence: "local-act",
       status: run.status,
-      output: run.output,
+      output: run.logs.map(formatActLog).join("\n"),
+      logs: [...run.logs],
       truncated: run.truncated,
     },
     _meta: { runHandle: run.handle },
@@ -328,7 +353,7 @@ export function registerLocalRunTools(
           "--pull=false",
           "--rebuild=false",
           "--rm",
-          "--log-prefix-job-id",
+          "--json",
           ...target.labels.flatMap((label) => [
             "--platform",
             `${label}=${target.imageId}`,
@@ -339,10 +364,18 @@ export function registerLocalRunTools(
           env,
           signal,
           timeoutMs: runtimeMs,
-          onOutput: (output, truncated) => {
-            completedJob ||= /^\[[^\n]+\] 🏁  Job succeeded\r?$/m.test(output);
-            run.output = output;
-            run.truncated = truncated;
+          onLine: (line, clipped) => {
+            if (clipped) {
+              appendLog(run, {
+                level: "info",
+                text: "An act output line exceeded the retained limit.",
+              });
+              run.truncated = true;
+              return;
+            }
+            const { log, completedJob: succeeded } = parseActLog(line);
+            completedJob ||= succeeded;
+            appendLog(run, log);
           },
         },
       );
@@ -357,10 +390,13 @@ export function registerLocalRunTools(
     } catch (error) {
       if (!signal.aborted) {
         run.status = "failed";
-        run.output =
-          error instanceof LocalRunError
-            ? error.message
-            : "The local runner could not complete the request.";
+        appendLog(run, {
+          level: "error",
+          text:
+            error instanceof LocalRunError
+              ? error.message
+              : "The local runner could not complete the request.",
+        });
       }
     } finally {
       if (temporary)
@@ -466,7 +502,8 @@ export function registerLocalRunTools(
         handle: sign(),
         target: approval.target,
         status: "starting",
-        output: "",
+        logs: [],
+        logBytes: 0,
         truncated: false,
         controller: new AbortController(),
       };

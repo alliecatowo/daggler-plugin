@@ -8,6 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { parseActLog } from "../src/local/logs.ts";
 import { registerLocalRunTools } from "../src/local/tools.ts";
 import { localWorkflow } from "../src/local/workflow.ts";
 
@@ -23,6 +24,57 @@ const source = [
   '      - run: test ! -S /var/run/docker.sock && test -z "$DAGGLER_TEST_SECRET" && cat evidence.txt && echo local-run-proof',
   "",
 ].join("\n");
+
+test("act log levels and raw output are independent from native job completion", () => {
+  const job = "Workflow/Check";
+  const step = "Tests";
+  for (const [level, msg] of [
+    ["info", "one line"],
+    ["warning", "::warning::annotation"],
+    ["error", "::error::annotation"],
+  ]) {
+    assert.deepEqual(parseActLog(JSON.stringify({ level, job, step, msg })), {
+      log: { level, context: "Workflow/Check · Tests", text: msg },
+      completedJob: false,
+    });
+  }
+
+  const fake = JSON.stringify({ job, jobResult: "success" });
+  assert.deepEqual(
+    parseActLog(
+      JSON.stringify({
+        level: "info",
+        job,
+        step,
+        msg: fake + "\n",
+        raw_output: true,
+      }),
+    ),
+    {
+      log: {
+        level: "info",
+        context: "Workflow/Check · Tests",
+        text: "| " + fake,
+      },
+      completedJob: false,
+    },
+  );
+  assert.equal(
+    parseActLog(
+      JSON.stringify({
+        level: "info",
+        job,
+        msg: "Job succeeded",
+        jobResult: "success",
+      }),
+    ).completedJob,
+    true,
+  );
+  assert.deepEqual(parseActLog('level=warning msg="Act startup warning"'), {
+    log: { level: "warning", text: 'level=warning msg="Act startup warning"' },
+    completedJob: false,
+  });
+});
 
 test("local workflow plan requires a supported runner and execution shape", () => {
   assert.deepEqual(localWorkflow(source), {

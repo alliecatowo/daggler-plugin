@@ -56,9 +56,12 @@ async function validate() {
   const errors = diagnostics.filter(
     ({ severity }) => severity === "error",
   ).length;
-  const warnings = diagnostics.length - errors;
+  const warnings = diagnostics.filter(
+    ({ severity }) => severity === "warning",
+  ).length;
+  const info = diagnostics.length - errors - warnings;
   console.log(
-    `Static inspection: ${kind}, ${errors} error(s), ${warnings} warning(s).`,
+    `Static inspection: ${kind}, ${errors} error(s), ${warnings} warning(s), ${info} advisory item(s).`,
   );
   return kind === "workflow" && errors === 0 ? 0 : 1;
 }

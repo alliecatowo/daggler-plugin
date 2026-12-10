@@ -38,58 +38,47 @@ export function useWorkflowLint(
 ) {
   const { source, revision, documentId: id } = document;
   const [report, setReport] = useState<Report>();
-  const [requested, setRequested] = useState<{
-    id: string;
-    revision: number;
-    source: string;
-  }>();
-  const manual =
-    requested?.id === id &&
-    requested.revision === revision &&
-    requested.source === source;
   const enabled =
-    environment?.actionlint.available &&
-    (manual || (editing && environment.transport === "stdio"));
+    environment?.transport === "stdio" &&
+    environment.actionlint.available &&
+    editing;
   useEffect(() => {
     if (!enabled) return;
     let current = true;
-    const timer = window.setTimeout(
-      async () => {
-        try {
-          const response = await call("lint_workflow_actionlint", {
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await call("lint_workflow_actionlint", {
+          source,
+          revision,
+        });
+        if (response.isError) {
+          const reason = response.content.find((c) => c.type === "text");
+          throw new Error(
+            reason?.text || "actionlint could not check this revision.",
+          );
+        }
+        const result = lintResult.parse(response.structuredContent);
+        if (result.revision !== revision)
+          throw new Error("actionlint returned a different revision.");
+        if (current) setReport({ source, revision, id, result });
+      } catch (error) {
+        if (current)
+          setReport({
             source,
             revision,
+            id,
+            message:
+              error instanceof Error && !(error instanceof z.ZodError)
+                ? error.message
+                : "actionlint returned an unreadable result.",
           });
-          if (response.isError) {
-            const reason = response.content.find((c) => c.type === "text");
-            throw new Error(
-              reason?.text || "actionlint could not check this revision.",
-            );
-          }
-          const result = lintResult.parse(response.structuredContent);
-          if (result.revision !== revision)
-            throw new Error("actionlint returned a different revision.");
-          if (current) setReport({ source, revision, id, result });
-        } catch (error) {
-          if (current)
-            setReport({
-              source,
-              revision,
-              id,
-              message:
-                error instanceof Error && !(error instanceof z.ZodError)
-                  ? error.message
-                  : "actionlint returned an unreadable result.",
-            });
-        }
-      },
-      manual ? 0 : 450,
-    );
+      }
+    }, 450);
     return () => {
       current = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, manual, source, revision, id, requested, call]);
+  }, [enabled, source, revision, id, call]);
   const latest =
     report?.id === id &&
     report.source === source &&
@@ -99,9 +88,5 @@ export function useWorkflowLint(
   return {
     report: latest,
     pending: Boolean(enabled && !latest),
-    run: () => {
-      setReport(undefined);
-      setRequested({ id, revision, source });
-    },
   };
 }

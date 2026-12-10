@@ -233,3 +233,57 @@ export function workflowJobSourceRanges(source: string) {
     ];
   });
 }
+
+/** Resolve exact YAML token spans without using the job's displayed name. */
+export function workflowSelectedJobSourceRanges(source: string, jobId: string) {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return undefined;
+  const lineCounter = new LineCounter();
+  const document = parseDocument(source, {
+    lineCounter,
+    keepSourceTokens: true,
+    prettyErrors: false,
+    schema: "core",
+  });
+  if (document.errors.length) return undefined;
+  const jobs = document.get("jobs", true);
+  if (!isMap(jobs)) return undefined;
+  const pair = jobs.items.find(
+    ({ key }) => isScalar(key) && key.value === jobId,
+  );
+  if (
+    !isNode(pair?.key) ||
+    !pair.key.range ||
+    !isMap(pair.value) ||
+    !pair.value.range
+  )
+    return undefined;
+  function span(start: number, end: number) {
+    const from = lineCounter.linePos(start);
+    const to = lineCounter.linePos(
+      start + source.slice(start, end).trimEnd().length,
+    );
+    return {
+      line: from.line,
+      column: from.col,
+      endLine: to.line,
+      endColumn: to.col,
+    };
+  }
+  const steps = pair.value.get("steps", true);
+  return {
+    job: span(pair.key.range[0], pair.value.range[1]),
+    steps: isSeq(steps)
+      ? steps.items.map((step, index) => {
+          if (!isNode(step) || !step.range) return undefined;
+          const token = steps.srcToken;
+          const marker =
+            token?.type === "block-seq"
+              ? token.items[index]?.start.find(
+                  ({ type }) => type === "seq-item-ind",
+                )
+              : undefined;
+          return span(marker?.offset ?? step.range[0], step.range[1]);
+        })
+      : [],
+  };
+}

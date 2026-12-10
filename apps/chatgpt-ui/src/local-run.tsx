@@ -1,6 +1,7 @@
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useState } from "react";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { z } from "zod";
 import "./local-run.css";
 
 type RunStatus =
@@ -30,11 +31,22 @@ type Review = {
   };
 };
 
+const logsSchema = z.array(
+  z.object({
+    level: z.enum(["info", "warning", "error"]),
+    context: z.string().optional(),
+    text: z.string(),
+  }),
+);
+
+const logLabels = { info: "Info", warning: "Warning", error: "Error" } as const;
+
 type Execution = {
   kind: "execution";
   handle: string;
   status: RunStatus;
   output: string;
+  logs?: z.infer<typeof logsSchema>;
   truncated: boolean;
 };
 
@@ -84,6 +96,7 @@ function execution(value: unknown): Execution {
     handle,
     status: data.status as RunStatus,
     output: data.output,
+    logs: logsSchema.safeParse(data.logs).data,
     truncated: data.truncated,
   };
 }
@@ -294,9 +307,22 @@ export function LocalRun({ path, source, callTool }: Props) {
         <>
           <p>Local act / Docker output</p>
           {view.truncated && <p>Showing the most recent output.</p>}
-          {view.output && (
+          {running && !view.output && <p>Waiting for output…</p>}
+          {(view.output || Boolean(view.logs?.length)) && (
             <pre tabIndex={0} aria-label="Local run output">
-              {view.output}
+              {view.logs?.length
+                ? view.logs.map(({ level, context, text }, index) => (
+                    <span className="local-run-log-line" key={index}>
+                      <span className="local-run-log-level" data-level={level}>
+                        {logLabels[level]}
+                      </span>
+                      {context && (
+                        <span className="local-run-log-context">{context}</span>
+                      )}{" "}
+                      {text}
+                    </span>
+                  ))
+                : view.output}
             </pre>
           )}
           <div className="ci-actions">

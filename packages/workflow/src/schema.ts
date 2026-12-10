@@ -32,7 +32,7 @@ export const workflowActionPinSchema = z.strictObject({
 
 const diagnostic = z.object({
   code: z.string(),
-  severity: z.enum(["error", "warning"]),
+  severity: z.enum(["error", "warning", "info"]),
   message: z.string(),
   line: z.number().int().positive().optional(),
   column: z.number().int().positive().optional(),

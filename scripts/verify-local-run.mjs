@@ -32,7 +32,19 @@ const source = workflowYaml("Project checks", "workflow_dispatch", [
     name: "Check",
     runsOn: "ubuntu-latest",
     needs: [],
-    steps: [{ type: "run", name: "Run check", run: 'echo "Workflow ready"' }],
+    steps: [
+      {
+        type: "run",
+        name: "Run check",
+        run: [
+          'echo "Workflow ready"',
+          'echo "::warning::Local warning proof"',
+          'echo "::error::Local error annotation proof"',
+          'echo "Local stderr proof" >&2',
+          "sleep 3",
+        ].join("\n"),
+      },
+    ],
   },
 ]);
 
@@ -221,8 +233,33 @@ try {
   assert.ok(calls.includes("prepare_local_run"));
   assert.ok(!calls.includes("execute_local_run"));
   await panel.getByRole("button", { name: "Run locally", exact: true }).click();
-  await panel.getByText("Passed", { exact: true }).waitFor();
-  const output = await panel.getByLabel("Local run output").textContent();
+  const log = panel.getByLabel("Local run output");
+  const info = log
+    .locator(".local-run-log-line")
+    .filter({ hasText: "| Workflow ready" });
+  await info.locator('[data-level="info"]').waitFor();
+  await panel
+    .getByRole("status")
+    .getByText("Running", { exact: true })
+    .waitFor();
+  assert.match(await info.textContent(), /Project checks\/Check · Run check/);
+  const warning = log
+    .locator(".local-run-log-line")
+    .filter({ hasText: "Local warning proof" });
+  await warning.locator('[data-level="warning"]').waitFor();
+  const error = log
+    .locator(".local-run-log-line")
+    .filter({ hasText: "Local error annotation proof" });
+  await error.locator('[data-level="error"]').waitFor();
+  const stderr = log
+    .locator(".local-run-log-line")
+    .filter({ hasText: "| Local stderr proof" });
+  await stderr.locator('[data-level="info"]').waitFor();
+  await panel
+    .getByRole("status")
+    .getByText("Passed", { exact: true })
+    .waitFor();
+  const output = await log.textContent();
   assert.match(output, /\| Workflow ready/);
   assert.match(output, /Job succeeded/);
   assert.equal(calls.filter((name) => name === "execute_local_run").length, 1);
@@ -290,9 +327,9 @@ try {
     "",
   ].join("\n");
   const workingFile = join(fixture, path);
-  const finding = app
-    .getByRole("group", { name: "Current lint finding" })
-    .getByText(/unknown prerequisite/);
+  const diagnostics = app.locator('details[aria-label="Diagnostics"]');
+  await diagnostics.locator("summary").click();
+  const finding = diagnostics.getByText(/unknown prerequisite/);
   await editor.fill(broken);
   await finding.waitFor();
   assert.equal(await fix.count(), 0);
@@ -372,7 +409,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio ran through act/Docker, verified paired file repair and live graph updates, and saved the edited generated workflow only after approval.",
+    "Packaged stdio showed live act/Docker Info, Warning, Error and free-form output with job and step context, verified paired file repair and live graph updates, and saved the edited generated workflow only after approval.",
   );
 } finally {
   await browser?.close();

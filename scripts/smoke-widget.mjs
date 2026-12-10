@@ -761,11 +761,20 @@ try {
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Explore workflow" }).waitFor();
 
+  const diagnostics = app.locator('details[aria-label="Diagnostics"]');
+  const expandDiagnostics = async () => {
+    await diagnostics.locator("summary").waitFor();
+    if ((await diagnostics.getAttribute("open")) === null)
+      await diagnostics.locator("summary").press("Enter");
+  };
   await page.goto(`${url}/?mode=fullscreen&malformed`);
-  await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
+  await expandDiagnostics();
+  await diagnostics.getByRole("button", { name: /YAML line 3/ }).press("Enter");
   const malformedAnchor = yamlSource.locator(".source-anchor");
   assert.equal(await yamlSource.locator("code").textContent(), malformedSource);
-  assert.equal(await malformedAnchor.textContent(), "jobs: [unterminated");
+  assert.ok(
+    "jobs: [unterminated".includes(await malformedAnchor.textContent()),
+  );
   assert.equal(
     await malformedAnchor.evaluate(
       (node) => node === node.ownerDocument.activeElement,
@@ -1281,16 +1290,25 @@ try {
       "needs: [lint, test]",
       "needs: [lint, absent, test]",
     );
-    const issue = app.getByRole("group", { name: "Current lint finding" });
-    const fix = issue.getByRole("button", {
-      name: "Fix NEEDS_UNKNOWN: remove absent from verify",
-    });
+    const tray = app.locator('details[aria-label="Diagnostics"]');
+    const issue = tray
+      .locator(".atlas-diagnostic")
+      .filter({ hasText: "NEEDS_UNKNOWN" });
+    const preview = issue.getByRole("button", { name: "Preview fix" });
+    const fix = issue.getByRole("button", { name: "Apply to draft" });
+    const applyFix = async () => {
+      await preview.press("Enter");
+      await fix.press("Enter");
+    };
     await raw.fill(broken);
-    await fix.waitFor();
+    if ((await tray.getAttribute("open")) === null)
+      await tray.locator("summary").press("Enter");
+    await preview.press("Enter");
     const stale = await fix.elementHandle();
     await raw.fill(broken.replace("absent", "absent, absent"));
     await issue
-      .getByText('Job "verify" references an unknown prerequisite.')
+      .getByText(/Job "verify" references an unknown prerequisite/)
+      .first()
       .waitFor();
     assert.equal(await fix.count(), 0);
     assert.ok(await stale.evaluate((node) => !node.isConnected));
@@ -1299,11 +1317,11 @@ try {
     assert.equal(await fix.count(), 0);
 
     await raw.fill(broken);
-    await fix.waitFor();
+    await preview.waitFor();
     const line =
       broken.split("\n").findIndex((text) => text.includes("absent")) + 1;
     await issue
-      .getByRole("button", { name: `Line ${line}`, exact: true })
+      .getByRole("button", { name: new RegExp("YAML line " + line + ",") })
       .press("Enter");
     assert.equal(
       await raw.locator(".cm-lintRange-error").first().innerText(),
@@ -1313,15 +1331,14 @@ try {
       await raw.evaluate((node) => node.ownerDocument.activeElement === node),
       true,
     );
-    await fix.press("Enter");
-    await app.locator(".yaml-editor-header").getByText("Lint clean").waitFor();
+    await applyFix();
+    await issue.waitFor({ state: "hidden" });
     assert.equal(
       await raw.evaluate((node) => node.ownerDocument.activeElement === node),
       true,
     );
     await raw.press("ControlOrMeta+z");
-    await fix.waitFor();
-    await fix.press("Enter");
+    await applyFix();
     const writes = () =>
       page.evaluate(() =>
         window.requests
@@ -1342,7 +1359,7 @@ try {
     await page.evaluate(() => window.confirmFileSave());
     await yaml.click();
     await raw.fill(broken.replace("edited #", "second edit #"));
-    await fix.press("Enter");
+    await applyFix();
     await diff.click();
     await save.click();
     await app
@@ -1415,13 +1432,20 @@ try {
     await discard.evaluate((node) => node === node.ownerDocument.activeElement),
     true,
   );
-  await app.getByText("STEP_UNRECOGNIZED").waitFor();
-  await app.getByRole("button", { name: /^YAML line / }).press("Enter");
+  await expandDiagnostics();
+  await diagnostics
+    .getByRole("button", { name: /STEP_UNRECOGNIZED.*YAML line/ })
+    .press("Enter");
   const sourceAnchor = app
     .getByLabel("Workflow YAML")
     .locator(".source-anchor");
-  assert.match(await sourceAnchor.innerText(), /- name: Check formatting/);
-  assert.ok((await sourceAnchor.locator(".hljs-attr").count()) > 0);
+  assert.match(
+    await sourceAnchor.locator("xpath=..").innerText(),
+    /- name: Check formatting/,
+  );
+  assert.ok(
+    (await sourceAnchor.locator("xpath=..").locator(".hljs-attr").count()) > 0,
+  );
   assert.equal(
     await sourceAnchor.evaluate(
       (node) => node === node.ownerDocument.activeElement,

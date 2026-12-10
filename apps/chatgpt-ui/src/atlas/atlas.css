@@ -458,6 +458,9 @@
 .atlas-diagnostic[data-severity="error"] .atlas-diagnostic-severity {
   color: light-dark(#9b3c31, #efad9e);
 }
+.atlas-diagnostic[data-severity="info"] .atlas-diagnostic-severity {
+  color: light-dark(#1e40af, #93c5fd);
+}
 .atlas-diagnostic-actions .diagnostic-repair:not([hidden]) {
   flex-basis: 100%;
 }

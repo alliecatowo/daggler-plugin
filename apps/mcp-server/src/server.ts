@@ -212,7 +212,7 @@ export function createMcpServer({
     {
       title: "Validate workflow YAML",
       description:
-        "Inspect GitHub Actions workflow YAML provided in the request and return its graph and static diagnostics.",
+        "Inspect GitHub Actions workflow YAML and return its graph, static errors, policy warnings, and action advisories.",
       inputSchema: z.object({
         source: z
           .string()
@@ -224,12 +224,13 @@ export function createMcpServer({
     },
     async ({ source }) => {
       const inspection = inspectWorkflow(source);
-      const diagnosticCount = inspection.diagnostics.length;
+      const counts = { error: 0, warning: 0, info: 0 };
+      for (const { severity } of inspection.diagnostics) counts[severity]++;
       return {
         content: [
           {
             type: "text",
-            text: `Static inspection result: ${inspection.kind}, ${diagnosticCount} diagnostic(s).`,
+            text: `Static inspection result: ${inspection.kind}. ${counts.error} errors, ${counts.warning} warnings, ${counts.info} informational findings.`,
           },
         ],
         structuredContent: inspection,
