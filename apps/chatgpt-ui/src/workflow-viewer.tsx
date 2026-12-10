@@ -17,13 +17,10 @@ import { RunApproval } from "./run-approval";
 import { useWorkflowHost } from "./use-workflow-host";
 import { WorkflowBlocks } from "./workflow-blocks";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
-import {
-  WorkflowDiagnostics,
-  WorkflowDiff,
-  WorkflowSource,
-} from "./workflow-diagnostics";
+import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { DraftDecision, WorkflowDocument } from "./workflow-document";
 import { WorkflowGraph } from "./workflow-graph";
+import { WorkflowSource } from "./workflow-source";
 
 type View = "graph" | "blocks" | "source" | "diff";
 type StepDirection = "up" | "down";

@@ -31,6 +31,8 @@ env:
           - os: macos-latest`,
   ),
 };
+const malformedSource =
+  "name: Malformed\0 workflow\r\non: push\r\njobs: [unterminated";
 
 const draftId = "83b6eb10-42da-4712-8be5-ff781abf1174";
 const draftBase = example.source.replace(
@@ -129,6 +131,7 @@ const hostHtml = `<!doctype html>
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
+  if (query.has("malformed")) fixture.source = ${JSON.stringify(malformedSource)};
   let fileText = fixture.source;
   let etag = "fixture-1";
   window.requests = [];
@@ -299,10 +302,13 @@ try {
   const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
   const diff = workspace.getByRole("button", { name: "Diff", exact: true });
   const source = app.getByLabel("Workflow YAML");
+  const yamlSource = source;
   await yaml.click();
-  assert.equal(await source.textContent(), example.source);
+  await yamlSource.locator(".hljs-attr").first().waitFor();
+  assert.equal(await yamlSource.locator("code").textContent(), example.source);
 
   await blocks.press("Enter");
+  await source.locator(".hljs-attr").first().waitFor();
   const outline = app.getByRole("table", { name: "YAML outline fields" });
   const outlinePane = app.getByRole("region", { name: "YAML outline" });
   const sourcePane = app.getByRole("region", { name: "YAML source" });
@@ -385,6 +391,18 @@ try {
 
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Open workspace" }).waitFor();
+
+  await page.goto(`${url}/?mode=fullscreen&malformed`);
+  await app.getByRole("button", { name: /^YAML line 3/ }).press("Enter");
+  const malformedAnchor = yamlSource.locator(".source-anchor");
+  assert.equal(await yamlSource.locator("code").textContent(), malformedSource);
+  assert.equal(await malformedAnchor.textContent(), "jobs: [unterminated");
+  assert.equal(
+    await malformedAnchor.evaluate(
+      (node) => node === node.ownerDocument.activeElement,
+    ),
+    true,
+  );
 
   await page.goto(`${url}/?mode=fullscreen`);
   await workspace.waitFor();
@@ -669,6 +687,7 @@ try {
     .getByLabel("Workflow YAML")
     .locator(".source-anchor");
   assert.match(await sourceAnchor.innerText(), /- name: Check formatting/);
+  assert.ok((await sourceAnchor.locator(".hljs-attr").count()) > 0);
   assert.equal(
     await sourceAnchor.evaluate(
       (node) => node === node.ownerDocument.activeElement,

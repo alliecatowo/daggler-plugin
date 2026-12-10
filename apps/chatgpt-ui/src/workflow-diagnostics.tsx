@@ -4,7 +4,7 @@ import {
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { WorkflowDocument } from "./workflow-document";
 
 export function WorkflowDiff({
@@ -33,43 +33,6 @@ export function WorkflowDiff({
           {"\n"}
         </span>
       ))}
-    </pre>
-  );
-}
-
-export function WorkflowSource({
-  source,
-  anchor,
-}: {
-  source: string;
-  anchor: { line: number } | null;
-}) {
-  const target = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!anchor) return;
-    target.current?.focus({ preventScroll: true });
-    target.current?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [anchor, source]);
-
-  const line = anchor ? anchor.line - 1 : -1;
-  const lines = anchor ? source.split("\n") : [];
-  return (
-    <pre className="source-view" tabIndex={0} aria-label="Workflow YAML">
-      <code>
-        {line < 0 || line >= lines.length ? (
-          source
-        ) : (
-          <>
-            {line > 0 ? lines.slice(0, line).join("\n") + "\n" : ""}
-            <span ref={target} className="source-anchor" tabIndex={-1}>
-              {lines[line]}
-            </span>
-            {line < lines.length - 1
-              ? "\n" + lines.slice(line + 1).join("\n")
-              : ""}
-          </>
-        )}
-      </code>
     </pre>
   );
 }

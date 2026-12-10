@@ -6,7 +6,7 @@ import {
   Edit,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { Fragment, useMemo, useRef, useState } from "react";
-import { WorkflowSource } from "./workflow-diagnostics";
+import { WorkflowSource } from "./workflow-source";
 import { ScalarFields, type CommitEdit } from "./workflow-scalar-fields";
 
 function visibleRows(
