@@ -17,6 +17,7 @@ import {
   repositorySchema,
   runDetailsSchema,
   runInput,
+  runListFiltersSchema,
   runListSchema,
 } from "@daggler/ci-contracts";
 
@@ -146,11 +147,9 @@ export function registerGitHubTools(
       title: "List GitHub Actions runs",
       description:
         "Show GitHub Actions runs for an accessible repository, optionally filtered by branch or status.",
-      inputSchema: repositoryInput.extend({
-        branch: z.string().trim().min(1).max(255).optional(),
-        status: z.enum(["failure", "in_progress", "completed"]).optional(),
-        page: githubId.max(50).default(1),
-      }),
+      inputSchema: repositoryInput
+        .extend(runListFiltersSchema.shape)
+        .extend({ page: githubId.max(50).default(1) }),
       outputSchema: runListSchema,
       annotations: readOnly,
       _meta: cardMetadata,
@@ -164,6 +163,7 @@ export function registerGitHubTools(
             kind: "github-runs",
             evidence: "github-actions",
             ...data,
+            filters: { branch: input.branch, status: input.status },
           },
         );
       }),

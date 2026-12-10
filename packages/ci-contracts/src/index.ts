@@ -62,6 +62,22 @@ export const liveLogSchema = z.object({
   stepNumber: githubId.nullable(),
 });
 
+export const runListFiltersSchema = z.object({
+  branch: z.string().trim().min(1).max(255).optional(),
+  status: z.enum(["failure", "in_progress", "completed"]).optional(),
+});
+
+const failedConclusions = new Set([
+  "failure",
+  "startup_failure",
+  "timed_out",
+  "action_required",
+]);
+
+export function hasFailureConclusion(conclusion: string | null) {
+  return conclusion !== null && failedConclusions.has(conclusion);
+}
+
 export const runListSchema = z.object({
   kind: z.literal("github-runs"),
   evidence: z.literal("github-actions"),
@@ -69,6 +85,7 @@ export const runListSchema = z.object({
   runs: z.array(liveRunSchema),
   total: z.number().int().nonnegative(),
   page: githubId,
+  filters: runListFiltersSchema.optional(),
 });
 
 export const runDetailsSchema = z.object({

@@ -1,3 +1,4 @@
+import type { WorkflowEditCommand } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   Branch,
@@ -19,7 +20,7 @@ type View = "graph" | "source" | "diff";
 type DocumentViewProps = {
   document: WorkflowDocument;
   theme: "dark" | "light";
-  onSelect: (jobId: string | null) => void;
+  shareSelection: (document: WorkflowDocument, jobId: string | null) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onSave: () => Promise<string>;
   refreshDraft: () => void;
@@ -28,7 +29,7 @@ type DocumentViewProps = {
 function WorkflowContent({
   document,
   theme,
-  onSelect,
+  shareSelection,
   onEdit,
   onSave,
   refreshDraft,
@@ -49,11 +50,14 @@ function WorkflowContent({
     .filter((edge) => edge.target === selectedJobId)
     .map((edge) => edge.source);
 
+  useEffect(() => {
+    shareSelection(document, selectedJob?.id ?? null);
+  }, [document, selectedJob?.id, shareSelection]);
+
   function select(id: string | null) {
     setSelectedJobId(id);
     setAddingJob(null);
     setEditingJob(false);
-    onSelect(id);
   }
 
   async function commit(command: WorkflowEditCommand) {
@@ -198,6 +202,11 @@ function WorkflowContent({
               selectedJobId={selectedJobId}
               theme={theme}
               onSelect={select}
+              onAddDependent={
+                editable
+                  ? (prerequisite) => setAddingJob({ prerequisite })
+                  : undefined
+              }
               onConnect={
                 editable
                   ? (need, jobId) =>
@@ -257,16 +266,6 @@ function WorkflowContent({
                         onClick={() => setEditingJob(!editingJob)}
                       >
                         Edit job
-                      </Button>
-                      <Button
-                        color="secondary"
-                        variant="ghost"
-                        size="sm"
-                        onClick={() =>
-                          setAddingJob({ prerequisite: selectedJob.id })
-                        }
-                      >
-                        Add dependent
                       </Button>
                     </div>
                   )}
@@ -359,8 +358,7 @@ export function WorkflowViewer() {
   const runAction = state.kind === "run-action" ? state.view : null;
 
   useEffect(() => {
-    if (!document || document.sourceKind === "provided")
-      shareSelection(null, null);
+    if (!document) shareSelection(null, null);
   }, [document, shareSelection]);
 
   return (
@@ -470,7 +468,7 @@ export function WorkflowViewer() {
           key={document.documentId}
           document={document}
           theme={theme}
-          onSelect={(jobId) => shareSelection(document, jobId)}
+          shareSelection={shareSelection}
           onEdit={(command) => editWorkflow(document, command)}
           onSave={() => saveHostFile(document)}
           refreshDraft={() =>
@@ -483,4 +481,3 @@ export function WorkflowViewer() {
     </main>
   );
 }
-import type { WorkflowEditCommand } from "@daggler/workflow";
