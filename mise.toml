@@ -45,6 +45,10 @@ description = "Run workspace tests"
 depends = ["build"]
 run = "pnpm -r test"
 
+[tasks.validate]
+description = "Validate workflow YAML from a local path or stdin"
+run = "node scripts/validate-workflow.mjs"
+
 [tasks.format]
 description = "Format tracked source and project files"
 run = "pnpm exec prettier --write ."
