@@ -88,10 +88,7 @@ const booleanFields = new Set([
   "required",
 ]);
 
-function workflowFieldType(
-  path: ScalarEdit["path"],
-  value: ScalarEdit["value"],
-) {
+function workflowFieldType(path: ScalarEdit["path"]) {
   const [root, , field, subfield] = path;
   if (
     root === "jobs" &&
@@ -116,10 +113,8 @@ function workflowFieldType(
   const key = fields.filter((part) => typeof part === "string").at(-1);
   if (!key) return undefined;
   if (stringFields.has(key)) return "String";
-  if (numberFields.has(key) || booleanFields.has(key)) {
-    if (typeof value === "string" && value.startsWith("${{")) return "String";
-    return numberFields.has(key) ? "Number" : "Boolean";
-  }
+  if (numberFields.has(key)) return "Number";
+  if (booleanFields.has(key)) return "Boolean";
 }
 
 export function ScalarFields({
@@ -137,8 +132,14 @@ export function ScalarFields({
 }) {
   const id = useId();
   const initial = scalar.value;
-  const fieldType = workflowFieldType(scalar.path, initial);
+  const fieldType = workflowFieldType(scalar.path);
   const isRunner = fieldType === "Runner";
+  const existingExpression =
+    typeof initial === "string" && initial.trimStart().startsWith("${{");
+  const canUseExpression =
+    fieldType === "Number" ||
+    (fieldType === "Boolean" &&
+      (scalar.path.at(-1) !== "required" || existingExpression));
   const [selectedKind, setKind] = useState<ScalarKind>(
     initial === null
       ? "Null"
@@ -149,24 +150,40 @@ export function ScalarFields({
           : "String",
   );
   const kind = isRunner ? "String" : (fieldType ?? selectedKind);
-  const [text, setText] = useState(initial === null ? "" : String(initial));
+  const [expressionMode, setExpressionMode] = useState(
+    canUseExpression && existingExpression,
+  );
+  const [expression, setExpression] = useState(
+    canUseExpression && existingExpression ? String(initial) : "",
+  );
+  const [text, setText] = useState(
+    initial === null || (canUseExpression && existingExpression)
+      ? ""
+      : String(initial),
+  );
   const [bool, setBool] = useState(initial === true);
   const [feedback, setFeedback] = useState<string>();
   const [pending, setPending] = useState(false);
   const number = text.trim() ? Number(text) : NaN;
-  const invalidNumber = kind === "Number" && !Number.isFinite(number);
+  const expressionValue = expression.trim();
+  const invalidExpression =
+    expressionMode &&
+    (!expressionValue.startsWith("${{") ||
+      !expressionValue.endsWith("}}") ||
+      !expressionValue.slice(3, -2).trim());
+  const invalidNumber =
+    !expressionMode && kind === "Number" && !Number.isFinite(number);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (stale || pending || invalidNumber) return;
-    const value =
-      kind === "String"
-        ? text
-        : kind === "Number"
-          ? number
-          : kind === "Boolean"
-            ? bool
-            : null;
+    if (stale || pending || invalidNumber || invalidExpression) return;
+    const literals = {
+      String: text,
+      Number: number,
+      Boolean: bool,
+      Null: null,
+    };
+    const value = expressionMode ? expressionValue : literals[kind];
     setPending(true);
     const failure = await commit({
       type: "yaml.setScalar",
@@ -197,7 +214,38 @@ export function ScalarFields({
             />
           </fieldset>
         )}
-        {kind === "Boolean" && (
+        {canUseExpression && (
+          <div>
+            <label htmlFor={`${id}-mode`}>Value mode</label>
+            <select
+              id={`${id}-mode`}
+              value={expressionMode ? "expression" : "literal"}
+              onChange={(event) =>
+                setExpressionMode(event.currentTarget.value === "expression")
+              }
+              disabled={pending || stale}
+            >
+              <option value="literal">Literal value</option>
+              <option value="expression">Expression</option>
+            </select>
+          </div>
+        )}
+        {expressionMode && (
+          <div>
+            <label htmlFor={`${id}-expression`}>Expression</label>
+            <Input
+              id={`${id}-expression`}
+              placeholder={"${{ … }}"}
+              maxLength={16_384}
+              value={expression}
+              onChange={(event) => setExpression(event.target.value)}
+              disabled={pending || stale}
+              aria-invalid={Boolean(expression && invalidExpression)}
+              required
+            />
+          </div>
+        )}
+        {!expressionMode && kind === "Boolean" && (
           <Checkbox
             label="Value"
             checked={bool}
@@ -205,7 +253,7 @@ export function ScalarFields({
             disabled={pending || stale}
           />
         )}
-        {(kind === "String" || kind === "Number") && (
+        {!expressionMode && (kind === "String" || kind === "Number") && (
           <div>
             <label htmlFor={`${id}-value`}>
               {isRunner ? "Runner" : "Value"}
@@ -266,7 +314,7 @@ export function ScalarFields({
           type="submit"
           color="primary"
           size="sm"
-          disabled={stale || pending || invalidNumber}
+          disabled={stale || pending || invalidNumber || invalidExpression}
         >
           Apply to draft
         </Button>

@@ -1160,6 +1160,40 @@ try {
   await runnerEditor.waitFor({ state: "detached" });
   assert.match(await editorText(), /runs-on: ubuntu-22\.04/);
 
+  await editableYaml.fill(
+    example.source.replace(
+      "  build:\n",
+      "  build:\n    continue-on-error: false\n    timeout-minutes: 10\n",
+    ),
+  );
+  for (const [key, expression] of [
+    ["continue-on-error", "${{ vars.EXPERIMENTAL == 'true' }}"],
+    ["timeout-minutes", "${{ fromJSON(vars.JOB_TIMEOUT) }}"],
+  ]) {
+    await editValue(key).click();
+    const expressionForm = outline.getByRole("form", { name: `Edit ${key}` });
+    const mode = expressionForm.getByLabel("Value mode");
+    await mode.selectOption("expression");
+    const apply = expressionForm.getByRole("button", {
+      name: "Apply to draft",
+    });
+    assert.ok(await apply.isDisabled());
+    await expressionForm
+      .getByLabel("Expression", { exact: true })
+      .fill(expression);
+    await apply.click();
+    await expressionForm.waitFor({ state: "detached" });
+    await editValue(key).click();
+    assert.equal(await mode.inputValue(), "expression");
+    assert.equal(
+      await expressionForm
+        .getByLabel("Expression", { exact: true })
+        .inputValue(),
+      expression,
+    );
+    await expressionForm.getByRole("button", { name: "Cancel" }).click();
+  }
+
   await page.goto(`${url}/?mode=fullscreen&file&crlf`);
   await app.getByRole("heading", { name: "ci.yml" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
@@ -1393,6 +1427,29 @@ try {
   await stringEditor.waitFor({ state: "detached" });
   assert.equal(
     await sourcePane.getByLabel("Workflow YAML").textContent(),
+    scalarDraftSource,
+  );
+  await app.locator("body").evaluate((body) => {
+    const sandbox = body.ownerDocument.defaultView;
+    Object.defineProperty(sandbox.navigator, "clipboard", {
+      value: {
+        writeText: async (text) => {
+          sandbox.copiedYaml = text;
+        },
+      },
+    });
+  });
+  await sourcePane.getByLabel("YAML file actions").click();
+  assert.equal(
+    await sourcePane.getByRole("button", { name: "Download YAML" }).count(),
+    0,
+  );
+  await sourcePane.getByRole("button", { name: "Copy YAML" }).click();
+  await app.getByText("Copied YAML.", { exact: true }).waitFor();
+  assert.equal(
+    await app
+      .locator("body")
+      .evaluate((body) => body.ownerDocument.defaultView.copiedYaml),
     scalarDraftSource,
   );
   const scalarCalls = await githubToolCalls();

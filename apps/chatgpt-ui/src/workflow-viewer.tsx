@@ -209,6 +209,10 @@ function WorkflowContent({
   const snapshot =
     isRepositorySnapshot(document) || Boolean(document.localOrigin?.ref);
   const yamlEditable = document.sourceKind !== "draft" && !snapshot;
+  const canCopyYaml =
+    document.newFile ||
+    document.sourceKind === "draft" ||
+    (!document.hostFile && Boolean(document.diff));
   const editable =
     kind === "workflow" &&
     !snapshot &&
@@ -734,7 +738,7 @@ function WorkflowContent({
         onEdit={editable ? onEdit : undefined}
         onSourceLine={(line) => setAnchor({ line })}
         actions={
-          onExport || document.newFile ? (
+          onExport || canCopyYaml ? (
             <details className="yaml-file-actions">
               <summary aria-label="YAML file actions" title="YAML file actions">
                 <DotsVertical aria-hidden="true" />
