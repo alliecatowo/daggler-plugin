@@ -12,6 +12,7 @@ import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { InlineCard } from "./inline-card";
 import { useWorkflowHost } from "./use-workflow-host";
+import { WorkflowSource } from "./workflow-source";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import type { WorkflowDocument } from "./workflow-document";
@@ -167,11 +168,7 @@ function WorkflowContent({
           {feedback}
         </p>
       )}
-      {view === "source" && (
-        <pre className="source-view" tabIndex={0} aria-label="Workflow YAML">
-          <code>{document.source}</code>
-        </pre>
-      )}
+      {view === "source" && <WorkflowSource source={document.source} />}
       {view === "diff" &&
         (document.diff ? (
           <WorkflowDiff diff={document.diff} />

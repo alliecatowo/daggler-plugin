@@ -165,12 +165,12 @@ try {
   );
   assert.equal(displayMode, "fullscreen");
   await workspace.getByRole("button", { name: "YAML" }).click();
-  await app
-    .getByLabel("Workflow YAML")
-    .getByText("name: Pull request checks", {
-      exact: false,
-    })
-    .waitFor();
+  const yamlSource = app.getByLabel("Workflow YAML");
+  await yamlSource.locator(".hljs-attr").first().waitFor();
+  assert.equal(
+    await yamlSource.locator("code").textContent(),
+    WORKFLOW_EXAMPLE,
+  );
 
   await page.evaluate(() => window.setDisplayMode("inline"));
   await card.getByRole("button", { name: "Open workspace" }).waitFor();
