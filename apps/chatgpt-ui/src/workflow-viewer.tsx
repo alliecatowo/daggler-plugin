@@ -178,7 +178,8 @@ function WorkflowContent({
   const selectedJob = jobs.find(({ id }) => id === selectedJobId);
   const runnableSteps =
     selectedJob?.steps.filter(({ kind }) => kind !== "unknown").length ?? 0;
-  const snapshot = isRepositorySnapshot(document);
+  const snapshot =
+    isRepositorySnapshot(document) || Boolean(document.localOrigin?.ref);
   const yamlEditable = document.sourceKind !== "draft" && !snapshot;
   const editable =
     kind === "workflow" &&
@@ -1453,7 +1454,7 @@ export function WorkflowViewer() {
             environment?.transport === "stdio" &&
             environment.localRun && (
               <LocalWorkspaceSelectors
-                key={document?.documentId}
+                key={document?.documentId ?? "workspace"}
                 document={document ?? undefined}
                 readTool={callWorkflowTool}
                 openTool={openGitHubTool}

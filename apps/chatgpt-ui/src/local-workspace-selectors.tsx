@@ -49,12 +49,14 @@ export function LocalWorkspaceSelectors({
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>
-        Local
+        {document ? "Local" : "Open workflow"}
         {origin?.ref
           ? " · " + origin.ref.replace(/^refs\/(heads|remotes)\//, "")
           : origin?.branch
             ? " · " + origin.branch
-            : " checkout"}{" "}
+            : document
+              ? " checkout"
+              : ""}{" "}
         <span aria-hidden="true">⌄</span>
       </summary>
       {open && (

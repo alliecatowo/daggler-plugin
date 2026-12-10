@@ -1,3 +1,4 @@
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { OpenAIResources } from "@openai/mcp-extensions/app";
 import { createWorkflowDiff, inspectWorkflow } from "@daggler/workflow";
 import {
@@ -36,6 +37,31 @@ export async function readFileVersion(
     writable: file.openaiMetadata?.writable === true,
   };
 }
+export function pairedFileVersion(
+  result: CallToolResult,
+  path: string,
+): FileVersion | undefined {
+  if (
+    result.isError ||
+    result.structuredContent?.path !== path ||
+    !/^\.github\/workflows\/[a-zA-Z0-9_.-]+\.ya?ml$/.test(path)
+  )
+    return;
+  const info = result._meta?.fileVersion;
+  const source = result._meta?.source;
+  if (
+    !info ||
+    typeof info !== "object" ||
+    !("etag" in info) ||
+    typeof info.etag !== "string" ||
+    !info.etag ||
+    typeof source !== "string" ||
+    new TextEncoder().encode(source).byteLength > maxWorkflowBytes
+  )
+    return;
+  return { source, uri: "paired:" + path, etag: info.etag, writable: true };
+}
+
 export function writableFile(version: FileVersion) {
   return version.writable && version.etag
     ? { uri: version.uri, etag: version.etag }

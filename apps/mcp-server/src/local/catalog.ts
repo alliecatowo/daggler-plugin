@@ -1,17 +1,18 @@
 import { execFile } from "node:child_process";
-import { lstat, readdir, realpath } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
-import { workflowBytes } from "./tools.ts";
+import {
+  createLocalWorkflowFiles,
+  localWorkflowEtag,
+  localWorkflowPath,
+} from "./files.ts";
 
 const exec = promisify(execFile);
-const pathSchema = z
-  .string()
-  .regex(/^\.github\/workflows\/[A-Za-z0-9_.-]+\.ya?ml$/);
 const refSchema = z
   .string()
   .regex(/^refs\/(?:heads|remotes\/origin)\/[A-Za-z0-9_./-]+$/)
@@ -36,6 +37,7 @@ const unavailable = () => ({
 });
 
 export function registerLocalCatalog(server: McpServer, workspace: string) {
+  const files = createLocalWorkflowFiles(workspace);
   async function catalog(ref?: string) {
     if (!isAbsolute(workspace)) throw new Error();
     const root = await realpath(workspace);
@@ -101,7 +103,9 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
       branch: branch || null,
       branches,
       revision,
-      paths: paths.filter((path) => pathSchema.safeParse(path).success).sort(),
+      paths: paths
+        .filter((path) => localWorkflowPath.safeParse(path).success)
+        .sort(),
     };
   }
   server.registerTool(
@@ -129,19 +133,19 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     {
       ...options,
       title: "Open workflow from paired checkout",
-      inputSchema: { ref: refSchema.optional(), path: pathSchema },
+      description:
+        "When the user asks to open a workflow path in Daggler, open that exact YAML file under .github/workflows in the user-approved paired workspace. Omit ref to open the live working file, or provide a Git ref to inspect a read-only snapshot.",
+      _meta: { ui: { ...options._meta.ui, visibility: ["app", "model"] } },
+      inputSchema: { ref: refSchema.optional(), path: localWorkflowPath },
     },
     async ({ ref, path }) => {
       try {
-        const { root, git, revision, paths, branch } = await catalog(ref);
+        const { git, revision, paths, branch } = await catalog(ref);
         if (!paths.includes(path)) throw new Error();
-        if (!ref && !(await lstat(join(root, path))).isFile())
-          throw new Error();
-        const source = ref
-          ? await git("cat-file", "blob", revision + ":" + path)
-          : new TextDecoder("utf-8", { fatal: true }).decode(
-              await workflowBytes(root, path),
-            );
+        const snapshot = ref ? undefined : await files.read(path);
+        const source =
+          snapshot?.source ??
+          (await git("cat-file", "blob", revision + ":" + path));
         if (Buffer.byteLength(source) > MAX_WORKFLOW_SOURCE_LENGTH)
           throw new Error();
         return {
@@ -151,7 +155,66 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
             path,
             localOrigin: { ref: ref ?? null, branch, revision },
           },
-          _meta: { source, ...(!ref && { filePath: join(root, path) }) },
+          _meta: {
+            source,
+            ...(snapshot && {
+              filePath: snapshot.file,
+              fileVersion: snapshot.fileVersion,
+            }),
+          },
+        };
+      } catch {
+        return unavailable();
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "read_local_workflow",
+    {
+      ...options,
+      title: "Read the current paired workflow",
+      inputSchema: z.strictObject({ path: localWorkflowPath }),
+    },
+    async ({ path }) => {
+      try {
+        const { source, fileVersion } = await files.read(path);
+        return {
+          content: [],
+          structuredContent: { path },
+          _meta: { source, fileVersion },
+        };
+      } catch {
+        return unavailable();
+      }
+    },
+  );
+
+  registerAppTool(
+    server,
+    "save_local_workflow",
+    {
+      ...options,
+      title: "Save the paired workflow at its reviewed file version",
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+      },
+      inputSchema: z.strictObject({
+        path: localWorkflowPath,
+        ifMatch: localWorkflowEtag,
+        source: z.string().max(MAX_WORKFLOW_SOURCE_LENGTH),
+      }),
+    },
+    async ({ path, ifMatch, source }) => {
+      try {
+        const { outcome, snapshot } = await files.save(path, ifMatch, source);
+        return {
+          content: [],
+          structuredContent: { outcome, path },
+          _meta: { source: snapshot.source, fileVersion: snapshot.fileVersion },
         };
       } catch {
         return unavailable();

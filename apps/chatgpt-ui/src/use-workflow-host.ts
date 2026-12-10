@@ -50,6 +50,8 @@ import {
 } from "./workflow-document";
 
 import {
+  type FileVersion,
+  pairedFileVersion,
   readFileVersion,
   receiveFileVersion,
   writableFile,
@@ -162,6 +164,14 @@ function toolView(
           dispatch: result._meta?.dispatch,
         },
   );
+  if (
+    document?.localOrigin &&
+    document.localOrigin.ref === null &&
+    document.path
+  ) {
+    const version = pairedFileVersion(result, document.path);
+    if (version) document.hostFile = writableFile(version);
+  }
   return document
     ? {
         kind: "ready",
@@ -196,6 +206,7 @@ export function useWorkflowHost() {
   const previouslySharedSelection = useRef(false);
   const history = useRef<ViewerState[]>([]);
   const editInFlight = useRef(false);
+  const fileWrites = useRef(0);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [displayMode, setDisplayMode] =
     useState<McpUiHostContext["displayMode"]>();
@@ -559,19 +570,6 @@ export function useWorkflowHost() {
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;
-      if (
-        name === "open_local_workflow" &&
-        !args.ref &&
-        typeof result._meta?.filePath === "string" &&
-        host.extensions.files
-      ) {
-        try {
-          await host.extensions.files.open(result._meta.filePath);
-        } catch {
-          /* The source can also open inside this workspace. */
-        }
-        if (id !== requestId.current) return;
-      }
       if (result._meta?.privateDraftsAvailable === true)
         setPrivateDraftsAvailable(true);
       let next = toolView(result, retry);
@@ -911,15 +909,23 @@ export function useWorkflowHost() {
             },
           };
         });
-      if (host.extensions.files && typeof result._meta?.filePath === "string") {
-        try {
-          await host.extensions.files.open(result._meta.filePath);
-        } catch {
-          return (
-            "Created " + doc.path + ". Open it from the workspace to edit."
-          );
-        }
-      }
+      const reopened = await host.app
+        .callServerTool({
+          name: "read_local_workflow",
+          arguments: { path: doc.path },
+        })
+        .catch(() => undefined);
+      const version = reopened && pairedFileVersion(reopened, doc.path);
+      if (version && id === requestId.current)
+        setState((current) =>
+          current.kind === "ready" &&
+          current.document.documentId === doc.documentId
+            ? {
+                kind: "ready",
+                document: receiveFileVersion(current.document, version),
+              }
+            : current,
+        );
       return "Created " + doc.path + ".";
     } catch {
       return "The workspace did not confirm creation. Check the file before retrying.";
@@ -929,46 +935,68 @@ export function useWorkflowHost() {
   }
 
   async function saveHostFile(document: WorkflowDocument) {
-    const resources = activeHost.current?.extensions.resources;
+    const host = activeHost.current;
     const file = document.hostFile;
-    if (!resources || !file || !document.diff)
-      return "There are no host file changes to save.";
+    if (!host || !file || !document.diff)
+      return "There are no file changes to save.";
+    if (document.externalFile)
+      return "Review the external change before saving.";
+    const paired = file.uri.startsWith("paired:");
+    const resources = host.extensions.resources;
+    if (!paired && !resources) return "This host cannot write the file.";
     if (editInFlight.current) return "An edit is already in progress.";
     const id = requestId.current;
     editInFlight.current = true;
+    ++fileWrites.current;
     try {
-      const result = await resources.write(file.uri, {
-        ifMatch: file.etag,
-        text: document.source,
-      });
-      if (result.outcome === "conflict") {
-        try {
-          const latest = await readFileVersion(resources, file.uri);
-          if (id === requestId.current)
-            setState((current) =>
-              current.kind === "ready" &&
-              current.document.documentId === document.documentId
-                ? {
-                    kind: "ready",
-                    document: receiveFileVersion(current.document, latest),
-                  }
-                : current,
-            );
-        } catch {
-          /* Keep the open buffer if the host cannot reread the file. */
-        }
-        return "This file changed outside Daggler. Review the latest file before saving.";
+      let latest: FileVersion | undefined;
+      let savedEtag: string | undefined;
+      if (paired && document.path) {
+        const result = await host.app.callServerTool({
+          name: "save_local_workflow",
+          arguments: {
+            path: document.path,
+            ifMatch: file.etag,
+            source: document.source,
+          },
+        });
+        const version = pairedFileVersion(result, document.path);
+        if (result.structuredContent?.outcome === "conflict") latest = version;
+        if (
+          result.structuredContent?.outcome === "saved" &&
+          version?.source === document.source
+        )
+          savedEtag = version.etag;
+        if (!savedEtag && !latest)
+          return (
+            result.content.find((entry) => entry.type === "text")?.text ??
+            "Daggler could not confirm the save."
+          );
+      } else if (resources) {
+        const result = await resources.write(file.uri, {
+          ifMatch: file.etag,
+          text: document.source,
+        });
+        if (result.outcome === "conflict")
+          latest = await readFileVersion(resources, file.uri).catch(
+            () => undefined,
+          );
+        else if (result.outcome === "too-large")
+          return "The file exceeds the host’s save limit.";
+        else savedEtag = result.etag;
       }
-      if (result.outcome === "too-large")
-        return "The file exceeds the host’s save limit.";
-      if (id === requestId.current)
+      if (id === requestId.current && (latest || savedEtag)) {
         setState((current) => {
           if (
             current.kind !== "ready" ||
             current.document.documentId !== document.documentId
-          ) {
+          )
             return current;
-          }
+          if (latest)
+            return {
+              kind: "ready",
+              document: receiveFileVersion(current.document, latest),
+            };
           return {
             kind: "ready",
             document: {
@@ -981,13 +1009,18 @@ export function useWorkflowHost() {
                 current.document.source,
                 document.path ?? undefined,
               ),
-              hostFile: { uri: file.uri, etag: result.etag },
+              hostFile: { uri: file.uri, etag: savedEtag! },
             },
           };
         });
-      return "Saved through the host.";
+      }
+      return savedEtag
+        ? paired
+          ? "Saved to the local checkout."
+          : "Saved through the host."
+        : "This file changed outside Daggler. Review the latest file before saving.";
     } catch {
-      return "The host did not confirm the save. Reopen the file to verify its contents.";
+      return "The save could not be confirmed. Reopen the file to verify its contents.";
     } finally {
       editInFlight.current = false;
     }
@@ -1029,7 +1062,7 @@ export function useWorkflowHost() {
               text:
                 document.sourceKind === "draft"
                   ? `Daggler private draft ${document.documentId} at revision ${document.revision}. Selected job ID: ${job.id}.`
-                  : `Daggler selection in the static example workflow: job "${job.id}" (${job.name}).`,
+                  : `Daggler selection in ${document.path ?? "the opened workflow"}: job "${job.id}" (${job.name}).`,
             },
           ]
         : [];
@@ -1044,6 +1077,57 @@ export function useWorkflowHost() {
     if (!host) throw new Error("Open this workflow in the connected host.");
     return host.app.callServerTool({ name, arguments: args });
   }, []);
+  const currentFile = state.kind === "ready" ? state.document : undefined;
+  const pairedPath = currentFile?.hostFile?.uri.startsWith("paired:")
+    ? currentFile.path
+    : null;
+  const pairedId = pairedPath ? currentFile?.documentId : undefined;
+  useEffect(() => {
+    if (!pairedPath || !pairedId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (
+        !editInFlight.current &&
+        window.document.visibilityState !== "hidden"
+      ) {
+        try {
+          const previousWrite = fileWrites.current;
+          const result = await callWorkflowTool("read_local_workflow", {
+            path: pairedPath!,
+          });
+          if (!active) return;
+          const version = pairedFileVersion(result, pairedPath!);
+          if (
+            version &&
+            !editInFlight.current &&
+            previousWrite === fileWrites.current
+          )
+            setState((current) => {
+              if (
+                current.kind !== "ready" ||
+                current.document.documentId !== pairedId ||
+                current.document.hostFile?.etag === version.etag ||
+                current.document.externalFile?.etag === version.etag
+              )
+                return current;
+              return {
+                kind: "ready",
+                document: receiveFileVersion(current.document, version),
+              };
+            });
+        } catch {
+          /* Preserve the editor buffer when the checkout cannot be read. */
+        }
+      }
+      if (active) timer = setTimeout(refresh, 1500);
+    }
+    timer = setTimeout(refresh, 1500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [pairedPath, pairedId, callWorkflowTool]);
   return {
     state,
     environment,
@@ -1057,7 +1141,10 @@ export function useWorkflowHost() {
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,
     askChatGPT: canAsk ? askChatGPT : undefined,
-    openLocalFile: embedded ? undefined : openLocalFile,
+    openLocalFile:
+      !embedded || environment?.transport === "stdio"
+        ? openLocalFile
+        : undefined,
     createWorkflow,
     privateDraftsAvailable,
     openWorkspaceHome,

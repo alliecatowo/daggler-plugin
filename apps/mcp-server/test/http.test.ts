@@ -38,10 +38,12 @@ test("MCP opens the workspace and exposes file handling and static validation", 
     (tool) => tool.name === "open_daggler_workspace",
   );
   assert(workspace);
+  assert.equal(workspace.title, "Open Daggler");
   assert(!tools.some((tool) => tool.name === "open_example_workflow"));
   assert.equal(workspace.annotations?.readOnlyHint, true);
   assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
   assert.deepEqual(workspace._meta?.["openai/ui"], {
+    preferredModelDisplayMode: "fullscreen",
     entrypoints: [
       { type: "global", quickAction: newWorkflowShortcut },
       { type: "thread" },

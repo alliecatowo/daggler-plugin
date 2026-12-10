@@ -35,12 +35,27 @@ test("the sidebar shortcut and native form both create reviewable local drafts",
   });
   const tools = await client.listTools();
   const home = tools.tools.find((t) => t.name === "open_daggler_workspace");
+  assert.equal(home?.title, "Open Daggler");
   const metadata = home?._meta?.["openai/ui"] as {
-    entrypoints: { type: string; quickAction?: { target: { name: string } } }[];
+    preferredModelDisplayMode?: string;
+    entrypoints: {
+      type: string;
+      quickAction?: { title: string; target: { name: string } };
+    }[];
   };
-  const name = metadata.entrypoints.find((v) => v.type === "global")
-    ?.quickAction?.target.name;
+  assert.equal(metadata.preferredModelDisplayMode, "fullscreen");
+  assert.deepEqual(
+    metadata.entrypoints.map(({ type }) => type),
+    ["global", "thread"],
+  );
+  const action = metadata.entrypoints.find(
+    ({ type }) => type === "global",
+  )?.quickAction;
+  assert.equal(action?.title, "New workflow");
+  const name = action?.target.name;
   assert.equal(name, "open_workflow_builder");
+  const workspace = await client.callTool({ name: "open_daggler_workspace" });
+  assert.equal(workspace.structuredContent?.kind, "workspace-home");
   const open = await client.callTool({ name, arguments: {} });
   assert.equal(
     (open._meta?.workflowDocument as { view: string }).view,

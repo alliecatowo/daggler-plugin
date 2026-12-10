@@ -143,6 +143,7 @@ export function createMcpServer({
       _meta: {
         ui: { resourceUri: WORKFLOW_RESOURCE_URI },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
+          preferredModelDisplayMode: "fullscreen",
           entrypoints: [
             { type: "global", quickAction: newWorkflowShortcut },
             { type: "thread" },
