@@ -4,7 +4,7 @@ pnpm = "12.18.0"
 
 [tasks.bootstrap]
 description = "Install toolchain and locked dependencies, then build the plugin"
-run = ["mise install", "pnpm install --frozen-lockfile", "mise run build"]
+run = ["mise install node pnpm", "pnpm install --frozen-lockfile", "mise run build"]
 
 [tasks.install]
 description = "Install workspace dependencies from the lockfile"
