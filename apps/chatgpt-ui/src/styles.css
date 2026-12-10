@@ -1345,6 +1345,17 @@ body {
   border-radius: 24px;
   padding: 5px 10px;
 }
+.graph-canvas-tools {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+}
+.graph-job-picker {
+  appearance: auto;
+  max-inline-size: min(56vw, 16rem);
+  min-block-size: 32px;
+  color: var(--color-text);
+}
 .job-tile {
   border-radius: 15px;
   padding: 12px;

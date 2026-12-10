@@ -358,7 +358,7 @@ type WorkflowGraphProps = {
   selectedJobId: string | null;
   pendingJob?: { prerequisite?: string };
   theme: "dark" | "light";
-  onSelect: (id: string | null) => void;
+  onSelect: (id: string | null, picker?: HTMLSelectElement) => void;
   onConnect?: (from: string, to: string) => void;
   onDisconnect?: (from: string, to: string) => Promise<boolean>;
   onAddDependent?: (id: string) => void;
@@ -706,11 +706,36 @@ export function WorkflowGraph({
           proOptions={{ hideAttribution: true }}
         >
           <Background gap={12} size={0.8} color="var(--atlas-dot)" />
-          <Panel position="top-left" className="graph-label">
-            <Branch aria-hidden="true" />{" "}
-            {exactExecution
-              ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
-              : "Dependencies"}
+          <Panel position="top-left" className="graph-canvas-tools">
+            {(!vertical || inspection.jobs.length < 2 || exactExecution) && (
+              <div className="graph-label">
+                <Branch aria-hidden="true" />
+                {exactExecution
+                  ? `Run ${exactExecution.run.id} · Attempt ${exactExecution.run.attempt}`
+                  : "Dependencies"}
+              </div>
+            )}
+            {vertical && inspection.jobs.length > 1 && (
+              <select
+                className="graph-label graph-job-picker"
+                aria-label="Inspect a graph job"
+                value={selectedJobId ?? ""}
+                onChange={(event) => {
+                  setSelectedEdgeId(null);
+                  onSelect(
+                    event.currentTarget.value || null,
+                    event.currentTarget,
+                  );
+                }}
+              >
+                <option value="">Choose job</option>
+                {inspection.jobs.map(({ id, name }) => (
+                  <option key={id} value={id}>
+                    {name === id ? name : `${name} (${id})`}
+                  </option>
+                ))}
+              </select>
+            )}
           </Panel>
           {exactExecution && onReviewExecution && (
             <Panel position="top-right" className="graph-run-actions">
