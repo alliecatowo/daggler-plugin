@@ -50,6 +50,15 @@ const stepSchema = z.discriminatedUnion("type", [
   }),
 ]);
 
+const yamlScalarEdit = z.strictObject({
+  type: z.literal("yaml.setScalar"),
+  path: z
+    .array(z.union([z.string().min(1).max(1024), stepIndex]))
+    .min(1)
+    .max(32),
+  value: z.union([z.string().max(16_384), z.number(), z.boolean(), z.null()]),
+});
+
 export const workflowStepConversionSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("run"), run: runCommand }),
   z.strictObject({
@@ -63,6 +72,7 @@ export const workflowStepConversionSchema = z.discriminatedUnion("type", [
 ]);
 
 export const workflowEditCommandSchema = z.discriminatedUnion("type", [
+  yamlScalarEdit,
   z.strictObject({
     type: z.literal("job.add"),
     jobId,
@@ -414,6 +424,64 @@ function replaceDependency(
   return replace(changed, separator.offset + 1, separator.offset + 1, " []");
 }
 
+function replaceYamlScalar(
+  source: string,
+  root: unknown,
+  { path, value }: z.infer<typeof yamlScalarEdit>,
+) {
+  let current = root;
+  for (const segment of path) {
+    if (!isNode(current)) return unsupported();
+    requireDirect(current);
+    if (typeof segment === "number" && isSeq(current)) {
+      current = current.items[segment];
+    } else if (
+      typeof segment === "string" &&
+      isMap(current) &&
+      segment !== "<<"
+    ) {
+      const pair = current.items.find(
+        ({ key }) => isScalar(key) && key.value === segment,
+      );
+      if (pair && isScalar(pair.key)) {
+        requireDirect(pair.key);
+        if (pair.key.type !== "PLAIN") return unsupported();
+      }
+      current = pair?.value;
+    } else {
+      return unsupported();
+    }
+    if (current === undefined) {
+      throw new EditRejected(
+        "TARGET_NOT_FOUND",
+        "The selected YAML field does not exist.",
+      );
+    }
+  }
+  if (!isScalar(current)) return unsupported();
+  requireDirect(current);
+  const [start, end] = range(current);
+  if (
+    current.srcToken?.type === "block-scalar" ||
+    source.slice(start, end).includes("\n")
+  )
+    return unsupported();
+  if (Object.is(current.value, value)) return source;
+
+  // A one-item flow sequence encodes scalar text safely for either collection style.
+  const replacement = stringify([value], {
+    collectionStyle: "flow",
+    flowCollectionPadding: false,
+    lineWidth: 0,
+    blockQuote: false,
+    defaultStringType: current.type,
+  }).slice(1, -2);
+  const before =
+    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
+  const after = start === end && source[end] === "#" ? " " : "";
+  return replace(source, start, end, before + replacement + after);
+}
+
 function applyCommand(source: string, command: WorkflowEditCommand) {
   const document = parseDocument(source, {
     keepSourceTokens: true,
@@ -421,6 +489,8 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
     schema: "core",
   });
   const root = document.contents;
+  if (command.type === "yaml.setScalar")
+    return replaceYamlScalar(source, root, command);
   const jobs = document.get("jobs", true);
   if (!isMap(root) || !isMap(jobs)) return unsupported();
   requireDirect(root);

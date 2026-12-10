@@ -19,6 +19,7 @@ import type {
 import type { Request, Response } from "express";
 import { z } from "zod";
 import type { SandboxRunPolicy } from "../run-actions/policy.ts";
+import type { SandboxPublishPolicy } from "@daggler/ci-contracts";
 import type { GitHubOAuth } from "./github-oauth.ts";
 import {
   AuthStore,
@@ -32,6 +33,7 @@ import {
 
 export const DAGGLER_CI_READ_SCOPE = "ci:read";
 export const DAGGLER_CI_RUN_SCOPE = "ci:run";
+export const DAGGLER_CI_PUBLISH_SCOPE = "ci:publish";
 const accessLifetime = 30 * 60;
 const connectionLifetime = 30 * 24 * 60 * 60;
 const pendingLifetime = 10 * 60;
@@ -70,6 +72,7 @@ button + button { margin-left: .5rem }
 <h1>Connect GitHub to Daggler</h1>
 ${scopes.includes(DAGGLER_CI_READ_SCOPE) ? "<p>Allow this connection to read workflows, runs, and job logs from repositories you can access through the Daggler GitHub App.</p>" : ""}
 ${scopes.includes(DAGGLER_CI_RUN_SCOPE) ? sandboxConsent : ""}
+${scopes.includes(DAGGLER_CI_PUBLISH_SCOPE) ? "<p>Allow Daggler to publish a separately approved private draft on a new branch in the configured disposable sandbox repository.</p>" : ""}
 <form method="post" action="/oauth/consent">
 <input name="state" type="hidden" value="${state}">
 <button name="action" value="connect" type="submit">Continue to GitHub</button>
@@ -90,6 +93,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   private readonly resource: URL;
   private readonly validRedirects: ReadonlySet<string>;
   private readonly sandboxPolicyFingerprint: string | undefined;
+  private readonly publishPolicyFingerprint: string | undefined;
   readonly scopesSupported: readonly string[];
 
   constructor(
@@ -99,6 +103,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     resource: URL,
     validRedirects: ReadonlySet<string>,
     sandboxRunAllowlist: readonly SandboxRunPolicy[],
+    publishPolicy?: SandboxPublishPolicy,
   ) {
     this.store = store;
     this.github = github;
@@ -108,9 +113,14 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     this.sandboxPolicyFingerprint = sandboxRunAllowlist.length
       ? digest(JSON.stringify(sandboxRunAllowlist))
       : undefined;
-    this.scopesSupported = this.sandboxPolicyFingerprint
-      ? [DAGGLER_CI_READ_SCOPE, DAGGLER_CI_RUN_SCOPE]
-      : [DAGGLER_CI_READ_SCOPE];
+    this.publishPolicyFingerprint = publishPolicy
+      ? digest(JSON.stringify(publishPolicy))
+      : undefined;
+    this.scopesSupported = [
+      DAGGLER_CI_READ_SCOPE,
+      ...(this.sandboxPolicyFingerprint ? [DAGGLER_CI_RUN_SCOPE] : []),
+      ...(this.publishPolicyFingerprint ? [DAGGLER_CI_PUBLISH_SCOPE] : []),
+    ];
   }
 
   readonly clientsStore = {
@@ -167,7 +177,10 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         scope === DAGGLER_CI_READ_SCOPE ||
         (scope === DAGGLER_CI_RUN_SCOPE &&
           this.sandboxPolicyFingerprint !== undefined &&
-          grant.sandboxPolicyFingerprint === this.sandboxPolicyFingerprint),
+          grant.sandboxPolicyFingerprint === this.sandboxPolicyFingerprint) ||
+        (scope === DAGGLER_CI_PUBLISH_SCOPE &&
+          this.publishPolicyFingerprint !== undefined &&
+          grant.publishPolicyFingerprint === this.publishPolicyFingerprint),
     );
   }
 
@@ -260,6 +273,9 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         scopes,
         sandboxPolicyFingerprint: scopes.includes(DAGGLER_CI_RUN_SCOPE)
           ? this.sandboxPolicyFingerprint
+          : undefined,
+        publishPolicyFingerprint: scopes.includes(DAGGLER_CI_PUBLISH_SCOPE)
+          ? this.publishPolicyFingerprint
           : undefined,
       },
       now() + pendingLifetime,
@@ -391,6 +407,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
             connectionId,
             scopes: pending.scopes,
             sandboxPolicyFingerprint: pending.sandboxPolicyFingerprint,
+            publishPolicyFingerprint: pending.publishPolicyFingerprint,
           },
           now() + 60,
         );
@@ -464,6 +481,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
           clientId: grant.clientId,
           connectionId: grant.connectionId,
           sandboxPolicyFingerprint: grant.sandboxPolicyFingerprint,
+          publishPolicyFingerprint: grant.publishPolicyFingerprint,
         },
         this.effectiveScopes(grant),
       );
@@ -563,6 +581,10 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
 
   githubSubscriptionGrant(auth: AuthInfo | undefined) {
     return this.identityForScope(auth, DAGGLER_CI_READ_SCOPE);
+  }
+
+  githubPublishGrant(auth: AuthInfo | undefined) {
+    return this.identityForScope(auth, DAGGLER_CI_PUBLISH_SCOPE);
   }
 
   private async identityForScope(auth: AuthInfo | undefined, scope: string) {

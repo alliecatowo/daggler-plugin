@@ -13,7 +13,23 @@ const widget = await readFile(
 const example = {
   sourceKind: "example",
   path: ".github/workflows/ci.yml",
-  source: WORKFLOW_EXAMPLE,
+  source: WORKFLOW_EXAMPLE.replace(
+    "on: pull_request",
+    `on:
+  pull_request:
+    branches: [main, release]
+env:
+  FEATURE_ENABLED: true # keep this note
+  BUILD_LABEL: fixture`,
+  ).replace(
+    "    name: Build",
+    `    name: Build
+    strategy:
+      matrix:
+        node: [22, 24]
+        include:
+          - os: macos-latest`,
+  ),
 };
 const malformedSource =
   "name: Malformed\0 workflow\r\non: push\r\njobs: [unterminated";
@@ -40,6 +56,21 @@ const draftResults = draftSources.map((source, revision) => ({
   },
   _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
 }));
+const scalarDraftInitial = {
+  ...draftResults[0],
+  _meta: { source: example.source, diff: "" },
+};
+const scalarDraftSource = example.source.replace(
+  "BUILD_LABEL: fixture",
+  "BUILD_LABEL: reviewed",
+);
+const scalarDraftResult = {
+  ...draftResults[1],
+  _meta: {
+    source: scalarDraftSource,
+    diff: createWorkflowDiff(example.source, scalarDraftSource, example.path),
+  },
+};
 
 const approvalToken = "A".repeat(43);
 const approvalId = "380bb270-e7b2-4e4b-9493-4dd91fd3b1c6";
@@ -79,6 +110,38 @@ const receipt = {
     message: "GitHub accepted the rerun.",
   },
 };
+const publishTarget = {
+  owner: "sample",
+  repo: "sandbox",
+  repositoryId: 21,
+  draftId: approvalId,
+  revision: 2,
+  branch: `daggler/publish/${approvalId}-2`,
+  baseBranch: "main",
+  baseSha: "1".repeat(40),
+  path: example.path,
+};
+const publishReview = {
+  content: [],
+  structuredContent: {
+    kind: "github-publish-preview",
+    approvalId,
+    target: publishTarget,
+    expiresAt: "2099-01-01T00:00:00.000Z",
+  },
+  _meta: { approvalToken, diff: "+    runs-on: macos-latest" },
+};
+const publishReceipt = {
+  content: [],
+  structuredContent: {
+    kind: "github-publish-receipt",
+    approvalId,
+    target: publishTarget,
+    status: "published",
+    commitSha: "2".repeat(40),
+    url: `https://github.com/sample/sandbox/tree/${publishTarget.branch}`,
+  },
+};
 
 const hostHtml = `<!doctype html>
 <title>Local MCP Apps test host</title>
@@ -91,9 +154,10 @@ const hostHtml = `<!doctype html>
   const mode = query.get("mode") || "inline";
   const appPath = query.get("path");
   const openFile = query.has("file");
-  const openDraft = query.has("draft");
+  const openScalarDraft = query.has("scalarDraft");
+  const openDraft = query.has("draft") || openScalarDraft;
   const draftResults = ${JSON.stringify(draftResults)};
-  let currentDraft = draftResults[0];
+  let currentDraft = openScalarDraft ? ${JSON.stringify(scalarDraftInitial)} : draftResults[0];
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
   const github = query.has("github");
   const failDefault = query.has("failDefault");
@@ -147,8 +211,8 @@ const hostHtml = `<!doctype html>
       } else {
         notify("ui/notifications/tool-result", openDraft
           ? currentDraft
-          : query.has("approval")
-            ? ${JSON.stringify(approval)}
+          : query.has("approval") ? ${JSON.stringify(approval)}
+          : query.has("publish") ? ${JSON.stringify(publishReview)}
           : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
       }
     }
@@ -173,6 +237,12 @@ const hostHtml = `<!doctype html>
       if (args.draftId !== currentDraft.structuredContent.draftId) return;
       if (params.name === "get_workflow_draft") send({id, result: currentDraft});
       if (params.name === "apply_workflow_edit" &&
+          args.commands[0].type === "yaml.setScalar" &&
+          args.expectedRevision === currentDraft.structuredContent.revision) {
+        currentDraft = ${JSON.stringify(scalarDraftResult)};
+        send({id, result: currentDraft});
+      }
+      if (params.name === "apply_workflow_edit" &&
           args.commands[0].type === "job.setRunner" &&
           args.commands[0].jobId === "build" &&
           args.commands[0].runsOn === "macos-latest") {
@@ -190,6 +260,9 @@ const hostHtml = `<!doctype html>
     }
     if (method === "tools/call" && params.name === "confirm_run_action") {
       send({id, result: ${JSON.stringify(receipt)}});
+    }
+    if (method === "tools/call" && params.name === "confirm_workflow_publish") {
+      send({id, result: ${JSON.stringify(publishReceipt)}});
     }
     if (method === "tools/call" && params.name === "open_example_workflow") {
       send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
@@ -277,12 +350,99 @@ try {
         ?.params.mode,
   );
   assert.equal(displayMode, "fullscreen");
-  await workspace.getByRole("button", { name: "YAML" }).click();
+  const graph = workspace.getByRole("button", { name: "Graph", exact: true });
+  const blocks = workspace.getByRole("button", { name: "Blocks", exact: true });
+  const yaml = workspace.getByRole("button", { name: "YAML", exact: true });
+  const diff = workspace.getByRole("button", { name: "Diff", exact: true });
   const yamlSource = app.getByLabel("Workflow YAML");
-  await yamlSource.locator(".yaml-key").first().waitFor();
+  const editableYaml = app.getByRole("textbox", { name: "Workflow YAML" });
+  const sourcePane = app.getByRole("region", { name: "YAML source" });
+  const source = sourcePane.getByLabel("Workflow YAML");
+  const editorText = async () =>
+    (await editableYaml.locator(".cm-line").allTextContents()).join("\n");
+  await yaml.click();
+  await editableYaml.locator(".yaml-key").first().waitFor();
+  assert.match(await editorText(), /name: Pull request checks/);
+
+  await blocks.press("Enter");
+  await source.locator(".hljs-attr").first().waitFor();
+  const outline = app.getByRole("table", { name: "YAML outline fields" });
+  const outlinePane = app.getByRole("region", { name: "YAML outline" });
+  const narrowOutline = await outlinePane.boundingBox();
+  const narrowSource = await sourcePane.boundingBox();
+  assert.ok(narrowSource.y > narrowOutline.y);
+  assert.equal(narrowSource.x, narrowOutline.x);
+  await page.setViewportSize({ width: 1_200, height: 640 });
+  const wideOutline = await outlinePane.boundingBox();
+  const wideSource = await sourcePane.boundingBox();
+  assert.ok(wideSource.x > wideOutline.x);
+  assert.equal(wideSource.y, wideOutline.y);
+  await page.setViewportSize({ width: 390, height: 640 });
+  const field = (key) =>
+    outline.getByRole("button", { name: `Expand ${key}`, exact: true });
+  const jump = (key) =>
+    outline.getByRole("button", { name: `Go to ${key},`, exact: false });
+  assert.deepEqual(await outline.getByRole("columnheader").allTextContents(), [
+    "Key",
+    "Type",
+    "Value",
+  ]);
+  assert.equal(await jump("pull_request").count(), 0);
+  await field("on").press("Enter");
+  await field("pull_request").press("Enter");
+  await field("branches").press("Enter");
+  const mainBranch = jump("[0]");
   assert.match(
-    (await yamlSource.locator(".cm-line").allTextContents()).join("\n"),
-    /name: Pull request checks/,
+    await mainBranch.locator("xpath=ancestor::tr").textContent(),
+    /String.*main/,
+  );
+  await mainBranch.press("Enter");
+  const focusedLine = source.locator(".source-anchor:focus");
+  await focusedLine.waitFor();
+  assert.equal(
+    await focusedLine.textContent(),
+    "    branches: [main, release]",
+  );
+  assert.equal(await mainBranch.getAttribute("aria-current"), "true");
+  await app.getByRole("button", { name: "Back to outline" }).press("Enter");
+  assert.equal(
+    await mainBranch.evaluate(
+      (button) => button === button.ownerDocument.activeElement,
+    ),
+    true,
+  );
+  await outline
+    .getByRole("button", { name: "Collapse on", exact: true })
+    .press("Enter");
+  assert.equal(await jump("pull_request").count(), 0);
+
+  await field("jobs").click();
+  await field("build").click();
+  await field("strategy").click();
+  await field("matrix").click();
+  await field("node").click();
+  const firstNodeVersion = jump("[0]");
+  assert.match(
+    await firstNodeVersion.locator("xpath=ancestor::tr").textContent(),
+    /Number.*22/,
+  );
+  await firstNodeVersion.press("Enter");
+  assert.equal(await focusedLine.textContent(), "        node: [22, 24]");
+  await field("include").click();
+  await field("[0]").click();
+  await jump("os").press("Enter");
+  assert.equal(await focusedLine.textContent(), "          - os: macos-latest");
+  assert.equal(await source.textContent(), example.source);
+  await yaml.click();
+  assert.match(await editorText(), /name: Pull request checks/);
+  assert.equal(await diff.count(), 0);
+  assert.equal(
+    await page.evaluate(() =>
+      window.requests.some(({ method }) =>
+        ["tools/call", "openai/resources/write"].includes(method),
+      ),
+    ),
+    false,
   );
   await app.locator(".cm-lineNumbers").waitFor();
 
@@ -473,8 +633,55 @@ try {
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
   await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
-  const graph = workspace.getByRole("button", { name: "Graph", exact: true });
-  const diff = workspace.getByRole("button", { name: "Diff", exact: true });
+  await blocks.click();
+  await field("env").click();
+  const crlfSource = example.source.replaceAll("\n", "\r\n");
+  const editValue = (key) =>
+    outline.getByRole("button", { name: `Edit value of ${key}`, exact: true });
+  await editValue("BUILD_LABEL").press("Enter");
+  const stringEditor = outline.getByRole("form", { name: "Edit BUILD_LABEL" });
+  await stringEditor.getByLabel("Value", { exact: true }).fill("true");
+  await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
+  await stringEditor.waitFor({ state: "detached" });
+  assert.equal(
+    await source.textContent(),
+    crlfSource.replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"'),
+  );
+  await editValue("FEATURE_ENABLED").click();
+  const booleanEditor = outline.getByRole("form", {
+    name: "Edit FEATURE_ENABLED",
+  });
+  const booleanValue = booleanEditor.getByRole("checkbox", { name: "Value" });
+  assert.equal(await booleanValue.getAttribute("aria-checked"), "true");
+  await booleanValue.press("Space");
+  assert.equal(await booleanValue.getAttribute("aria-checked"), "false");
+  await booleanEditor.getByRole("button", { name: "Apply to draft" }).click();
+  await booleanEditor.waitFor({ state: "detached" });
+  assert.equal(
+    await source.textContent(),
+    crlfSource
+      .replace("BUILD_LABEL: fixture", 'BUILD_LABEL: "true"')
+      .replace("FEATURE_ENABLED: true", "FEATURE_ENABLED: false"),
+  );
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.requests.filter(
+        ({ method }) => method === "openai/resources/write",
+      ),
+    ),
+    [],
+  );
+  await diff.click();
+  const primitiveDiff = await app
+    .getByLabel("Unified workflow diff")
+    .innerText();
+  assert.match(primitiveDiff, /[+].*FEATURE_ENABLED: false # keep this note/);
+  assert.match(primitiveDiff, /[+].*BUILD_LABEL: "true"/);
+  await yaml.click();
+  assert.match(await editorText(), /FEATURE_ENABLED: false # keep this note/);
+
+  await page.goto(`${url}/?mode=fullscreen&file&crlf`);
+  await app.getByRole("heading", { name: "Pull request checks" }).waitFor();
   const save = app.getByRole("button", { name: "Save file", exact: true });
   await app.getByRole("button", { name: "Add job", exact: true }).click();
   await app.getByLabel("Job ID").fill("save_fixture");
@@ -537,6 +744,21 @@ try {
   assert.equal(savedYaml.replaceAll("\r\n", "").includes("\n"), false);
   await workspace.getByRole("button", { name: "YAML" }).click();
   const raw = app.getByRole("textbox", { name: "Workflow YAML" });
+  assert.equal(
+    await raw.evaluate((node) => {
+      const id = node.getAttribute("aria-describedby");
+      return node.ownerDocument.getElementById(id)?.textContent.trim();
+    }),
+    "Press Escape, then Tab to leave the editor.",
+  );
+  await raw.press("Escape");
+  await page.keyboard.press("Tab");
+  assert.equal(
+    await raw.evaluate((node) =>
+      node.closest(".cm-editor").contains(node.ownerDocument.activeElement),
+    ),
+    false,
+  );
   await raw.fill(savedYaml.replace("echo last step", "echo second save"));
   await page.evaluate(() => window.confirmFileSave());
   await app
@@ -576,6 +798,23 @@ try {
     ),
     false,
   );
+  await page.goto(`${url}/?mode=fullscreen&scalarDraft`);
+  await blocks.click();
+  await field("env").click();
+  await editValue("BUILD_LABEL").click();
+  await stringEditor.getByLabel("Value", { exact: true }).fill("reviewed");
+  await stringEditor.getByRole("button", { name: "Apply to draft" }).click();
+  await stringEditor.waitFor({ state: "detached" });
+  assert.equal(await source.textContent(), scalarDraftSource);
+  const scalarCalls = await githubToolCalls();
+  assert.equal(scalarCalls.length, 1);
+  const [scalarCall] = scalarCalls;
+  assert.equal(scalarCall.name, "apply_workflow_edit");
+  assert.equal(scalarCall.arguments.expectedRevision, 0);
+  assert.deepEqual(scalarCall.arguments.commands, [
+    { type: "yaml.setScalar", path: ["env", "BUILD_LABEL"], value: "reviewed" },
+  ]);
+
   await page.goto(`${url}/?mode=fullscreen&draft`);
   const details = app.getByRole("complementary", { name: "Job details" });
   await app.getByRole("group", { name: "Inspect Build job" }).click();
@@ -701,6 +940,28 @@ try {
     { name: "confirm_run_action", arguments: { approvalToken } },
   ]);
   assert.equal(await card.count(), 0);
+  await page.goto(`${url}/?publish`);
+  const publication = app.getByRole("region", {
+    name: "Sandbox workflow publication",
+  });
+  await publication
+    .getByRole("heading", { name: "Review sandbox publication" })
+    .waitFor();
+  await publication
+    .getByLabel("Unified workflow diff")
+    .getByText("runs-on: macos-latest", { exact: false })
+    .waitFor();
+  assert.deepEqual(await toolCalls(), []);
+  await publication
+    .getByRole("button", { name: "Confirm publication" })
+    .press("Enter");
+  await publication
+    .getByRole("status")
+    .getByText("GitHub confirmed the new sandbox branch.")
+    .waitFor();
+  assert.deepEqual(await toolCalls(), [
+    { name: "confirm_workflow_publish", arguments: { approvalToken } },
+  ]);
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto(`${url}/widget`);
   await page.getByRole("button", { name: "Open YAML" }).waitFor();
@@ -711,7 +972,7 @@ try {
   assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native result views and entrypoints, repository navigation, workflow edits, dark mode preferences, guarded YAML saves, stale draft review, and sandbox approval and receipt.",
+    "Verified native entrypoints, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();
