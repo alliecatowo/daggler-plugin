@@ -375,12 +375,27 @@ try {
     .waitFor();
   const hasEvidence = (id) =>
     app.getByTestId("rf__node-" + id).locator(".atlas-job-status");
-  await hasEvidence("typecheck").getByText("Failed", { exact: true }).waitFor();
+  await hasEvidence("typecheck").waitFor();
+  assert.equal(
+    await hasEvidence("typecheck").getAttribute("aria-label"),
+    "Failed",
+  );
+  assert.match(
+    await hasEvidence("typecheck").getAttribute("title"),
+    /^Failed · /,
+  );
+  assert.equal(await hasEvidence("typecheck").innerText(), "");
+  assert.equal(
+    await hasEvidence("typecheck").evaluate(
+      (el) => getComputedStyle(el).backgroundColor,
+    ),
+    "rgba(0, 0, 0, 0)",
+  );
   assert.equal(
     await hasEvidence("typecheck").getAttribute("data-source"),
     "run",
   );
-  assert.equal(await hasEvidence("build").innerText(), "Passed");
+  assert.equal(await hasEvidence("build").getAttribute("aria-label"), "Passed");
   const failedStep = app.getByRole("listitem", { name: "Check types: Failed" });
   await failedStep.waitFor();
   assert.equal(await failedStep.getAttribute("data-outcome"), "failure");
@@ -395,8 +410,12 @@ try {
 
   await page.goto(url + "/live/?scene=file");
   await app.getByRole("button", { name: "Graph", exact: true }).click();
-  await hasEvidence("build").getByText("No run", { exact: true }).waitFor();
-  assert.equal(await hasEvidence("typecheck").innerText(), "Lint warning");
+  await hasEvidence("build").waitFor();
+  assert.equal(await hasEvidence("build").getAttribute("aria-label"), "No run");
+  assert.equal(
+    await hasEvidence("typecheck").getAttribute("aria-label"),
+    "Lint warning",
+  );
   assert.equal(
     await hasEvidence("typecheck").getAttribute("data-source"),
     "lint",

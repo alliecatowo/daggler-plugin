@@ -3,9 +3,11 @@ import {
   Branch,
   Check,
   Code,
+  EmptyCircle,
   PlusSm12px,
   Reload,
   Terminal,
+  TriangleExclamationErrorWarning,
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import type { ReactNode } from "react";
@@ -56,6 +58,13 @@ export function JobNodeCard({
   onReviewJob?: () => void;
   children?: ReactNode;
 }) {
+  const StatusIcon = {
+    success: Check,
+    failure: X,
+    warning: TriangleExclamationErrorWarning,
+    pending: EmptyCircle,
+    quiet: EmptyCircle,
+  }[evidence.tone];
   return (
     <div
       className="job-tile atlas-job"
@@ -68,8 +77,12 @@ export function JobNodeCard({
         className="atlas-job-status"
         data-source={evidence.source}
         data-tone={evidence.tone}
+        role="img"
+        aria-label={evidence.label}
         title={
-          evidence.source === "run"
+          evidence.label +
+          " · " +
+          (evidence.source === "run"
             ? "GitHub Actions job outcome"
             : evidence.source === "lint"
               ? "Source lint finding"
@@ -77,10 +90,10 @@ export function JobNodeCard({
                 ? "This attempt does not identify one matching job"
                 : evidence.label === "No result"
                   ? "Exact GitHub Actions outcomes are unavailable"
-                  : "No GitHub Actions attempt is attached"
+                  : "No GitHub Actions attempt is attached")
         }
       >
-        {evidence.label}
+        <StatusIcon aria-hidden="true" />
       </span>
       {onReviewJob && (
         <button
