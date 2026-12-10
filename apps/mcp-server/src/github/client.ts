@@ -1,10 +1,14 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   hasFailureConclusion,
   maxRunListPage,
   runActionReviewedSha,
   type SandboxPublishPolicy,
 } from "@daggler/ci-contracts";
-import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import {
+  MAX_WORKFLOW_SOURCE_LENGTH,
+  sandboxPublicationTriggers,
+} from "@daggler/workflow";
 import { Octokit, type RestEndpointMethodTypes } from "@octokit/rest";
 import { checkedLogUrl, logExcerpt, readLog } from "./logs.ts";
 import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
@@ -309,7 +313,17 @@ export class GitHubActions {
     return target;
   }
 
-  async stageSandboxWorkflow(policy: SandboxPublishPolicy, source: string) {
+  async verifySandboxWorkflow(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    source: string,
+  ) {
+    const draftTriggers = sandboxPublicationTriggers(source, branch);
+    if (!draftTriggers)
+      throw new GitHubToolError(
+        "The draft must use manual dispatch or literal push branches that exclude the publication branch.",
+      );
+
     const target = await this.verifySandboxPublishBase(policy);
     const { data: parent } = await this.#api.rest.git.getCommit({
       ...target,
@@ -327,21 +341,81 @@ export class GitHubActions {
       tree_sha: parent.tree.sha,
       recursive: "1",
     });
-    const file = base.tree.find((entry) => entry.path === policy.path);
-    if (
-      base.truncated ||
-      file?.type !== "blob" ||
-      (file.mode !== "100644" && file.mode !== "100755")
-    )
+    const workflows = base.tree.filter(
+      ({ path }) => path && /^\.github\/workflows\/[^/]+\.ya?ml$/i.test(path),
+    );
+    if (base.truncated || base.sha !== parent.tree.sha || workflows.length > 20)
       throw new GitHubToolError(
-        "The reviewed workflow is missing or is not a regular file.",
+        "GitHub did not return a reviewable sandbox workflow tree.",
       );
+
+    let mode: "100644" | "100755" | undefined;
+    for (const entry of workflows) {
+      if (
+        entry.type !== "blob" ||
+        (entry.mode !== "100644" && entry.mode !== "100755") ||
+        !entry.sha ||
+        !runActionReviewedSha.safeParse(entry.sha).success ||
+        entry.size === undefined ||
+        entry.size > MAX_WORKFLOW_SOURCE_LENGTH
+      )
+        throw new GitHubToolError(
+          "The sandbox workflow is not a supported regular file.",
+        );
+
+      const { data: blob } = await this.#api.rest.git.getBlob({
+        ...target,
+        file_sha: entry.sha,
+      });
+      if (
+        blob.sha !== entry.sha ||
+        blob.encoding !== "base64" ||
+        blob.size !== entry.size
+      )
+        throw new GitHubToolError(
+          "GitHub did not return the reviewed workflow blob.",
+        );
+
+      const bytes = Buffer.from(blob.content, "base64");
+      if (bytes.byteLength !== entry.size)
+        throw new GitHubToolError(
+          "GitHub did not return complete workflow source.",
+        );
+      const baseSource = new TextDecoder("utf-8", { fatal: true }).decode(
+        bytes,
+      );
+      const baseTriggers = sandboxPublicationTriggers(baseSource, branch);
+      if (!baseTriggers)
+        throw new GitHubToolError(
+          "A workflow in the pinned sandbox tree has triggers that cannot be verified to exclude publication.",
+        );
+      if (entry.path === policy.path) {
+        if (!isDeepStrictEqual(baseTriggers, draftTriggers))
+          throw new GitHubToolError(
+            "The draft changes the workflow triggers. Preserve the reviewed sandbox triggers before publishing.",
+          );
+        mode = entry.mode;
+      }
+    }
+    if (!mode)
+      throw new GitHubToolError("The reviewed sandbox workflow is missing.");
+    return { target, baseTree: parent.tree.sha, mode };
+  }
+
+  async stageSandboxWorkflow(
+    policy: SandboxPublishPolicy,
+    branch: string,
+    source: string,
+  ) {
+    const { target, baseTree, mode } = await this.verifySandboxWorkflow(
+      policy,
+      branch,
+      source,
+    );
     const { data: tree } = await this.#api.rest.git.createTree({
       ...target,
-      base_tree: parent.tree.sha,
-      tree: [
-        { path: policy.path, mode: file.mode, type: "blob", content: source },
-      ],
+      base_tree: baseTree,
+      tree: [{ path: policy.path, mode, type: "blob", content: source }],
     });
     const { data: commit } = await this.#api.rest.git.createCommit({
       ...target,

@@ -87,15 +87,15 @@ export class SandboxPublisher {
 
   async prepare(owner: Owner, input: z.infer<typeof preparePublishSchema>) {
     const draft = this.getDraft(owner, input.draftId, input.expectedRevision);
-    await new GitHubActions(owner.identity.accessToken, {
-      fetch: this.providerFetch,
-    }).verifySandboxPublishBase(this.policy);
     const target = {
       ...this.policy,
       branch: `daggler/publish/${draft.id}-${draft.revision}`,
       draftId: draft.id,
       revision: draft.revision,
     };
+    await new GitHubActions(owner.identity.accessToken, {
+      fetch: this.providerFetch,
+    }).verifySandboxWorkflow(this.policy, target.branch, draft.source);
     const record = this.approvals.create(
       owner.identity.userId,
       owner.connection,
@@ -145,6 +145,7 @@ export class SandboxPublisher {
     });
     const commitSha = await github.stageSandboxWorkflow(
       this.policy,
+      target.branch,
       draft.source,
     );
     await github.verifySandboxPublishBase(this.policy);

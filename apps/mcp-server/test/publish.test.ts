@@ -28,7 +28,14 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   const nextTree = "c".repeat(40);
   const commitSha = "d".repeat(40);
   const drafts = new WorkflowDraftStore(":memory:");
-  const draft = drafts.create(10, policy.path, WORKFLOW_EXAMPLE, {
+  const baseSource = WORKFLOW_EXAMPLE.replace(
+    "on: pull_request",
+    "on:\n  push:\n    branches: [main]\n  workflow_dispatch:",
+  );
+  const baseBlob = "1".repeat(40);
+  const otherBlob = "2".repeat(40);
+  const inheritedSource = "on: push";
+  const draft = drafts.create(10, policy.path, baseSource, {
     owner: policy.owner,
     repo: policy.repo,
     runId: 41,
@@ -53,10 +60,24 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   let revokeAfterCommit = false;
   let revoked = false;
   let branchExists = false;
+  let unsafeInheritedWorkflow = false;
+  let draftTriggerOverride: string | undefined;
   const publisher = new SandboxPublisher(
     ":memory:",
     policy,
-    drafts,
+    {
+      get(owner, id) {
+        const current = drafts.get(owner, id);
+        if (!current || !draftTriggerOverride) return current;
+        return {
+          ...current,
+          source: current.source.replace(
+            "on:\n  push:\n    branches: [main]\n  workflow_dispatch:",
+            draftTriggerOverride,
+          ),
+        };
+      },
+    },
     async (input, options) => {
       githubCalls++;
       const pathname = decodeURIComponent(new URL(String(input)).pathname);
@@ -101,9 +122,42 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
         case prefix + "/git/trees/" + baseTree:
           data = {
             truncated: false,
-            tree: [{ path: policy.path, type: "blob", mode: "100644" }],
+            sha: baseTree,
+            tree: [
+              {
+                path: policy.path,
+                type: "blob",
+                mode: "100644",
+                sha: baseBlob,
+                size: Buffer.byteLength(baseSource),
+              },
+              ...(unsafeInheritedWorkflow
+                ? [
+                    {
+                      path: ".github/workflows/extra.yml",
+                      type: "blob",
+                      mode: "100644",
+                      sha: otherBlob,
+                      size: Buffer.byteLength(inheritedSource),
+                    },
+                  ]
+                : []),
+            ],
           };
           break;
+        case prefix + "/git/blobs/" + baseBlob:
+        case prefix + "/git/blobs/" + otherBlob: {
+          const source = pathname.endsWith(baseBlob)
+            ? baseSource
+            : inheritedSource;
+          data = {
+            sha: pathname.split("/").at(-1),
+            size: Buffer.byteLength(source),
+            encoding: "base64",
+            content: Buffer.from(source).toString("base64"),
+          };
+          break;
+        }
         case prefix + "/git/trees":
           assert.deepEqual(body, {
             base_tree: baseTree,
@@ -194,6 +248,28 @@ test("publishing requires a fresh bound approval and creates only the reviewed b
   assert.equal((await prepare(1)).isError, true);
   assert.equal(githubCalls, 0);
   authInfo = { ...authInfo, scopes: ["ci:publish"] };
+  for (const triggers of [
+    "on: push",
+    'on: {push: {branches: ["daggler/publish/**"]}}',
+    `on: {push: {branches: [daggler/publish/${draft.id}-1]}}`,
+    "on: workflow_dispatch",
+  ]) {
+    draftTriggerOverride = triggers;
+    const refused = await prepare(1);
+    assert.equal(refused.isError, true);
+    assert.equal(refused._meta?.approvalToken, undefined);
+    assert.deepEqual(writes, []);
+  }
+  draftTriggerOverride = undefined;
+
+  const inherited = await prepare(1);
+  unsafeInheritedWorkflow = true;
+  const refused = await confirm(inherited._meta?.approvalToken);
+  assert.equal(refused.isError, true);
+  assert.match(JSON.stringify(refused.content), /pinned sandbox tree/);
+  assert.deepEqual(writes, []);
+  unsafeInheritedWorkflow = false;
+
   const stale = await prepare(1);
   assert.equal(stale.isError, undefined, JSON.stringify(stale.content));
   assert.match(String(stale._meta?.diff), /macos-latest/);

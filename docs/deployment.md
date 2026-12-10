@@ -98,7 +98,7 @@ The hosted plugin remains read-only when `DAGGLER_SANDBOX_RUN_ACTIONS` is unset.
 
 ## Optional sandbox publication
 
-Leave `DAGGLER_SANDBOX_PUBLISH` unset to keep publication disabled. The policy accepts one exact private sandbox repository and workflow. Review the complete base tree and verify GitHub branch-creation and push triggers exclude the generated `daggler/publish/*` branches before enabling. The linked account and GitHub App installation need write access to Contents and Workflows. The MCP connection must separately consent to `ci:publish`.
+Leave `DAGGLER_SANDBOX_PUBLISH` unset to keep publication disabled. The policy accepts one exact private sandbox repository and workflow. The server checks all workflow files in the pinned tree and preserves the edited workflow’s triggers. It accepts manual dispatch and push filters that use only literal branch names excluding the generated publication branch. Review external automation for GitHub branch-creation events before enabling. The linked account and GitHub App installation need write access to Contents and Workflows. The MCP connection must separately consent to `ci:publish`.
 
 ```json
 {
