@@ -34,7 +34,7 @@ test("the sidebar shortcut and native form both create reviewable local drafts",
     await server.close();
   });
   const tools = await client.listTools();
-  const home = tools.tools.find((t) => t.name === "open_example_workflow");
+  const home = tools.tools.find((t) => t.name === "open_daggler_workspace");
   const metadata = home?._meta?.["openai/ui"] as {
     entrypoints: { type: string; quickAction?: { target: { name: string } } }[];
   };

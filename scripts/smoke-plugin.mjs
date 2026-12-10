@@ -16,12 +16,13 @@ try {
   const options = { timeout: 10_000 };
   await client.connect(transport, options);
   const { tools } = await client.listTools({}, options);
-  const example = tools.find(({ name }) => name === "open_example_workflow");
-  assert.ok(example, "Example tool was not registered");
-  assert.equal(example.annotations?.readOnlyHint, true);
+  const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
+  assert.ok(workspace, "Workspace tool was not registered");
+  assert.ok(!tools.some(({ name }) => name === "open_example_workflow"));
+  assert.equal(workspace.annotations?.readOnlyHint, true);
 
-  const uri = example._meta?.ui?.resourceUri;
-  assert.equal(typeof uri, "string", "Example tool has no MCP Apps resource");
+  const uri = workspace._meta?.ui?.resourceUri;
+  assert.equal(typeof uri, "string", "Workspace tool has no MCP Apps resource");
   const { resources } = await client.listResources({}, options);
   assert.ok(resources.some((resource) => resource.uri === uri));
   const { contents } = await client.readResource({ uri }, options);
@@ -29,14 +30,14 @@ try {
   assert.match(contents[0]?.text, /<html[ >]/);
 
   const result = await client.callTool(
-    { name: example.name },
+    { name: workspace.name },
     undefined,
     options,
   );
   assert.equal(result.isError, undefined);
-  assert.ok(result.structuredContent, "Example returned no UI data");
+  assert.deepEqual(result.structuredContent, { kind: "workspace-home" });
   console.log(
-    "Packaged MCP server exposes the example tool and its HTML resource.",
+    "Packaged MCP server exposes the workspace tool and its HTML resource.",
   );
 } finally {
   await client.close();

@@ -170,7 +170,11 @@ async function verify() {
       );
     }
 
-    const draft = await call("create_workflow_draft", { example: true });
+    const draft = await call("create_run_workflow_draft", {
+      ...access,
+      attempt: details.attempt,
+      headSha: details.headSha,
+    });
     const { draftId, revision } = draft.structuredContent;
     const edit = await call("apply_workflow_edit", {
       draftId,

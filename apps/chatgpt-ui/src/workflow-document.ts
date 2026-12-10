@@ -6,11 +6,7 @@ import {
   type SandboxControls,
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
-import {
-  inspectWorkflow,
-  WORKFLOW_EXAMPLE,
-  type WorkflowInspection,
-} from "@daggler/workflow";
+import { inspectWorkflow, type WorkflowInspection } from "@daggler/workflow";
 
 import { z } from "zod";
 import type { FileVersion } from "./host-workflow-file";
@@ -72,14 +68,6 @@ export function inspectDocument(
     diff: "",
     inspection: inspectWorkflow(source),
   };
-}
-
-export function exampleDocument() {
-  return inspectDocument(
-    "example",
-    ".github/workflows/ci.yml",
-    WORKFLOW_EXAMPLE,
-  );
 }
 
 export function parseToolDocument(result?: Record<string, unknown>) {

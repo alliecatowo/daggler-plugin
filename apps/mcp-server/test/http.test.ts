@@ -22,7 +22,7 @@ async function serve(options?: Parameters<typeof createHttpServer>[0]) {
   return { server, baseUrl: `http://127.0.0.1:${address.port}` };
 }
 
-test("MCP exposes the example throughout the tool and UI resource flow", async (t) => {
+test("MCP opens the workspace and exposes file handling and static validation", async (t) => {
   const { server, baseUrl } = await serve();
   t.after(() => {
     server.close();
@@ -34,29 +34,30 @@ test("MCP exposes the example throughout the tool and UI resource flow", async (
   );
 
   const { tools } = await client.listTools();
-  const example = tools.find((tool) => tool.name === "open_example_workflow");
-  assert(example);
-  assert.equal(example.annotations?.readOnlyHint, true);
-  assert.deepEqual(example._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
-  assert.deepEqual(example._meta?.["openai/ui"], {
+  const workspace = tools.find(
+    (tool) => tool.name === "open_daggler_workspace",
+  );
+  assert(workspace);
+  assert(!tools.some((tool) => tool.name === "open_example_workflow"));
+  assert.equal(workspace.annotations?.readOnlyHint, true);
+  assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
+  assert.deepEqual(workspace._meta?.["openai/ui"], {
     entrypoints: [
       { type: "global", quickAction: newWorkflowShortcut },
       { type: "thread" },
     ],
   });
 
-  const exampleResult = await client.callTool({
-    name: example.name,
+  const workspaceResult = await client.callTool({
+    name: workspace.name,
     arguments: {},
   });
-  assert.notEqual(exampleResult.isError, true);
-  const inspection = inspectWorkflow(WORKFLOW_EXAMPLE);
-  assert.deepEqual(exampleResult.structuredContent, {
-    sourceKind: "example",
-    path: ".github/workflows/ci.yml",
-    source: WORKFLOW_EXAMPLE,
-    inspection,
+  assert.notEqual(workspaceResult.isError, true);
+  assert.deepEqual(workspaceResult.structuredContent, {
+    kind: "workspace-home",
   });
+  assert.equal(workspaceResult._meta?.githubAvailable, false);
+  const inspection = inspectWorkflow(WORKFLOW_EXAMPLE);
 
   const resource = await client.readResource({ uri: WORKFLOW_RESOURCE_URI });
   const view = resource.contents[0];

@@ -33,7 +33,7 @@ Render Free loses local SQLite state on redeploy, restart, and idle spin-down. T
 
 ## Verify and package
 
-For an anonymous-only staging deployment, the preview check calls the HTTPS health route and verifies the example tool and its MCP Apps HTML. Use an origin where the GitHub OAuth tools are disabled.
+For an anonymous-only staging deployment, the preview check calls the HTTPS health route and verifies the workspace tool, static validator, and MCP Apps HTML. Use an origin where the GitHub OAuth tools are disabled.
 
 ```sh
 mise exec -- node scripts/verify-remote-plugin.mjs --anonymous https://daggler-mcp.onrender.com
@@ -61,7 +61,7 @@ The remote release archive is `dist/daggler-remote.zip`. The anonymous preview a
 
 ## Verify in ChatGPT
 
-In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm the example opens anonymously. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)
+In the ChatGPT Plugins panel, add the deployed `/mcp` endpoint as a custom MCP server and configure OAuth using dynamic client registration. Use the exact OAuth client callback shown by the connection dashboard. Install the plugin and confirm Daggler opens before sign-in. Then request the connected GitHub profile and repository list. Complete the GitHub OAuth flow in that browser and verify the list uses the expected installation. Open a run for an installed test repository and compare its run ID, jobs and conclusion with GitHub. Review the widget and native file entrypoints in the actual host during this pass. [Connect and test an OpenAI plugin](https://developers.openai.com/plugins/deploy/connect-chatgpt)
 
 ## Verify a real GitHub account independently of ChatGPT
 
@@ -73,7 +73,7 @@ mise exec -- node scripts/verify-github-account.mjs \
   alliecatowo/daggler-ci-sandbox 48622466540
 ```
 
-Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates an example draft to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.
+Open the printed loopback URL and finish GitHub sign-in. The verifier reports the run, job, and source SHA, and creates a private draft of that exact attempt to exercise revisioned editing. Credentials stay in memory. Remove the loopback callback from a deployment that no longer needs this check.
 
 ## Optional sandbox run approvals
 

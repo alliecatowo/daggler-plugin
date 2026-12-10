@@ -186,27 +186,31 @@
 .sandbox-controls .edit-form {
   width: min(100%, 32rem);
 }
+.ci-failed-summary {
+  margin: 0;
+  color: var(--color-text-danger);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
 .step-log-list {
-  margin-block-start: 8px;
   color: var(--color-text-secondary);
-  font-size: 13px;
+  font-size: 0.8125rem;
 }
 .step-log-list summary {
   cursor: pointer;
+  padding-block: 0.25rem;
 }
-.step-log-list button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0;
-  width: 100%;
-  text-align: start;
+.ci-step-rows {
+  padding: 0;
+  list-style: none;
+}
+.ci-step-rows .ci-job-heading {
+  min-height: 0;
+  gap: 0.5rem;
+  padding-block: 0.125rem;
+}
+.ci-step-rows .ci-row-name {
   color: var(--color-text);
-}
-.step-log-list button span {
-  color: var(--color-text-secondary);
-  white-space: nowrap;
 }
 .check-list li + li {
   border-block-start: 1px solid var(--color-border-subtle);

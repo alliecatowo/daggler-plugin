@@ -16,7 +16,7 @@ mise run bootstrap
 mise run dev
 ```
 
-Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview uses the same labeled example as the MCP tool. While `mise run dev` is running, the preview updates on UI edits and reloads when shared workflow packages or MCP server code change. The MCP server’s browser root at [127.0.0.1:8787](http://127.0.0.1:8787/) also opens the live preview. Reopen the embedded widget in the MCP host to load the latest rebuilt HTML.
+Open the standalone graph at [127.0.0.1:5173](http://127.0.0.1:5173). The MCP server listens at `http://127.0.0.1:8787/mcp` and exposes `/healthz`. No API key or GitHub credentials are required. The browser preview supports opening a local workflow with **Open YAML**. While `mise run dev` is running, the preview updates on UI edits and reloads when shared workflow packages or MCP server code change. The MCP server’s browser root at [127.0.0.1:8787](http://127.0.0.1:8787/) also opens the live preview. Reopen the embedded widget in the MCP host to load the latest rebuilt HTML.
 
 | Task                                   | Use                                                     |
 | -------------------------------------- | ------------------------------------------------------- |
@@ -48,7 +48,7 @@ For a new workflow in chat, ask Daggler to open the workflow builder, or use **N
 
 ## Open the plugin
 
-Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open the example workflow in Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
+Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
 
 To test the HTTP endpoint independently before using a host, run:
 
@@ -56,7 +56,7 @@ To test the HTTP endpoint independently before using a host, run:
 mise exec -- pnpm dlx @modelcontextprotocol/inspector@2.18.0
 ```
 
-Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_example_workflow`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
+Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_daggler_workspace`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
 
 ## Inspect a local workflow
 
@@ -80,4 +80,4 @@ Follow [AGENTS.md](AGENTS.md) for issue state, worktree ownership, and verificat
 - `packages/workflow` owns shared static inspection and the example. It is a new implementation. The original Daggler informed the job dependency model and mise task layout.
 - `plugin.json`, `mcp.json` and `skills/setup` define local plugin packaging and onboarding.
 
-The hosted path supports GitHub App user OAuth and signed CI events. The local package supports examples and local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation.
+The hosted path supports GitHub App user OAuth and signed CI events. The local package supports creating and opening local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation.

@@ -39,7 +39,6 @@ import {
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import {
-  exampleDocument,
   inspectDocument,
   isRepositorySnapshot,
   largeFileMessage,
@@ -73,6 +72,7 @@ function initialTheme(): Theme {
 type ViewerState =
   | { kind: "cancelled" }
   | { kind: "loading" }
+  | { kind: "home"; githubAvailable: boolean }
   | { kind: "ready"; document: WorkflowDocument }
   | { kind: "github"; view: GitHubView }
   | { kind: "run-action"; view: RunActionView }
@@ -107,6 +107,11 @@ function toolView(
       retry,
     };
   }
+  if (result.structuredContent?.kind === "workspace-home")
+    return {
+      kind: "home",
+      githubAvailable: result._meta?.githubAvailable === true,
+    };
   if (result.structuredContent?.kind === "workflow-builder-cancelled")
     return { kind: "cancelled" };
   const github = githubViewSchema.safeParse(result.structuredContent);
@@ -200,9 +205,7 @@ export function useWorkflowHost() {
   const [canAsk, setCanAsk] = useState(false);
   const [inlineDetails, setInlineDetails] = useState(false);
   const [state, setState] = useState<ViewerState>(() =>
-    embedded
-      ? { kind: "loading" }
-      : { kind: "ready", document: exampleDocument() },
+    embedded ? { kind: "loading" } : { kind: "home", githubAvailable: false },
   );
 
   useEffect(() => {
@@ -253,7 +256,7 @@ export function useWorkflowHost() {
       history.current = [];
       const linkedRead = home ? undefined : deepLinkTool(link);
       const tool = home
-        ? { name: "open_example_workflow", arguments: {} }
+        ? { name: "open_daggler_workspace", arguments: {} }
         : linkedRead;
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
@@ -276,7 +279,7 @@ export function useWorkflowHost() {
           setState({
             kind: "error",
             message: home
-              ? "The example workflow could not be loaded."
+              ? "Daggler could not open."
               : "The linked GitHub view could not be loaded.",
             retry: linkedRead,
           });
@@ -371,6 +374,7 @@ export function useWorkflowHost() {
           retry &&
           (next.kind === "error" ||
             next.kind === "github" ||
+            next.kind === "home" ||
             (next.kind === "ready" && next.document.sourceKind === "example"))
         ) {
           setState(interruptedReadView(retry));
@@ -444,7 +448,7 @@ export function useWorkflowHost() {
     }
   }
 
-  async function askChatGPT(text: string) {
+  async function askChatGPT(text: string, send = false) {
     const host = activeHost.current;
     if (!host || !canAsk) throw new Error("Host messaging unavailable");
     const message = {
@@ -455,11 +459,11 @@ export function useWorkflowHost() {
     const result = draft
       ? await draft.send({
           ...message,
-          _meta: { "openai/message": { target: "active", send: false } },
+          _meta: { "openai/message": { target: "active", send } },
         })
       : await host.app.sendMessage(message);
     if (result.isError) throw new Error("Host rejected the message");
-    return draft
+    return draft && !send
       ? "Follow-up added to your composer."
       : "Follow-up sent to chat.";
   }
@@ -500,10 +504,17 @@ export function useWorkflowHost() {
     setState({ kind: "ready", document: { ...document, newFile: true } });
   }
 
-  function openExample() {
+  function openWorkspaceHome() {
+    if (activeHost.current) {
+      void openGitHubTool(
+        "open_daggler_workspace",
+        {},
+        { retainPrevious: false },
+      );
+      return;
+    }
     ++requestId.current;
-    if (state.kind === "error" && state.retry) history.current.push(state);
-    setState({ kind: "ready", document: exampleDocument() });
+    setState({ kind: "home", githubAvailable: false });
   }
 
   async function openGitHubTool(
@@ -1049,7 +1060,7 @@ export function useWorkflowHost() {
     openLocalFile: embedded ? undefined : openLocalFile,
     createWorkflow,
     privateDraftsAvailable,
-    openExample,
+    openWorkspaceHome,
     shareSelection,
     editWorkflow,
     editYaml,

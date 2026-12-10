@@ -15,12 +15,13 @@ export function LocalWorkspaceSelectors({
   readTool,
   openTool,
 }: {
-  document: WorkflowDocument;
+  document?: WorkflowDocument;
   readTool: WorkflowTool;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
 }) {
+  const origin = document?.localOrigin;
   const [open, setOpen] = useState(false);
-  const [ref, setRef] = useState(document.localOrigin?.ref ?? "");
+  const [ref, setRef] = useState(origin?.ref ?? "");
   const [catalog, setCatalog] = useState<z.infer<typeof catalogSchema>>();
   const [message, setMessage] = useState("");
   useEffect(() => {
@@ -49,11 +50,10 @@ export function LocalWorkspaceSelectors({
     >
       <summary>
         Local
-        {document.localOrigin?.ref
-          ? " · " +
-            document.localOrigin.ref.replace(/^refs\/(heads|remotes)\//, "")
-          : document.localOrigin?.branch
-            ? " · " + document.localOrigin.branch
+        {origin?.ref
+          ? " · " + origin.ref.replace(/^refs\/(heads|remotes)\//, "")
+          : origin?.branch
+            ? " · " + origin.branch
             : " checkout"}{" "}
         <span aria-hidden="true">⌄</span>
       </summary>

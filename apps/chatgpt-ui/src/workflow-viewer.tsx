@@ -18,7 +18,11 @@ import {
   X,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AskChatGPTAction, contextualPrompt } from "./chat-follow-up";
+import {
+  AskChatGPTAction,
+  contextualPrompt,
+  failureRepairPrompt,
+} from "./chat-follow-up";
 import { GitHubViewer } from "./github-viewer";
 import { PublishApproval } from "./publish-approval";
 import { InlineCard } from "./inline-card";
@@ -1270,7 +1274,7 @@ export function WorkflowViewer() {
     openWorkspace,
     askChatGPT,
     openLocalFile,
-    openExample,
+    openWorkspaceHome,
     createWorkflow,
     privateDraftsAvailable,
     shareSelection,
@@ -1288,6 +1292,7 @@ export function WorkflowViewer() {
     canGoBack,
   } = useWorkflowHost();
   const picker = useRef<HTMLInputElement>(null);
+  const home = state.kind === "home" ? state : null;
   const document = state.kind === "ready" ? state.document : null;
   const retry = state.kind === "error" ? state.retry : undefined;
   const origin =
@@ -1337,9 +1342,10 @@ export function WorkflowViewer() {
   }
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
-  const workspacePrompt = nativeWorkspace
-    ? contextualPrompt(document, github)
-    : undefined;
+  const workspacePrompt =
+    nativeWorkspace && !failureRepairPrompt(github)
+      ? contextualPrompt(document, github)
+      : undefined;
 
   useEffect(() => {
     // SDK tooltips render through a portal outside the viewer surface.
@@ -1365,6 +1371,7 @@ export function WorkflowViewer() {
     );
   if (
     showInlineCard &&
+    state.kind !== "home" &&
     !document?.builder &&
     document?.initialView !== "source" &&
     state.kind !== "run-action" &&
@@ -1403,7 +1410,7 @@ export function WorkflowViewer() {
                     ? `${runAction.target.owner}/${runAction.target.repo}`
                     : document?.path?.split("/").pop() ||
                       document?.inspection.name ||
-                      "Workflow"}
+                      (home ? "Daggler" : "Workflow")}
             </h1>
             <p>
               {document?.sourceKind === "example" && (
@@ -1441,13 +1448,13 @@ export function WorkflowViewer() {
               openTool={openGitHubTool}
             />
           )}
-          {document &&
+          {(document || home) &&
             !origin &&
             environment?.transport === "stdio" &&
             environment.localRun && (
               <LocalWorkspaceSelectors
-                key={document.documentId}
-                document={document}
+                key={document?.documentId}
+                document={document ?? undefined}
                 readTool={callWorkflowTool}
                 openTool={openGitHubTool}
               />
@@ -1475,7 +1482,7 @@ export function WorkflowViewer() {
               </div>
             </details>
           )}
-          {(document || github) && (
+          {(document || github || home) && (
             <NewWorkflow
               launchKey={document?.builder ? document.documentId : undefined}
               onCreate={createWorkflow}
@@ -1506,16 +1513,16 @@ export function WorkflowViewer() {
               Back
             </Button>
           )}
-          {state.kind === "error" ? (
+          {state.kind === "error" && !retry && (
             <Button
               color="secondary"
               variant="ghost"
               size="sm"
-              onClick={openExample}
+              onClick={openWorkspaceHome}
             >
-              View example
+              Open Daggler
             </Button>
-          ) : null}
+          )}
           {(draftOrigin || (document?.fileOrigin && document.fileDrafts)) &&
             document &&
             document.inspection.kind === "workflow" && (
@@ -1537,7 +1544,7 @@ export function WorkflowViewer() {
                 Create private draft
               </Button>
             )}
-          {document?.githubAvailable && (
+          {(home?.githubAvailable || document?.githubAvailable) && (
             <Button
               color="secondary"
               variant="outline"
@@ -1585,6 +1592,15 @@ export function WorkflowViewer() {
         </div>
       </header>
 
+      {home &&
+        !home.githubAvailable &&
+        !openLocalFile &&
+        !environment?.localRun && (
+          <div className="viewer-message">
+            Open a YAML workflow with Daggler if your host offers a file viewer
+            choice.
+          </div>
+        )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
           Opening workflow…
@@ -1636,6 +1652,7 @@ export function WorkflowViewer() {
           }}
           canChangeScope={nativeWorkspace}
           view={github}
+          onAsk={askChatGPT}
           openTool={openGitHubTool}
           openLink={openGitHubLink}
         />

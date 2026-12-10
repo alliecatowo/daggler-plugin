@@ -349,6 +349,11 @@ const hostHtml = `<!doctype html>
   let preparedPublishedDispatch = false;
   window.revealPublishedRun = () => { publishedRunAvailable = true; };
   const github = query.has("github");
+  const workspaceHome = {
+    content: [],
+    structuredContent: {kind: "workspace-home"},
+    _meta: {githubAvailable: github}
+  };
   const recoverGitHub = query.has("recoverGitHub");
   let authorized = false;
   if (recoverGitHub) frame.src = "/widget?widgetState";
@@ -410,7 +415,8 @@ const hostHtml = `<!doctype html>
           ? currentDraft
           : query.has("approval") ? ${JSON.stringify(approval)}
           : query.has("publish") ? ${JSON.stringify(publishReview)}
-          : {content: [], structuredContent: fixture, _meta: {githubAvailable: github}});
+          : github ? workspaceHome
+          : {content: [], structuredContent: fixture});
       }
     }
     if (method === "resources/read" && params.uri === fileUri) {
@@ -491,8 +497,8 @@ const hostHtml = `<!doctype html>
         : { ...candidates, changed: publishedRunAvailable ? candidates.changed : [] };
       send({id, result: {content: [], structuredContent: result}});
     }
-    if (method === "tools/call" && params.name === "open_example_workflow") {
-      send({id, result: {content: [], structuredContent: fixture, _meta: {githubAvailable: github}}});
+    if (method === "tools/call" && params.name === "open_daggler_workspace") {
+      send({id, result: workspaceHome});
     }
     if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
     if (method === "ui/message") send({id, result: {}});
@@ -914,11 +920,6 @@ try {
       .filter({ hasText: "Retry your previous GitHub read" })
       .waitFor();
     assert.deepEqual(await githubToolCalls(), [...initialCalls, exactRead]);
-    await app
-      .getByRole("button", { name: "View example", exact: true })
-      .click();
-    await app.getByRole("heading", { name: "ci.yml" }).waitFor();
-    await app.getByRole("button", { name: "Back", exact: true }).click();
     await retryRead.click();
     await app
       .getByRole("region", { name: "Run details" })
@@ -958,13 +959,15 @@ try {
   }
 
   await page.goto(`${url}/?mode=fullscreen&github&path=%2F`);
-  const exampleHeading = app.getByRole("heading", {
-    name: "ci.yml",
+  const homeHeading = app.getByRole("heading", {
+    name: "Daggler",
+    exact: true,
   });
-  await exampleHeading.waitFor();
+  const openHome = { name: "open_daggler_workspace", arguments: {} };
+  await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
   await page.reload();
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
 
   await page.evaluate(() => window.openAppPath("/unknown"));
@@ -972,27 +975,24 @@ try {
     .getByRole("alert")
     .getByText("This Daggler link is invalid.")
     .waitFor();
-  await app.getByRole("button", { name: "View example" }).click();
-  await exampleHeading.waitFor();
-  assert.deepEqual(await githubToolCalls(), []);
+  await app.getByRole("button", { name: "Open Daggler", exact: true }).click();
+  await homeHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), [openHome]);
 
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await otherRuns.waitFor();
-  assert.deepEqual(await githubToolCalls(), [linkedOther]);
+  assert.deepEqual(await githubToolCalls(), [openHome, linkedOther]);
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
-  assert.deepEqual(await githubToolCalls(), [
-    linkedOther,
-    { name: "open_example_workflow", arguments: {} },
-  ]);
+  await homeHeading.waitFor();
+  assert.deepEqual(await githubToolCalls(), [openHome, linkedOther, openHome]);
 
   // A delayed repository result must not overwrite a newer navigation.
   await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   await page.evaluate(() => window.openAppPath("/repositories/Acme/other"));
   await page.waitForFunction(() => typeof window.releaseRuns === "function");
   await page.evaluate(() => window.openAppPath("/"));
-  await exampleHeading.waitFor();
+  await homeHeading.waitFor();
   await page.evaluate(() => window.releaseRuns());
   await app
     .locator("body")
@@ -1002,7 +1002,7 @@ try {
           requestAnimationFrame(() => requestAnimationFrame(resolve)),
         ),
     );
-  assert.ok(await exampleHeading.isVisible());
+  assert.ok(await homeHeading.isVisible());
   assert.equal(await otherRuns.count(), 0);
 
   await page.goto(`${url}/?mode=fullscreen&file&crlf&path=%2F`);
