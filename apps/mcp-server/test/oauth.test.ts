@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createDagglerAuth } from "../src/auth/index.ts";
+import type { SandboxRunPolicy } from "../src/run-actions/policy.ts";
 
 test("OAuth links the GitHub user through consent and PKCE and keeps GitHub credentials server-side", async (context) => {
   const temporary = await mkdtemp(join(tmpdir(), "daggler-oauth-"));
@@ -37,13 +38,16 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
     redirect: "manual" as const,
   });
 
-  function configureAuth() {
+  function configureAuth(
+    sandboxRunAllowlist: readonly SandboxRunPolicy[] = [],
+  ) {
     return createDagglerAuth({
       origin: local,
       clientId: "test-github-client",
       clientSecret: "test-github-secret",
       databasePath,
       encryptionKey,
+      sandboxRunAllowlist,
       request: async (input, init) => {
         if (String(input) === "https://github.com/login/oauth/access_token") {
           const form = new URLSearchParams(String(init?.body));
@@ -101,23 +105,27 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.equal(metadata.issuer, issuer);
   assert.equal(metadata.authorization_response_iss_parameter_supported, true);
   assert.deepEqual(metadata.code_challenge_methods_supported, ["S256"]);
+  assert.deepEqual(metadata.scopes_supported, ["ci:read"]);
   const protectedResource = await fetch(active.resourceMetadataUrl).then((r) =>
     r.json(),
   );
   assert.equal(protectedResource.resource, resource);
   assert.deepEqual(protectedResource.authorization_servers, [issuer]);
+  assert.deepEqual(protectedResource.scopes_supported, ["ci:read"]);
 
-  function register(redirect: string) {
+  function register(redirect: string, scope?: string) {
     return fetch(metadata.registration_endpoint, {
       method: "POST",
       body: JSON.stringify({
         redirect_uris: [redirect],
         token_endpoint_auth_method: "none",
+        scope,
       }),
       headers: { "content-type": "application/json" },
     });
   }
   assert.equal((await register("https://local.example/callback")).status, 400);
+  assert.equal((await register(secureRedirect, "ci:run")).status, 400);
   const registered = await register(secureRedirect);
   assert.equal(registered.status, 201);
   const { client_id: clientId } = await registered.json();
@@ -128,7 +136,6 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
     response_type: "code",
     code_challenge: challenge(verifier),
     code_challenge_method: "S256",
-    scope: "ci:read",
     state: "mcp-state",
     resource,
   });
@@ -271,6 +278,198 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   ]);
   assert.equal(bytes.includes(githubAccessToken), false);
   assert.equal(bytes.includes(githubRefreshToken), false);
+
+  await context.test(
+    "optional sandbox scope requires explicit consent and resists scope expansion",
+    async () => {
+      const policy: SandboxRunPolicy = {
+        owner: "example",
+        repo: "test-workflows",
+        repositoryId: 42,
+        workflowId: 4,
+        ref: "sandbox",
+        headSha: "a".repeat(40),
+        rerun: true,
+      };
+      active.close();
+      active = configureAuth([policy]);
+
+      const discovery = await fetch(
+        `${local}/.well-known/oauth-authorization-server`,
+      ).then((r) => r.json());
+      assert.deepEqual(discovery.scopes_supported, ["ci:read", "ci:run"]);
+      assert.deepEqual(
+        (await fetch(active.resourceMetadataUrl).then((r) => r.json()))
+          .scopes_supported,
+        ["ci:read", "ci:run"],
+      );
+
+      const promotion = new URLSearchParams(query);
+      promotion.set("scope", "ci:run");
+      const unregistered = await fetch(`${local}/authorize?${promotion}`, {
+        redirect: "manual",
+      });
+      assert.equal(
+        new URL(unregistered.headers.get("location")!).searchParams.get(
+          "error",
+        ),
+        "invalid_scope",
+      );
+
+      const bothScopesClient = await register(
+        secureRedirect,
+        "ci:read ci:run",
+      ).then((r) => r.json());
+      assert.equal(bothScopesClient.scope, "ci:read ci:run");
+      async function link(client: string, scope?: string) {
+        const verifier = randomBytes(32).toString("base64url");
+        const start = new URLSearchParams(query);
+        start.set("client_id", client);
+        start.set("code_challenge", challenge(verifier));
+        if (scope) start.set("scope", scope);
+        const consentPage = await fetch(`${local}/authorize?${start}`);
+        assert.equal(consentPage.status, 200);
+        const review = await consentPage.text();
+        const state = /name="state" type="hidden" value="([^"]+)"/.exec(
+          review,
+        )![1];
+        const accepted = await fetch(
+          `${local}/oauth/consent`,
+          form(
+            { state, action: "connect" },
+            consentPage.headers.getSetCookie()[0].split(";")[0],
+          ),
+        );
+        const githubAuth = new URL(accepted.headers.get("location")!);
+        nonceDigest = githubAuth.searchParams.get("code_challenge")!;
+        const callback = new URL("/oauth/github/callback", local);
+        callback.search = new URLSearchParams({
+          code: "valid-upstream-code",
+          iss: "https://github.com/login/oauth",
+          state: githubAuth.searchParams.get("state")!,
+        }).toString();
+        const linked = await fetch(callback, {
+          headers: { cookie: accepted.headers.getSetCookie()[1].split(";")[0] },
+          redirect: "manual",
+        });
+        const code = new URL(linked.headers.get("location")!).searchParams.get(
+          "code",
+        );
+        assert.ok(code);
+        const exchange = await fetch(
+          metadata.token_endpoint,
+          form({
+            grant_type: "authorization_code",
+            client_id: client,
+            code,
+            code_verifier: verifier,
+            redirect_uri: secureRedirect,
+            resource,
+          }),
+        );
+        assert.equal(exchange.status, 200);
+        return { review, tokens: await exchange.json() };
+      }
+
+      async function refresh(
+        userToken: string,
+        client: string,
+        scope?: string,
+      ) {
+        const body = {
+          grant_type: "refresh_token",
+          client_id: client,
+          refresh_token: userToken,
+          resource,
+          ...(scope ? { scope } : {}),
+        };
+        return fetch(metadata.token_endpoint, form(body));
+      }
+
+      const defaultGrant = await link(bothScopesClient.client_id);
+      assert.equal(defaultGrant.tokens.scope, "ci:read");
+      assert.doesNotMatch(defaultGrant.review, /Approved sandbox runs/);
+      const upgrade = await refresh(
+        defaultGrant.tokens.refresh_token,
+        bothScopesClient.client_id,
+        "ci:read ci:run",
+      );
+      assert.equal(upgrade.status, 400);
+      assert.equal((await upgrade.json()).error, "invalid_scope");
+      const stillRead = await refresh(
+        defaultGrant.tokens.refresh_token,
+        bothScopesClient.client_id,
+      );
+      assert.equal((await stillRead.json()).scope, "ci:read");
+
+      const runOnlyClient = await register(secureRedirect, "ci:run").then((r) =>
+        r.json(),
+      );
+      const runGrant = await link(runOnlyClient.client_id, "ci:run");
+      assert.equal(runGrant.tokens.scope, "ci:run");
+      assert.match(
+        runGrant.review,
+        /repositories, workflows, refs, and reviewed commits/,
+      );
+      assert.match(runGrant.review, /configured choices/);
+      assert.doesNotMatch(runGrant.review, /example\/test-workflows/);
+      assert.doesNotMatch(runGrant.review, new RegExp(policy.headSha));
+      assert.match(runGrant.review, /separate approval/);
+      assert.doesNotMatch(
+        runGrant.review,
+        /read workflows, runs, and job logs/,
+      );
+      const runAuth = await active.verifyAccessToken(
+        runGrant.tokens.access_token,
+      );
+      assert.deepEqual(runAuth.scopes, ["ci:run"]);
+      assert.equal(await active.githubIdentity(runAuth), undefined);
+      assert.deepEqual(await active.githubRunIdentity(runAuth), identity);
+
+      const both = await link(bothScopesClient.client_id, "ci:read ci:run");
+      assert.equal(both.tokens.scope, "ci:read ci:run");
+      const downscoped = await refresh(
+        both.tokens.refresh_token,
+        bothScopesClient.client_id,
+        "ci:read",
+      ).then((r) => r.json());
+      assert.equal(downscoped.scope, "ci:read");
+      const existingRead = await active.verifyAccessToken(
+        downscoped.access_token,
+      );
+      assert.equal(
+        await active.githubRunIdentity({ ...existingRead, scopes: ["ci:run"] }),
+        undefined,
+      );
+      assert.equal(
+        (
+          await refresh(
+            downscoped.refresh_token,
+            bothScopesClient.client_id,
+            "ci:run",
+          )
+        ).status,
+        400,
+      );
+
+      active.close();
+      active = configureAuth([{ ...policy, headSha: "b".repeat(40) }]);
+      await assert.rejects(
+        active.verifyAccessToken(runGrant.tokens.access_token),
+        /invalid or expired/,
+      );
+      const existingBoth = await active.verifyAccessToken(
+        both.tokens.access_token,
+      );
+      assert.deepEqual(existingBoth.scopes, ["ci:read"]);
+      assert.equal(await active.githubRunIdentity(existingBoth), undefined);
+      assert.equal(
+        (await refresh(runGrant.tokens.refresh_token, runOnlyClient.client_id))
+          .status,
+        400,
+      );
+    },
+  );
 });
 
 function challenge(verifier: string) {

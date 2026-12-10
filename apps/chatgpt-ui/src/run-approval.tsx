@@ -1,0 +1,114 @@
+import type { RunActionPreview, RunActionReceipt } from "@daggler/ci-contracts";
+import { Button } from "@openai/apps-sdk-ui/components/Button";
+
+export type RunActionView =
+  RunActionReceipt | (RunActionPreview & { approvalToken: string });
+
+export function RunApproval({
+  view,
+  confirm,
+  openLink,
+}: {
+  view: RunActionView;
+  confirm: (approvalToken: string) => void;
+  openLink: (url: string) => void;
+}) {
+  const { target } = view;
+  const preview = view.kind === "github-run-action-preview";
+  const heading =
+    target.action === "rerun"
+      ? "Rerun sandbox workflow"
+      : "Dispatch sandbox workflow";
+
+  return (
+    <section
+      className="ci-view"
+      aria-label={preview ? "Approve sandbox action" : "GitHub Actions receipt"}
+    >
+      <header className="ci-section-title">
+        <h2>{preview ? heading : "GitHub Actions receipt"}</h2>
+        {!preview && <span className="ci-status">{view.status}</span>}
+      </header>
+      <dl className="approval-details">
+        <div>
+          <dt>Repository</dt>
+          <dd>
+            {target.owner}/{target.repo}
+          </dd>
+        </div>
+        <div>
+          <dt>Workflow ID</dt>
+          <dd>{target.workflowId}</dd>
+        </div>
+        <div>
+          <dt>Ref</dt>
+          <dd>{target.ref}</dd>
+        </div>
+        <div>
+          <dt>Reviewed commit</dt>
+          <dd>
+            <code>{target.headSha}</code>
+          </dd>
+        </div>
+        {target.action === "rerun" ? (
+          <div>
+            <dt>Original run</dt>
+            <dd>
+              {target.runId} · attempt {target.attempt}
+            </dd>
+          </div>
+        ) : (
+          Object.entries(target.inputs).map(([input, value]) => (
+            <div key={input}>
+              <dt>{input}</dt>
+              <dd>
+                <code>{value}</code>
+              </dd>
+            </div>
+          ))
+        )}
+      </dl>
+      {preview ? (
+        <>
+          <p className="edit-feedback">
+            Approval expires at{" "}
+            {new Date(view.expiresAt).toLocaleTimeString([], {
+              hour: "numeric",
+              minute: "2-digit",
+            })}
+            .{" "}
+            {target.action === "rerun"
+              ? "GitHub will rerun the original commit."
+              : "GitHub will dispatch the workflow at the reviewed ref."}
+          </p>
+          <div className="ci-actions">
+            <Button
+              color="primary"
+              size="sm"
+              onClick={() => confirm(view.approvalToken)}
+            >
+              {target.action === "rerun" ? "Confirm rerun" : "Confirm dispatch"}
+            </Button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p role="status">{view.message}</p>
+          <div className="ci-actions">
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                const url = new URL(view.url);
+                if (url.origin === "https://github.com") openLink(url.href);
+              }}
+            >
+              Open GitHub Actions
+            </Button>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

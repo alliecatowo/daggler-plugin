@@ -140,3 +140,93 @@ export const githubViewSchema = z.discriminatedUnion("kind", [
 
 export type GitHubView = z.infer<typeof githubViewSchema>;
 export type LiveRun = z.infer<typeof liveRunSchema>;
+
+export const runActionReviewedSha = z.string().regex(/^[a-f0-9]{40}$/);
+export const runActionRefName = z
+  .string()
+  .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/)
+  .refine(
+    (ref) =>
+      !ref.includes("..") &&
+      !ref.includes("//") &&
+      !ref.endsWith("/") &&
+      !ref.endsWith(".") &&
+      !/^[a-f\d]{40}$/i.test(ref),
+    "Use the exact configured branch or tag name.",
+  );
+
+export const runActionInputKey = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9_-]{0,63}$/)
+  .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
+export const runActionInputValue = z.union([
+  z.string().max(120),
+  z.number().finite(),
+  z.boolean(),
+]);
+const dispatchInputs = z
+  .record(runActionInputKey, runActionInputValue)
+  .refine(
+    (inputs) => Object.keys(inputs).length <= 25,
+    "GitHub dispatch supports up to 25 inputs.",
+  );
+
+export const prepareRunActionSchema = z.discriminatedUnion("action", [
+  repositoryInput.strict().extend({
+    action: z.literal("rerun"),
+    runId: githubId,
+    attempt: githubId,
+  }),
+  repositoryInput.strict().extend({
+    action: z.literal("dispatch"),
+    workflowId: githubId,
+    ref: runActionRefName,
+    inputs: dispatchInputs.default({}),
+  }),
+]);
+
+const approvedTarget = repositoryInput.strict().extend({
+  repositoryId: githubId,
+  workflowId: githubId,
+  ref: runActionRefName,
+  headSha: runActionReviewedSha,
+});
+
+export const boundRunActionSchema = z.discriminatedUnion("action", [
+  approvedTarget.extend({
+    action: z.literal("rerun"),
+    runId: githubId,
+    attempt: githubId,
+  }),
+  approvedTarget.extend({
+    action: z.literal("dispatch"),
+    inputs: dispatchInputs,
+  }),
+]);
+
+export type PrepareRunAction = z.infer<typeof prepareRunActionSchema>;
+export type BoundRunAction = z.infer<typeof boundRunActionSchema>;
+export type DispatchInputs = z.infer<typeof dispatchInputs>;
+
+export const previewSchema = z.object({
+  kind: z.literal("github-run-action-preview"),
+  approvalId: z.uuid(),
+  expiresAt: z.iso.datetime(),
+  target: boundRunActionSchema,
+});
+
+export const receiptSchema = z.object({
+  kind: z.literal("github-run-action-receipt"),
+  evidence: z.literal("github-actions"),
+  approvalId: z.uuid(),
+  status: z.enum(["accepted", "rejected", "unknown"]),
+  target: boundRunActionSchema,
+  githubStatus: z.number().int().min(100).max(599).nullable(),
+  runId: githubId.nullable(),
+  url: z.url(),
+  observedAt: z.iso.datetime(),
+  message: z.string(),
+});
+
+export type RunActionPreview = z.infer<typeof previewSchema>;
+export type RunActionReceipt = z.infer<typeof receiptSchema>;
