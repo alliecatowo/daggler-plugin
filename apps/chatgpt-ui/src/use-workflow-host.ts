@@ -751,7 +751,10 @@ export function useWorkflowHost() {
     }
   }
 
-  async function refreshDraft(document: WorkflowDocument) {
+  async function refreshDraft(
+    document: WorkflowDocument,
+    onCurrent?: (revision: number) => void,
+  ) {
     const host = activeHost.current;
     if (!host) return "Open this private draft in the connected host.";
     if (editInFlight.current)
@@ -772,7 +775,10 @@ export function useWorkflowHost() {
       ) {
         return "The host did not return this draft.";
       }
-      if (id === requestId.current) setState(next);
+      if (id === requestId.current) {
+        setState(next);
+        onCurrent?.(next.document.revision);
+      }
     } catch {
       return "The draft could not be refreshed.";
     } finally {

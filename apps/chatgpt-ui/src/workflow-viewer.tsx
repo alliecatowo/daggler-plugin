@@ -63,7 +63,9 @@ type DocumentViewProps = {
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
-  refreshDraft: () => Promise<string | undefined>;
+  refreshDraft: (
+    onCurrent?: (revision: number) => void,
+  ) => Promise<string | undefined>;
 };
 
 function WorkflowContent({
@@ -266,7 +268,9 @@ function WorkflowContent({
   }
 
   async function refreshReview() {
-    const failure = await refreshDraft();
+    const failure = await refreshDraft((revision) =>
+      setAddingJob((form) => (form ? { ...form, revision } : null)),
+    );
     setFeedback(failure);
     if (!failure) setStaleRevision(null);
   }
@@ -1405,7 +1409,7 @@ export function WorkflowViewer() {
           onCreateFile={() => saveNewFile(document)}
           onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
-          refreshDraft={() => refreshDraft(document)}
+          refreshDraft={(onCurrent) => refreshDraft(document, onCurrent)}
         />
       )}
     </main>
