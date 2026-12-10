@@ -1,4 +1,4 @@
-import type { WorkflowInspection } from "@daggler/workflow";
+import type { WorkflowEdge, WorkflowInspection } from "@daggler/workflow";
 import {
   Branch,
   Expand,
@@ -36,7 +36,7 @@ type JobNode = Node<
     hasIncoming: boolean;
     hasOutgoing: boolean;
     editable?: boolean;
-    onAddDependent?: () => void;
+    onAddDependent?: (trigger: HTMLButtonElement) => void;
   },
   "job"
 >;
@@ -83,22 +83,28 @@ function JobTile({
         )}
         {job.steps.length === 0 && <small>{stepCount(0)}</small>}
       </div>
-      {selected && onAddDependent && (
-        <Button
-          className="job-tile-add nodrag nopan"
-          color="secondary"
-          variant="ghost"
-          size="xs"
-          uniform
-          title={`Add job after ${job.name}`}
-          aria-label={`Add job after ${job.name}`}
-          onClick={(event) => {
-            event.stopPropagation();
-            onAddDependent();
-          }}
-        >
-          <PlusSm12px aria-hidden="true" />
-        </Button>
+      {onAddDependent && (
+        <div className="job-stem nodrag nopan">
+          <Button
+            className="job-stem-add"
+            color="secondary"
+            variant="outline"
+            size="xs"
+            uniform
+            title={`Add job after ${job.name}`}
+            aria-label={`Add job after ${job.name}`}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === " ")
+                event.stopPropagation();
+            }}
+            onClick={(event) => {
+              event.stopPropagation();
+              onAddDependent(event.currentTarget);
+            }}
+          >
+            <PlusSm12px aria-hidden="true" />
+          </Button>
+        </div>
       )}
       {(hasOutgoing || editable) && (
         <Handle
@@ -263,7 +269,8 @@ type WorkflowGraphProps = {
   onSelect: (id: string | null) => void;
   onConnect?: (from: string, to: string) => void;
   onDisconnect?: (from: string, to: string) => Promise<boolean>;
-  onAddDependent?: (id: string) => void;
+  onAddDependent?: (id: string, trigger: HTMLButtonElement) => void;
+  onInsertOnEdge?: (edge: WorkflowEdge, trigger: HTMLButtonElement) => void;
 };
 
 export function WorkflowGraph({
@@ -275,6 +282,7 @@ export function WorkflowGraph({
   onConnect,
   onDisconnect,
   onAddDependent,
+  onInsertOnEdge,
 }: WorkflowGraphProps) {
   const [vertical, setVertical] = useState(
     () => window.matchMedia("(max-width: 600px)").matches,
@@ -407,7 +415,10 @@ export function WorkflowGraph({
             ...node.data,
             vertical,
             editable: Boolean(onConnect),
-            onAddDependent: onAddDependent && (() => onAddDependent(node.id)),
+            onAddDependent:
+              onAddDependent &&
+              ((trigger: HTMLButtonElement) =>
+                onAddDependent(node.id, trigger)),
             selected: node.id === selectedJobId,
           },
         }))}
@@ -443,7 +454,21 @@ export function WorkflowGraph({
           <Branch aria-hidden="true" /> Dependencies
         </Panel>
         {selectedEdge && (
-          <Panel position="bottom-left">
+          <Panel position="bottom-left" className="dependency-actions">
+            {onInsertOnEdge && (
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                aria-label={`Insert job between ${selectedEdge.source} and ${selectedEdge.target}`}
+                onClick={(event) => {
+                  const { source, target } = selectedEdge;
+                  onInsertOnEdge({ source, target }, event.currentTarget);
+                }}
+              >
+                Insert job
+              </Button>
+            )}
             <Button
               color="secondary"
               variant="outline"

@@ -90,11 +90,82 @@ try {
   await app.getByRole("button", { name: /^Lint$/ }).click();
   await app.getByText("SEC_WRITE_ALL").waitFor();
   await shot("lint", app.locator(".viewer"));
+  await app.getByRole("button", { name: "Graph", exact: true }).click();
+  const build = app.getByRole("group", { name: "Inspect Build job" });
+  const addAfterBuild = build.getByRole("button", {
+    name: "Add job after Build",
+  });
+  const stem = build.locator(".job-stem");
+  const inspector = app.getByRole("complementary", { name: "Job details" });
+  await build.hover();
+  await addAfterBuild.hover();
+  assert.equal(
+    await stem.evaluate((element) => getComputedStyle(element).opacity),
+    "1",
+  );
+  await addAfterBuild.press("Enter");
+  await inspector.getByLabel("Job ID").press("Escape");
+  await build.locator(".job-stem-add:focus").waitFor();
+  await addAfterBuild.press("Enter");
+  await inspector.getByLabel("Job ID").fill("verify");
+  await inspector.getByRole("textbox", { name: "Command" }).fill("echo verify");
+  await inspector.getByRole("button", { name: "Add job", exact: true }).click();
+  await inspector.getByRole("heading", { name: "verify" }).waitFor();
+  await app.getByRole("group", { name: "Edge from build to verify" }).waitFor();
+  await app
+    .getByRole("group", { name: "Edge from build to typecheck" })
+    .waitFor();
+
+  const selected = app.getByRole("group", { name: "Edge from build to test" });
+  await selected.press("Enter");
+  await app
+    .getByRole("button", { name: "Insert job between build and test" })
+    .click();
+  await inspector.getByLabel("Job ID").fill("release_verify");
+  await inspector
+    .getByRole("textbox", { name: "Command" })
+    .fill("echo release");
+  const previewInsertion = inspector.getByRole("button", {
+    name: "Preview insertion",
+  });
+  const insertionDiff = inspector.getByLabel("Dependency insertion diff");
+  await previewInsertion.click();
+  assert.match(
+    await insertionDiff.textContent(),
+    /^-    needs: build\n\+    needs: release_verify$/m,
+  );
+  assert.match(
+    await insertionDiff.textContent(),
+    /^\+  release_verify:[\s\S]*\+      - build/m,
+  );
+  await inspector
+    .getByRole("textbox", { name: "Command" })
+    .fill("echo reviewed release");
+  assert.equal(await insertionDiff.count(), 0);
+  await previewInsertion.click();
+  await inspector
+    .getByRole("button", { name: "Insert job", exact: true })
+    .click();
+  await inspector.getByRole("heading", { name: "release_verify" }).waitFor();
+  await app
+    .getByRole("group", { name: "Edge from build to release_verify" })
+    .waitFor();
+  await app
+    .getByRole("group", { name: "Edge from release_verify to test" })
+    .waitFor();
+  assert.equal(await selected.count(), 0);
+  assert.equal(
+    await app
+      .getByRole("group", { name: "Edge from build to typecheck" })
+      .count(),
+    1,
+  );
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(url + "?scene=checks&theme=dark");
   await shot("mobile", app.locator(".inline-card:has(h1)"));
   console.log(
-    "Verified exact step log, search, error jump, history, historical attempt restrictions, rerun review and receipt, dispatch inputs, inline check runs and source-linked security lint.",
+    "Verified exact step logs, search, error jump, history, rerun boundaries and receipt, dispatch inputs, inline checks, source-linked security lint, stem controls, and reviewed edge insertion.",
   );
 } finally {
   await browser.close();

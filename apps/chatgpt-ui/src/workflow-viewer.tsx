@@ -1,4 +1,8 @@
-import { readWorkflowStep, type WorkflowEditCommand } from "@daggler/workflow";
+import {
+  readWorkflowStep,
+  type WorkflowEdge,
+  type WorkflowEditCommand,
+} from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
   ArrowDownSm,
@@ -54,9 +58,11 @@ function WorkflowContent({
   refreshDraft,
 }: DocumentViewProps) {
   const [view, setView] = useState<View>(document.initialView ?? "graph");
-  const [addingJob, setAddingJob] = useState<{ prerequisite?: string } | null>(
-    null,
-  );
+  const [addingJob, setAddingJob] = useState<{
+    trigger: HTMLButtonElement;
+    prerequisite?: string;
+    edge?: WorkflowEdge;
+  } | null>(null);
   const [movingStep, setMovingStep] = useState(false);
   const stepsList = useRef<HTMLOListElement>(null);
   const moveFocus = useRef<{
@@ -80,7 +86,6 @@ function WorkflowContent({
   const discardButton = useRef<HTMLButtonElement>(null);
   const jobHeading = useRef<HTMLHeadingElement>(null);
   const focusJob = useRef<string | null>(null);
-  const addJobButton = useRef<HTMLButtonElement>(null);
   const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs, diagnostics } = document.inspection;
@@ -303,8 +308,9 @@ function WorkflowContent({
               color="secondary"
               variant="outline"
               size="sm"
-              ref={addJobButton}
-              onClick={() => setAddingJob({})}
+              onClick={(event) =>
+                setAddingJob({ trigger: event.currentTarget })
+              }
             >
               Add job
             </Button>
@@ -492,7 +498,14 @@ function WorkflowContent({
               onSelect={select}
               onAddDependent={
                 editable
-                  ? (prerequisite) => setAddingJob({ prerequisite })
+                  ? (prerequisite, trigger) =>
+                      setAddingJob({ prerequisite, trigger })
+                  : undefined
+              }
+              onInsertOnEdge={
+                editable
+                  ? (edge, trigger) =>
+                      setAddingJob({ edge, prerequisite: edge.source, trigger })
                   : undefined
               }
               onDisconnect={
@@ -516,14 +529,16 @@ function WorkflowContent({
               >
                 {addingJob ? (
                   <AddJob
-                    key={addingJob.prerequisite ?? ""}
+                    key={`${addingJob.prerequisite ?? ""}/${addingJob.edge?.target ?? ""}`}
                     prerequisite={addingJob.prerequisite}
+                    edge={addingJob.edge}
+                    document={document}
                     jobs={jobs}
                     commit={commit}
                     close={() => {
                       setAddingJob(null);
                       window.requestAnimationFrame(() =>
-                        addJobButton.current?.focus(),
+                        addingJob.trigger.focus(),
                       );
                     }}
                   />

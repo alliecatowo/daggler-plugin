@@ -17,6 +17,7 @@ import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
   type WorkflowDiagnostic,
+  type WorkflowEdge,
   type WorkflowInspection,
 } from "./index.ts";
 
@@ -81,6 +82,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
     runsOn: runnerLabel,
     needs: z.array(jobId).max(50).optional(),
     steps: z.array(stepSchema).min(1).max(50),
+    insertBetween: z.strictObject({ source: jobId, target: jobId }).optional(),
   }),
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
   workflowDependencyRepairSchema,
@@ -453,14 +455,18 @@ function replaceYamlScalar(
     }
   }
   if (!isScalar(current)) return unsupported();
-  requireDirect(current);
-  const [start, end] = range(current);
+  return replaceScalar(source, current, value);
+}
+
+function replaceScalar(source: string, scalar: Scalar, value: unknown) {
+  requireDirect(scalar);
+  const [start, end] = range(scalar);
   if (
-    current.srcToken?.type === "block-scalar" ||
+    scalar.srcToken?.type === "block-scalar" ||
     source.slice(start, end).includes("\n")
   )
     return unsupported();
-  if (Object.is(current.value, value)) return source;
+  if (Object.is(scalar.value, value)) return source;
 
   // A one-item flow sequence encodes scalar text safely for either collection style.
   const replacement = stringify([value], {
@@ -468,12 +474,68 @@ function replaceYamlScalar(
     flowCollectionPadding: false,
     lineWidth: 0,
     blockQuote: false,
-    defaultStringType: current.type,
+    defaultStringType: scalar.type,
   }).slice(1, -2);
   const before =
     start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
   const after = start === end && source[end] === "#" ? " " : "";
   return replace(source, start, end, before + replacement + after);
+}
+
+function insertionPrerequisite(
+  document: ReturnType<typeof parseDocument>,
+  jobs: YAMLMap,
+  { source, target }: WorkflowEdge,
+) {
+  validateDependency(jobs, target, source);
+  const downstream = jobs.get(target, true);
+  if (!isMap(downstream)) {
+    throw new EditRejected(
+      "TARGET_NOT_FOUND",
+      `Job "${target}" does not exist.`,
+    );
+  }
+  requireDirect(downstream);
+  const needs = dependencyPair(downstream)?.value;
+  if (isSeq(needs)) {
+    requireDirect(needs);
+    if (
+      needs.items.some(
+        (entry) => !isScalar(entry) || typeof entry.value !== "string",
+      )
+    )
+      return unsupported();
+  }
+  const entries = isSeq(needs) ? needs.items : [needs];
+  const matches = entries.filter(
+    (entry) => isScalar(entry) && entry.value === source,
+  );
+  const [prerequisite] = matches;
+  if (matches.length !== 1 || !isScalar(prerequisite)) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `Job "${target}" must depend directly on "${source}" to insert a job between them.`,
+    );
+  }
+  let downstreamValues: unknown;
+  try {
+    downstreamValues = document.toJS({ maxAliasCount: 32 }).jobs[target];
+  } catch (error) {
+    if (
+      error instanceof ReferenceError ||
+      error instanceof RangeError ||
+      error instanceof TypeError
+    )
+      return unsupported();
+    throw error;
+  }
+  if (containsJobReference(downstreamValues, source, "needs")) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `Job "${target}" reads needs.${source}. Update that reference before replacing its prerequisite.`,
+    );
+  }
+  return prerequisite;
 }
 
 function applyCommand(source: string, command: WorkflowEditCommand) {
@@ -495,9 +557,24 @@ function applyCommand(source: string, command: WorkflowEditCommand) {
   if (command.type === "job.add") {
     if (jobs.has(jobId))
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
-    const needs = [...new Set(command.needs)];
-    for (const need of needs) validateDependency(jobs, jobId, need);
-    return appendPair(source, jobs, jobId, jobValue(command));
+    const { insertBetween } = command;
+    const needs = insertBetween
+      ? [insertBetween.source, ...(command.needs ?? [])]
+      : command.needs;
+    const value = jobValue({ ...command, needs });
+    if ((value.needs?.length ?? 0) > 50) {
+      throw new EditRejected(
+        "INVALID_COMMAND",
+        "A new job can have at most 50 prerequisites.",
+      );
+    }
+    for (const need of value.needs ?? []) validateDependency(jobs, jobId, need);
+    const prerequisite =
+      insertBetween && insertionPrerequisite(document, jobs, insertBetween);
+    const appended = appendPair(source, jobs, jobId, value);
+    return prerequisite
+      ? replaceScalar(appended, prerequisite, jobId)
+      : appended;
   }
 
   if (!jobs.has(jobId))
@@ -726,10 +803,6 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     return unsupported();
   }
 
-  const reference = new RegExp(
-    String.raw`(?:^|[^\w.-])(?:needs|jobs)\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
-    "i",
-  );
   const remaining = parseDocument(next, { schema: "core" });
   if (remaining.errors.length) return unsupported();
   let actual: unknown;
@@ -749,22 +822,35 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
     }
     throw error;
   }
-  const values: unknown[] = [actual];
+  if (containsJobReference(actual, jobId, "needs|jobs")) {
+    throw new EditRejected(
+      "INVALID_DEPENDENCY",
+      `Update the remaining workflow reference to "${jobId}" before removing this job.`,
+    );
+  }
+  return next;
+}
+
+function containsJobReference(
+  root: unknown,
+  jobId: string,
+  contexts: "needs" | "needs|jobs",
+) {
+  const reference = new RegExp(
+    String.raw`(?:^|[^\w.-])(?:${contexts})\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
+    "i",
+  );
+  const values: unknown[] = [root];
   const seen = new Set<object>();
   while (values.length) {
     const value = values.pop();
-    if (typeof value === "string" && reference.test(value)) {
-      throw new EditRejected(
-        "INVALID_DEPENDENCY",
-        `Update the remaining workflow reference to "${jobId}" before removing this job.`,
-      );
-    }
+    if (typeof value === "string" && reference.test(value)) return true;
     if (value && typeof value === "object" && !seen.has(value)) {
       seen.add(value);
       for (const member of Object.values(value)) values.push(member);
     }
   }
-  return next;
+  return false;
 }
 
 function editableStep(job: YAMLMap, index: number) {

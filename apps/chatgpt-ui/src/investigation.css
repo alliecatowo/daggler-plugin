@@ -129,15 +129,40 @@
   font-size: 11px;
   color: var(--color-text-secondary);
 }
-.graph .job-tile-add {
+.job-stem {
   position: absolute;
-  inset-inline-end: 6px;
-  top: 5px;
+  inset-inline-start: calc(100% - 2px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding-inline-start: 12px;
+  opacity: 0;
+  pointer-events: none;
+}
+.graph[data-vertical="true"] .job-stem {
+  inset-inline-start: calc(50% + 7px);
+  top: calc(100% - 2px);
+  transform: none;
+  padding: 3px 0 0 5px;
+}
+.job-tile:hover .job-stem,
+.job-tile[data-selected="true"] .job-stem,
+.react-flow__node-job:focus-within .job-stem {
+  opacity: 1;
+  pointer-events: auto;
+}
+.graph .job-stem-add {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   background: var(--color-surface);
   border: 1px solid var(--color-border-subtle);
 }
-.job-tile:has(.job-tile-add) .node-heading {
-  padding-right: 36px;
+.dependency-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .viewer .graph-workspace:not(:has(.inspector)) {
   grid-template-columns: minmax(0, 1fr);

@@ -252,6 +252,13 @@ test("requires linked identity and exposes private YAML and diff only to the wid
         expectedRevision: 0,
         commands: [
           { type: "job.setRunner", jobId: "build", runsOn: "macos-latest" },
+          {
+            type: "job.add",
+            jobId: "package_artifact",
+            runsOn: "ubuntu-latest",
+            steps: [{ type: "run", run: "echo package" }],
+            insertBetween: { source: "test", target: "verify" },
+          },
         ],
       },
     });
@@ -262,6 +269,14 @@ test("requires linked identity and exposes private YAML and diff only to the wid
     );
     assert.deepEqual(modified.structuredContent?.origin, runOrigin);
     assert.match(String(modified._meta?.diff), /^\+.*runs-on: macos-latest$/m);
+    assert.match(
+      String(modified._meta?.diff),
+      /^\+    needs: \[lint, package_artifact\]$/m,
+    );
+    assert.match(
+      String(modified._meta?.diff),
+      /^\+  package_artifact:[\s\S]*^\+      - test$/m,
+    );
     const preview = await client.callTool({
       name: "preview_workflow_diff",
       arguments: { draftId },

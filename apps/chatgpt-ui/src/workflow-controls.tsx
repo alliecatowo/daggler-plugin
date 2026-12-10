@@ -1,7 +1,8 @@
 import {
+  applyWorkflowEdit,
   jobYaml,
   workflowStepConversionSchema,
-  type JobDefinition,
+  type WorkflowEdge,
   type WorkflowEditCommand,
   type WorkflowEditStep,
   type WorkflowJob,
@@ -20,6 +21,8 @@ import {
 } from "react";
 
 import { jobTemplates } from "./workflow-templates";
+import { WorkflowDiff } from "./workflow-diagnostics";
+import type { WorkflowDocument } from "./workflow-document";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];
@@ -57,11 +60,15 @@ function newStep(step?: WorkflowEditStep): JobStepFields {
 
 export function AddJob({
   prerequisite,
+  edge,
+  document,
   jobs,
   commit,
   close,
 }: {
   prerequisite?: string;
+  edge?: WorkflowEdge;
+  document: Pick<WorkflowDocument, "source" | "revision" | "path">;
   jobs: WorkflowJob[];
   commit: Commit;
   close: () => void;
@@ -75,8 +82,17 @@ export function AddJob({
   const [feedback, setFeedback] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   const pendingFocus = useRef<string | null>(null);
-  const optionalNeeds = jobs.filter(({ id }) => id !== prerequisite);
+  const optionalNeeds = jobs.filter(
+    ({ id }) => id !== prerequisite && id !== edge?.target,
+  );
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<{
+    request: string;
+    expectedRevision: number;
+    source: string;
+    diff: string;
+  }>();
+  const previewRegion = useRef<HTMLElement>(null);
   const template = jobTemplates.find(({ id }) => id === templateId);
   const [first] = steps;
   const empty =
@@ -94,6 +110,10 @@ export function AddJob({
       ?.focus();
   }, [steps]);
 
+  useLayoutEffect(() => {
+    previewRegion.current?.focus();
+  }, [preview]);
+
   function insertTemplate() {
     if (!template || !canInsert) return;
     const additions = template.steps.map((step) => newStep(step));
@@ -109,12 +129,13 @@ export function AddJob({
     setFeedback(undefined);
   }
 
-  const command: JobDefinition = {
+  const command: Extract<WorkflowEditCommand, { type: "job.add" }> = {
     type: "job.add",
     jobId: jobId.trim(),
     name: name.trim() || undefined,
     runsOn: runner,
     needs: prerequisite ? [prerequisite, ...needs] : needs,
+    ...(edge && { insertBetween: edge }),
     steps: steps.map(({ kind, run, uses, inputs }) =>
       kind === "run"
         ? { type: "run", run }
@@ -129,6 +150,12 @@ export function AddJob({
           },
     ),
   };
+  const currentPreview =
+    preview?.expectedRevision === document.revision &&
+    preview.source === document.source &&
+    preview.request === JSON.stringify(command)
+      ? preview
+      : undefined;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -146,6 +173,27 @@ export function AddJob({
       }
     }
     setFeedback(undefined);
+    if (edge && !currentPreview) {
+      const edit = applyWorkflowEdit(
+        {
+          source: document.source,
+          revision: document.revision,
+          path: document.path ?? undefined,
+        },
+        { expectedRevision: document.revision, commands: [command] },
+      );
+      if (edit.ok) {
+        setPreview({
+          request: JSON.stringify(command),
+          expectedRevision: document.revision,
+          source: document.source,
+          diff: edit.diff,
+        });
+      } else {
+        setFeedback(edit.message);
+      }
+      return;
+    }
     setSaving(true);
     try {
       // A successful add selects the new job and opens its inspector.
@@ -160,8 +208,20 @@ export function AddJob({
       ref={form}
       className="edit-form"
       onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented && !saving) {
+          event.stopPropagation();
+          close();
+        }
+      }}
     >
-      <h2>{prerequisite ? `Add job after ${prerequisite}` : "Add job"}</h2>
+      <h2>
+        {edge
+          ? `Insert job between ${edge.source} and ${edge.target}`
+          : prerequisite
+            ? `Add job after ${prerequisite}`
+            : "Add job"}
+      </h2>
       <fieldset className="job-add-fields" disabled={saving}>
         <label>
           Job ID
@@ -400,18 +460,40 @@ export function AddJob({
             Add step
           </Button>
         </div>
-        <details className="author-preview">
-          <summary>Preview job YAML</summary>
-          {command.jobId ? (
-            <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
-          ) : (
-            <p>Enter a job ID to preview its YAML.</p>
-          )}
-        </details>
+        {edge ? (
+          currentPreview && (
+            <section
+              ref={previewRegion}
+              className="author-preview"
+              aria-label="Dependency insertion preview"
+              tabIndex={-1}
+            >
+              <p>Changes to revision {currentPreview.expectedRevision}</p>
+              <WorkflowDiff
+                diff={currentPreview.diff}
+                label="Dependency insertion diff"
+                compact
+              />
+            </section>
+          )
+        ) : (
+          <details className="author-preview">
+            <summary>Preview job YAML</summary>
+            {command.jobId ? (
+              <pre aria-label="Generated job YAML">{jobYaml(command)}</pre>
+            ) : (
+              <p>Enter a job ID to preview its YAML.</p>
+            )}
+          </details>
+        )}
         {feedback && <p role="alert">{feedback}</p>}
         <div className="edit-actions">
           <Button type="submit" color="primary" size="sm">
-            Add job
+            {edge
+              ? currentPreview
+                ? "Insert job"
+                : "Preview insertion"
+              : "Add job"}
           </Button>
           <Button
             type="button"
@@ -424,7 +506,7 @@ export function AddJob({
           </Button>
         </div>
       </fieldset>
-      {saving && <p role="status">Adding job…</p>}
+      {saving && <p role="status">{edge ? "Inserting job…" : "Adding job…"}</p>}
     </form>
   );
 }

@@ -78,6 +78,66 @@ test("adds a job atomically and preserves unrelated source byte for byte", () =>
   assert.equal(applyPatch(base, result.diff), result.source);
 });
 
+const insertVerify: WorkflowEditCommand = {
+  type: "job.add",
+  jobId: "verify",
+  runsOn: "ubuntu-latest",
+  steps: [{ type: "run", run: "echo verify" }],
+  insertBetween: { source: "build", target: "test" },
+};
+
+test("inserts on a single edge and preserves the other fork and join dependencies", () => {
+  const source = base
+    .replace(
+      "  test: # important",
+      "  lint:\n    uses: ./.github/workflows/lint.yml\n    needs: build\n  test: # important",
+    )
+    .replace(
+      "needs: build # documented edge",
+      "needs: ['build', lint] # documented edge",
+    )
+    .replaceAll("\n", "\r\n");
+  const result = edit([insertVerify], source);
+  assert.ok(result.ok);
+  assert.equal(result.revision, 4);
+  assert.deepEqual(result.inspection.edges, [
+    { source: "build", target: "lint" },
+    { source: "verify", target: "test" },
+    { source: "lint", target: "test" },
+    { source: "build", target: "verify" },
+  ]);
+  assert.equal(
+    result.source,
+    source
+      .replace("['build', lint]", "['verify', lint]")
+      .replace(
+        "# This belongs",
+        "  verify:\r\n    runs-on: ubuntu-latest\r\n    needs:\r\n      - build\r\n    steps:\r\n      - run: echo verify\r\n# This belongs",
+      ),
+  );
+  assert.equal(applyPatch(source, result.diff), result.source);
+});
+
+test("rejects an insertion if the edge is gone, referenced, stale, or would introduce a cycle", () => {
+  const missing = edit(
+    [insertVerify],
+    base.replace("needs: build", "needs: []"),
+  );
+  assert.ok(!missing.ok && missing.code === "INVALID_DEPENDENCY");
+  const referenced = edit(
+    [insertVerify],
+    base.replace(
+      "    needs: build",
+      "    if: needs['build'].result == 'success'\n    needs: build",
+    ),
+  );
+  assert.ok(!referenced.ok && referenced.code === "INVALID_DEPENDENCY");
+  const stale = edit([insertVerify], base, 2);
+  assert.ok(!stale.ok && stale.code === "REVISION_CONFLICT");
+  const cycle = edit([{ ...insertVerify, needs: ["test"] }]);
+  assert.ok(!cycle.ok && cycle.code === "VALIDATION_FAILED");
+});
+
 test("updates dependency shapes without deleting inline or standalone comments", () => {
   const additional = base
     .replace(

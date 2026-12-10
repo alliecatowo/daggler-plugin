@@ -1,7 +1,10 @@
 import { stringify } from "yaml";
 import type { WorkflowEditCommand, WorkflowEditStep } from "./edits.ts";
 
-export type JobDefinition = Extract<WorkflowEditCommand, { type: "job.add" }>;
+export type JobDefinition = Omit<
+  Extract<WorkflowEditCommand, { type: "job.add" }>,
+  "insertBetween"
+>;
 
 export function stepValue(step: WorkflowEditStep) {
   const name = step.name ? { name: step.name } : {};

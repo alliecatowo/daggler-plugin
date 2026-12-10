@@ -372,11 +372,6 @@ body {
   pointer-events: auto;
 }
 
-.job-tile-add {
-  flex: none;
-  margin-inline-start: auto;
-}
-
 .inspector {
   min-width: 0;
   padding: 16px;
@@ -772,9 +767,8 @@ body {
   gap: 6px;
 }
 
-.job-template-controls {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
+.job-template-controls > button {
+  justify-self: start;
 }
 
 .job-action-input {
