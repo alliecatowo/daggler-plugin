@@ -19,7 +19,10 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { githubErrorMessage } from "../github/client.ts";
+import {
+  GitHubRunFilterMismatch,
+  githubErrorMessage,
+} from "../github/client.ts";
 import { WorkflowDraftStore, type DraftDocument } from "./store.ts";
 
 export { WorkflowDraftStore } from "./store.ts";
@@ -35,7 +38,9 @@ export interface DraftToolsOptions {
   githubRunSource?(
     authInfo: AuthInfo | undefined,
     origin: RunWorkflowOrigin,
-  ): Promise<{ path: string; source: string; headSha: string } | undefined>;
+  ): Promise<
+    { path: string; source: string; origin: RunWorkflowOrigin } | undefined
+  >;
   githubRepositorySource?(
     authInfo: AuthInfo | undefined,
     origin: RepositoryWorkflowOrigin,
@@ -270,7 +275,7 @@ export function registerDraftTools(
       {
         title: "Create a private draft from a GitHub run",
         description:
-          "When the user requests it, copy the workflow from the exact GitHub run attempt and commit into a private, editable Daggler draft.",
+          "When the user requests it, use the origin returned by open_run_workflow to copy that exact GitHub run attempt, commit and workflow path into a private, editable draft.",
         inputSchema: runWorkflowOriginSchema,
         outputSchema: output,
         annotations: { ...annotateCreate, openWorldHint: true },
@@ -285,20 +290,25 @@ export function registerDraftTools(
                 "UNAUTHENTICATED",
                 "Reconnect GitHub to open this run.",
               );
-            if (workflow.headSha !== origin.headSha.toLowerCase())
+            if (
+              workflow.origin.headSha !== origin.headSha.toLowerCase() ||
+              (origin.path !== undefined && workflow.path !== origin.path)
+            )
               return failure(
                 "SOURCE_CHANGED",
-                "The run’s source commit did not match. Reopen its workflow and try again.",
+                "The run’s workflow path or commit changed. Reopen its workflow and try again.",
               );
             if (!workflowPath.safeParse(workflow.path).success)
               return failure(
                 "INVALID_WORKFLOW",
                 "The run’s workflow path is not supported.",
               );
-            const draft = store.create(owner, workflow.path, workflow.source, {
-              ...origin,
-              headSha: workflow.headSha,
-            });
+            const draft = store.create(
+              owner,
+              workflow.path,
+              workflow.source,
+              workflow.origin,
+            );
             return draft
               ? draftResponse(
                   draft,
@@ -309,7 +319,12 @@ export function registerDraftTools(
                   "The run did not return editable GitHub Actions YAML.",
                 );
           } catch (error) {
-            return failure("GITHUB_SOURCE", githubErrorMessage(error));
+            return failure(
+              error instanceof GitHubRunFilterMismatch
+                ? "SOURCE_CHANGED"
+                : "GITHUB_SOURCE",
+              githubErrorMessage(error),
+            );
           }
         }),
     );
@@ -407,16 +422,24 @@ export function registerDraftTools(
     {
       title: "Preview a private workflow draft diff",
       description:
-        "Show the unified YAML diff from the original draft source through the current revision. This is static review only.",
-      inputSchema: inputId,
+        "Show the unified YAML diff in the workspace. Pass expectedRevision after an edit to review that exact revision against the original YAML. This is static review only.",
+      inputSchema: inputId.extend({ expectedRevision: revision.optional() }),
       outputSchema: output,
       annotations: annotateRead,
       _meta,
     },
-    ({ draftId }, { authInfo }) =>
+    ({ draftId, expectedRevision }, { authInfo }) =>
       withOwner(authInfo, (owner) => {
         const draft = store.get(owner, draftId);
         if (!draft) return failure("NOT_FOUND", "Workflow draft not found.");
+        if (
+          expectedRevision !== undefined &&
+          draft.revision !== expectedRevision
+        )
+          return failure(
+            "REVISION_CONFLICT",
+            "The draft changed. Reopen it to review the current revision.",
+          );
         return draftResponse(
           draft,
           draft.diff.length > 0

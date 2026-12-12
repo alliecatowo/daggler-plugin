@@ -79,7 +79,7 @@ export function createDraftBridge() {
             origin.attempt !== runOrigin.attempt
           )
             throw new Error("No fixture matches this run attempt.");
-          return { ...file, headSha: runOrigin.headSha };
+          return { ...file, origin: runOrigin };
         },
       });
     try {

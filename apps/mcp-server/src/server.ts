@@ -31,7 +31,7 @@ import {
 } from "./actionlint.ts";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
-import { GitHubActions, GitHubToolError } from "./github/client.ts";
+import { GitHubActions } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
 import { registerRepositorySettings } from "./native/repository-settings.ts";
@@ -320,15 +320,7 @@ export function createMcpServer({
         githubRunSource: async (authInfo, origin) => {
           const token = await github.authorize(authInfo);
           if (!token) return;
-          const { path, source, run } = await new GitHubActions(
-            token,
-          ).getWorkflowSource(origin);
-          if (run.id !== origin.runId || run.attempt !== origin.attempt) {
-            throw new GitHubToolError(
-              "GitHub did not return the selected run attempt.",
-            );
-          }
-          return { path, source, headSha: run.headSha };
+          return new GitHubActions(token).getWorkflowSource(origin);
         },
         githubRepositorySource: async (authInfo, origin) => {
           const token = await github.authorize(authInfo);
