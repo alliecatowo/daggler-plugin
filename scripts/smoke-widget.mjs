@@ -392,6 +392,8 @@ const hostHtml = `<!doctype html>
   };
   const failDefault = query.has("failDefault");
   const lostDefault = query.has("lostDefault");
+  let emptyDiscovery = query.has("emptyDiscovery");
+  let delayRefresh = false;
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
@@ -420,7 +422,7 @@ const hostHtml = `<!doctype html>
   window.openAppPath = (url) => {
     notify("ui/notifications/host-context-changed", {"openai/deepLink": {url}});
   };
-  window.addEventListener("message", (event) => {
+  window.addEventListener("message", async (event) => {
     if (event.source !== widget || event.origin !== location.origin) return;
     const { id, method, params } = event.data;
     window.requests.push({method, params});
@@ -575,6 +577,18 @@ const hostHtml = `<!doctype html>
       send({id, result: {content: [], structuredContent: {revision, version: "1.7.12", diagnostics}}});
     }
     if (github && method === "tools/call" && params.name === "list_repositories") {
+      if (emptyDiscovery) {
+        emptyDiscovery = false;
+        delayRefresh = true;
+        send({id, result: {content: [], structuredContent: {
+          kind: "github-repositories", repositories: [], defaultRepositoryUnavailable: true
+        }}});
+        return;
+      }
+      if (delayRefresh) {
+        delayRefresh = false;
+        await new Promise((resolve) => { window.releaseDiscovery = resolve; });
+      }
       if (failDiscovery && params.arguments.includeDefault === true) {
         failDiscovery = false;
         send({id, result: {
@@ -1187,6 +1201,35 @@ try {
   ]);
   await app.getByText("Acme/pipeline", { exact: true }).waitFor();
   await app.getByText("Acme/other", { exact: true }).waitFor();
+
+  await page.goto(`${url}/?mode=fullscreen&github&emptyDiscovery`);
+  await browseGitHub.click();
+  const repositories = app.getByRole("region", {
+    name: "Connected repositories",
+  });
+  await repositories.getByText(/No connected repositories/).waitFor();
+  assert.equal(
+    await repositories.getByText(/Choose a connected repository/).count(),
+    0,
+  );
+  await repositories
+    .getByRole("button", { name: "Refresh repositories" })
+    .click();
+  await app
+    .getByRole("status")
+    .filter({ hasText: "Loading repositories…" })
+    .waitFor();
+  await page.waitForFunction(
+    () => typeof window.releaseDiscovery === "function",
+  );
+  await page.evaluate(() => window.releaseDiscovery());
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    { name: "list_repositories", arguments: {} },
+    openOther,
+  ]);
 
   // A delayed repository result must not overwrite a newer navigation.
   await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);

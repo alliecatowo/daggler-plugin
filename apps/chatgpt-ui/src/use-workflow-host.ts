@@ -88,7 +88,7 @@ function initialTheme(): Theme {
 
 type ViewerState =
   | { kind: "cancelled" }
-  | { kind: "loading" }
+  | { kind: "loading"; message?: string }
   | {
       kind: "home";
       githubAvailable: boolean;
@@ -780,7 +780,11 @@ export function useWorkflowHost() {
           }
         : undefined,
     );
-    setState({ kind: "loading" });
+    setState({
+      kind: "loading",
+      message:
+        name === "list_repositories" ? "Loading repositories…" : undefined,
+    });
     try {
       const result = await host.app.callServerTool(tool);
       if (id !== requestId.current) return;

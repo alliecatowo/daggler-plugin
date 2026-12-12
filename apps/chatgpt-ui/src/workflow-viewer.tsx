@@ -1987,7 +1987,7 @@ export function WorkflowViewer() {
       )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
-          Opening workflow…
+          {state.message ?? "Opening workflow…"}
         </div>
       )}
       {state.kind === "error" && (

@@ -35,7 +35,7 @@ type GitHubProps = RunMonitorHost & {
   openTool: (
     name: string,
     args: Record<string, unknown>,
-    options?: { restoreRuns?: boolean },
+    options?: { restoreRuns?: boolean; retainPrevious?: boolean },
   ) => Promise<void>;
   openLink: (url: string) => void;
   onAsk?: (prompt: string, send?: boolean) => Promise<string>;
@@ -125,7 +125,7 @@ export function GitHubViewer({
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
-        {view.defaultRepositoryUnavailable && (
+        {view.repositories.length > 0 && view.defaultRepositoryUnavailable && (
           <p role="status" className="text-sm text-secondary">
             Couldn’t open your default repository. Choose a connected
             repository.
@@ -163,10 +163,28 @@ export function GitHubViewer({
             )}
           </ul>
         ) : (
-          <p>
-            Install the Daggler GitHub App on a repository you can access, then
-            reopen this list.
-          </p>
+          <div>
+            <p>
+              No connected repositories. Check that the Daggler GitHub App has
+              access to the repository you want to open.
+            </p>
+            {canChangeScope && (
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void openTool(
+                    "list_repositories",
+                    {},
+                    { retainPrevious: false },
+                  )
+                }
+              >
+                Refresh repositories
+              </Button>
+            )}
+          </div>
         )}
       </section>
     );
