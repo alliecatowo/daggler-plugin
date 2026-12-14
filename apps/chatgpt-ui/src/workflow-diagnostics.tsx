@@ -1,3 +1,4 @@
+import { WorkflowDiff } from "./workflow-diff";
 import { isRepositorySnapshot } from "./workflow-document";
 import { DiagnosticRow } from "./atlas/diagnostic-row";
 import {
@@ -9,35 +10,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { SourceAnchor } from "./workflow-source-anchor";
 import type { WorkflowDocument } from "./workflow-document";
 
-export function WorkflowDiff({
-  diff,
-  label = "Unified workflow diff",
-  compact = false,
-}: {
-  diff: string;
-  label?: string;
-  compact?: boolean;
-}) {
-  const lines = diff.split("\n");
-  const firstHunk = compact
-    ? lines.findIndex((line) => line.startsWith("@@ "))
-    : 0;
-  return (
-    <pre className="source-view review-diff" tabIndex={0} aria-label={label}>
-      {lines.slice(Math.max(0, firstHunk)).map((line, index) => (
-        <span
-          key={index}
-          data-change={
-            line[0] === "+" ? "added" : line[0] === "-" ? "removed" : undefined
-          }
-        >
-          {line}
-          {"\n"}
-        </span>
-      ))}
-    </pre>
-  );
-}
+export { WorkflowDiff };
 
 type Preview = NonNullable<ReturnType<typeof previewWorkflowRepair>>;
 type ApplyRepair = (repair: Preview) => Promise<void>;

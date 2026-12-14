@@ -258,6 +258,15 @@
 .graph[data-vertical="true"] .job-tile.atlas-job {
   width: 148px;
 }
+/* In vertical layouts the output is on the bottom edge, above the inspector. */
+@media (max-width: 600px) {
+  .graph-workspace > .graph[data-vertical="true"] + .inspector {
+    position: static;
+    align-self: stretch;
+    max-height: 46dvh;
+    margin-block: 8px 16px;
+  }
+}
 .graph .job-tile.atlas-job[data-selected="true"],
 .graph .react-flow__node-job:focus-visible .atlas-job {
   border-color: light-dark(#478762, #8fb99c);
@@ -318,19 +327,27 @@
   font-size: 12px;
   line-height: 1.5;
 }
+/* Keep React Flow's measured port fixed while the dot opens into the add button. */
 .atlas-outlet {
   position: absolute;
-  left: 100%;
-  top: 50%;
-  width: max-content;
-  height: 32px;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  transform: translateY(-50%);
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
 }
 .atlas-outlet .atlas-stem-action {
   padding: 0;
+}
+.atlas-outlet .atlas-stem-action svg {
+  pointer-events: none;
+  transform: scale(0.42);
+}
+.atlas-job:is(:hover, :focus-within, [data-selected="true"]) .atlas-outlet svg,
+.react-flow__node-job:focus-visible .atlas-outlet svg {
+  transform: scale(1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .atlas-outlet svg {
+    transition: transform 120ms ease-out;
+  }
 }
 .atlas-stem-action {
   width: 28px;
@@ -367,10 +384,6 @@
   opacity: 0;
   pointer-events: none;
 }
-/* Keep hover active while the pointer crosses the outlet to its button. */
-.atlas-job:is(:hover, :focus-within, [data-selected="true"]) .atlas-outlet {
-  pointer-events: auto;
-}
 .atlas-job .react-flow__handle {
   z-index: 2;
 }
@@ -383,6 +396,12 @@
 .react-flow__node-job:focus-visible .atlas-stem-action,
 .react-flow__edge:is(:hover, :focus-within, .selected) .atlas-edge-outlet {
   pointer-events: auto;
+}
+/* A connection started at an input must land on the handle itself. */
+.react-flow:has(.target:is(.connectingfrom, .clickconnecting))
+  .atlas-outlet
+  .atlas-stem-action {
+  pointer-events: none;
 }
 .atlas-edge-outlet {
   overflow: visible;
