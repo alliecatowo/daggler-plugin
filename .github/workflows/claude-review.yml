@@ -14,7 +14,10 @@ concurrency:
 jobs:
   review:
     name: Review the diff
-    if: ${{ !github.event.pull_request.draft && github.event.pull_request.user.login != 'github-actions[bot]' }}
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.user.login != 'github-actions[bot]'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -27,6 +30,7 @@ jobs:
       # The workflow and working tree come from main. Fetch the PR only as Git objects.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare the pull request diff
@@ -40,6 +44,12 @@ jobs:
           if [[ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]]; then
             echo "The pull request changed before review started."
             exit 0
+          fi
+          if ! git diff --no-ext-diff --no-textconv --no-renames --quiet \
+            "$BASE_SHA...$HEAD_SHA" -- .github mise.toml mise.lock \
+            scripts/publish-claude-review.mjs scripts/publish-claude-review.test.mjs; then
+            echo "::error::Changes to CI or the reviewer require independent manual review."
+            exit 1
           fi
           git -c core.quotePath=false diff --no-ext-diff --no-textconv --find-renames \
             "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/daggler-review.patch"
@@ -55,9 +65,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          allow_fork_prs: "true"
-          allowed_non_write_users: "*"
-          allowed_bots: "*"
+          allow_fork_prs: "false"
           prompt: |
             Review PR #${{ github.event.pull_request.number }} at commit ${{ github.event.pull_request.head.sha }}.
             Read the entire patch at ${{ runner.temp }}/daggler-review.patch before deciding. The
@@ -92,11 +100,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       - name: Publish the verdict
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           VERDICT: ${{ needs.review.outputs.verdict }}
         run: node scripts/publish-claude-review.mjs
