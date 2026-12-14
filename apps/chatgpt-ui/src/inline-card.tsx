@@ -356,7 +356,11 @@ export function InlineCard({
               {summary.evidence ?? "GitHub"}
             </span>
             {summary.status && (
-              <Badge className="inline-card-status" color={summary.status.tone}>
+              <Badge
+                className="inline-card-status"
+                color={summary.status.tone}
+                data-tone={summary.status.tone}
+              >
                 {summary.status.label}
               </Badge>
             )}

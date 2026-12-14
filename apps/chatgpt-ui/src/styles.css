@@ -1021,6 +1021,11 @@ body {
   text-transform: capitalize;
 }
 
+[data-theme="dark"] .inline-card-status[data-tone="danger"] {
+  color: #ffb4ad;
+  background: #471b1a;
+}
+
 .inline-card-evidence > span:first-child {
   color: var(--color-text-secondary);
 }
