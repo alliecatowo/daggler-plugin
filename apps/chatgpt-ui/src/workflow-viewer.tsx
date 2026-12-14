@@ -485,6 +485,12 @@ function WorkflowContent({
         onAsk={onAsk}
       />
     );
+  const firstActionlintIssue = lint.report?.result?.diagnostics.find(
+    ({ line }) => line !== undefined,
+  );
+  const actionlintAnchor = firstActionlintIssue?.line
+    ? { line: firstActionlintIssue.line, column: firstActionlintIssue.column }
+    : undefined;
   const diagnosticPanel = diagnostics.length > 0 && (
     <WorkflowDiagnostics
       document={diagnosed}
@@ -600,6 +606,16 @@ function WorkflowContent({
                     onClick={lint.runRemote}
                   >
                     Run actionlint
+                  </Button>
+                )}
+                {actionlintAnchor && (
+                  <Button
+                    size="sm"
+                    color="secondary"
+                    variant="outline"
+                    onClick={() => openSourceAt(actionlintAnchor)}
+                  >
+                    Go to first actionlint issue
                   </Button>
                 )}
               </section>

@@ -938,6 +938,12 @@ test("HTTP MCP reviews a repaired draft from the exact failed attempt and reads 
     arguments: { ...edit, operationId: randomUUID() },
   });
   assert.equal(stale._meta?.code, "REVISION_CONFLICT");
+  assert.deepEqual(stale.content, [
+    {
+      type: "text",
+      text: "The selected draft changed. Reopen it and use Edit in ChatGPT to attach the current revision before editing again.",
+    },
+  ]);
 
   const staleRead = await client.callTool({
     name: "preview_workflow_diff",

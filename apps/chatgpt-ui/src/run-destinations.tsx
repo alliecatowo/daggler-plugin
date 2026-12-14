@@ -73,30 +73,20 @@ export function RunDestinations({
           role="group"
           aria-label="Run destination"
         >
-          <button
-            type="button"
-            disabled={!local}
-            onClick={() => choose("local")}
-          >
-            <strong>Run locally</strong>
-            <small>
-              {local
-                ? localDraft
-                  ? "Unsaved draft · act · Docker"
-                  : "act · Docker"
-                : "Open a file in a paired checkout"}
-            </small>
-          </button>
-          <button
-            type="button"
-            disabled={!cloud}
-            onClick={() => choose("cloud")}
-          >
-            <strong>Run in cloud</strong>
-            <small>
-              {cloud ? "GitHub Actions" : "Requires an approved GitHub ref"}
-            </small>
-          </button>
+          {local && (
+            <button type="button" onClick={() => choose("local")}>
+              <strong>Run locally</strong>
+              <small>
+                {localDraft ? "Unsaved draft · act · Docker" : "act · Docker"}
+              </small>
+            </button>
+          )}
+          {cloud && (
+            <button type="button" onClick={() => choose("cloud")}>
+              <strong>Run on GitHub Actions</strong>
+              <small>Review the ref and inputs</small>
+            </button>
+          )}
           <button type="button" onClick={() => choose("simulate")}>
             <strong>Simulate</strong>
             <small>Preview triggers and dependencies</small>

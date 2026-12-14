@@ -46,7 +46,12 @@ try {
   const find = (message) =>
     diagnostics.getByRole("button").filter({ hasText: message });
   await openLint();
-  await find(/unexpected key "banana"/).click();
+  await find(/unexpected key "banana"/).waitFor();
+  const firstIssue = app.getByRole("button", {
+    name: "Go to first actionlint issue",
+    exact: true,
+  });
+  await firstIssue.click();
   assert.ok(await app.locator(".cm-lintRange-error").count());
   assert.ok(
     await buffer.evaluate((node) =>
@@ -116,6 +121,7 @@ try {
       .count(),
     0,
   );
+  assert.equal(await firstIssue.count(), 0);
   await lint.press("Escape");
   await app.getByRole("button", { name: "YAML", exact: true }).click();
   await buffer.waitFor();

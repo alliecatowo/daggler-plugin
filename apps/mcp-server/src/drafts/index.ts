@@ -524,7 +524,9 @@ export function registerDraftTools(
         if (!result.ok)
           return failure(
             result.code,
-            result.message,
+            result.code === "REVISION_CONFLICT"
+              ? "The selected draft changed. Reopen it and use Edit in ChatGPT to attach the current revision before editing again."
+              : result.message,
             "commandIndex" in result
               ? { commandIndex: result.commandIndex }
               : {},

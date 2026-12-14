@@ -129,6 +129,7 @@ export function WorkspaceJobSelectors({
   const rerunJobs = reviewJob
     ? jobs.filter(({ id }) => evidence.get(id)?.rerunJobId !== undefined)
     : [];
+  const canRerun = Boolean(reviewRun) || rerunJobs.length > 0;
   useAnchoredPopover(
     Boolean(menu),
     menu === "rerun" ? rerunTrigger : jobsTrigger,
@@ -197,18 +198,20 @@ export function WorkspaceJobSelectors({
         if (event.key === "Escape" && menu) choose(() => {});
       }}
     >
-      <Button
-        ref={rerunTrigger}
-        size="sm"
-        color="secondary"
-        variant="outline"
-        aria-expanded={menu === "rerun"}
-        aria-controls={menu === "rerun" ? id : undefined}
-        onClick={() => setMenu(menu === "rerun" ? undefined : "rerun")}
-      >
-        <Reload aria-hidden="true" /> Re-run jobs{" "}
-        <ChevronDown aria-hidden="true" />
-      </Button>
+      {canRerun && (
+        <Button
+          ref={rerunTrigger}
+          size="sm"
+          color="secondary"
+          variant="outline"
+          aria-expanded={menu === "rerun"}
+          aria-controls={menu === "rerun" ? id : undefined}
+          onClick={() => setMenu(menu === "rerun" ? undefined : "rerun")}
+        >
+          <Reload aria-hidden="true" /> Re-run jobs{" "}
+          <ChevronDown aria-hidden="true" />
+        </Button>
+      )}
       <Button
         ref={jobsTrigger}
         size="sm"
@@ -227,7 +230,7 @@ export function WorkspaceJobSelectors({
         </span>{" "}
         <ChevronDown aria-hidden="true" />
       </Button>
-      {menu === "rerun" && (
+      {menu === "rerun" && canRerun && (
         <div
           ref={popover}
           popover="manual"
@@ -256,13 +259,6 @@ export function WorkspaceJobSelectors({
               <small>Review this failed job and its downstream jobs</small>
             </button>
           ))}
-          {!reviewRun && rerunJobs.length === 0 && (
-            <p>
-              {run
-                ? "Re-runs are unavailable for this attempt."
-                : "Open an eligible GitHub Actions run to re-run jobs."}
-            </p>
-          )}
         </div>
       )}
       {menu === "jobs" && (
