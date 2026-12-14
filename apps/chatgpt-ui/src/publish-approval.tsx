@@ -1,3 +1,4 @@
+import { WorkflowDiff } from "./workflow-diff";
 import type { PublishPreview, PublishReceipt } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { PublishRunComparison } from "./publish-run-comparison";
@@ -65,13 +66,7 @@ export function PublishApproval({
       </dl>
       {preview ? (
         <>
-          <pre
-            className="source-view review-diff"
-            tabIndex={0}
-            aria-label="Unified workflow diff"
-          >
-            <code>{view.diff}</code>
-          </pre>
+          <WorkflowDiff diff={view.diff} />
           <Button
             color="primary"
             size="sm"

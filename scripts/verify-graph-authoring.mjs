@@ -96,6 +96,22 @@ const zoomFactor = (graph) =>
         new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a,
     );
 
+async function assertPortCentered(job) {
+  const source = job.locator(".react-flow__handle.source");
+  const distance = await source.evaluate((port) => {
+    const button = port.querySelector("button").getBoundingClientRect();
+    const dot = port.getBoundingClientRect();
+    return Math.hypot(
+      button.x + button.width / 2 - dot.x - dot.width / 2,
+      button.y + button.height / 2 - dot.y - dot.height / 2,
+    );
+  });
+  assert.ok(
+    distance < 1,
+    "The add button must replace the source dot in place",
+  );
+}
+
 async function centeredGraph(graph) {
   const centered = await graph.evaluate(async (el) => {
     const deadline = performance.now() + 2000;
@@ -149,10 +165,21 @@ try {
   const outlet = build.locator(".atlas-outlet");
   await build.hover();
   assert.equal(await opacity(outlet), "1");
+  await assertPortCentered(build);
   await build.getByRole("button", { name: "Add job after Build" }).click();
   await app.getByRole("heading", { name: "Add job after build" }).waitFor();
   await app.getByRole("button", { name: "Cancel" }).click();
   assert.equal(await app.locator(".atlas-job").count(), 3);
+
+  const addFromPort = build.getByRole("button", {
+    name: "Add job after Build",
+  });
+  await page.mouse.move(0, 0);
+  await addFromPort.focus();
+  assert.equal(await opacity(outlet), "1");
+  await addFromPort.press("Enter");
+  await app.getByRole("heading", { name: "Add job after build" }).waitFor();
+  await app.getByRole("button", { name: "Cancel" }).click();
 
   const original = edge(app, "build", "test");
   await app
@@ -521,6 +548,7 @@ try {
     ),
     "1",
   );
+  await assertPortCentered(touchBuild);
   await addAfter.tap({ trial: true });
   const legibility = await touch
     .getByLabel("Inspect Build job", { exact: true })
@@ -570,6 +598,68 @@ try {
     fontSize * (await zoomFactor(touch.locator(".graph"))) >= 15,
     "Test must remain readable at 320px with the inspector open",
   );
+
+  // Distinct hunks must retain source positions, literal YAML text and colors.
+  for (const [width, theme] of [
+    [320, "dark"],
+    [960, "light"],
+  ]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + "/live/?scene=file&theme=" + theme);
+    const replacement = 'echo "=== @@ <sample> ' + "a".repeat(100) + '"';
+    await app
+      .getByRole("textbox", { name: "Workflow YAML" })
+      .fill(
+        file.source
+          .replace("name: CI", "name: Revised # keep")
+          .replace('echo "Test"', replacement),
+      );
+    await app.getByRole("button", { name: "Diff", exact: true }).click();
+    const changes = app.getByLabel("Unified workflow diff");
+    await changes.waitFor();
+    const summary = app.locator(".diff-summary");
+    assert.equal(await summary.locator("strong").innerText(), "ci.yml");
+    assert.deepEqual(await summary.locator("span").allTextContents(), [
+      "+2",
+      "−2",
+    ]);
+    assert.equal(await changes.locator(".diff-hunk").count(), 2);
+    const text = await changes.innerText();
+    assert.doesNotMatch(text, /^(?:===|--- a\/|\+\+\+ b\/|@@ )/m);
+    assert.ok(text.includes(replacement));
+    const added = changes.locator('[data-change="added"]');
+    assert.equal(
+      await added.first().locator(".tok-propertyName").innerText(),
+      "name",
+    );
+    assert.equal(
+      await added.first().locator(".tok-comment").innerText(),
+      "# keep",
+    );
+    assert.equal(
+      await added.last().locator(".diff-numbers").getAttribute("data-after"),
+      "28",
+    );
+    assert.equal(
+      await added.last().locator(".diff-numbers").getAttribute("data-before"),
+      null,
+    );
+    assert.ok(
+      await changes.evaluate(
+        (node) =>
+          node.clientWidth > 180 && node.scrollWidth <= node.clientWidth + 1,
+      ),
+    );
+    assert.ok(
+      await added
+        .first()
+        .evaluate(
+          (row) =>
+            getComputedStyle(row.querySelector(".tok-propertyName")).color !==
+            getComputedStyle(row.querySelector(".tok-string")).color,
+        ),
+    );
+  }
 
   const releaseJobs = {
     plan: [],
@@ -627,7 +717,7 @@ try {
   await closeInspector.click();
   await picker.and(app.locator(":focus")).waitFor();
   console.log(
-    "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, step drag/keyboard/removal, YAML and immutable commit graphs.",
+    "Verified centered and retained viewport, readable narrow labels, tile dragging, connecting existing jobs, dependent and independent drop placement, keyboard and touch insertion, step drag/keyboard/removal, YAML, in-place add handles, highlighted narrow and wide diffs and immutable commit graphs.",
   );
 } finally {
   await browser.close();

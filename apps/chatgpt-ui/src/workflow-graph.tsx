@@ -95,7 +95,6 @@ function JobTile({
       selected={selected}
       pending={pending}
       vertical={vertical}
-      onAddDependent={onAddDependent}
       onReviewJob={
         onReviewJob && rerunJobId ? () => onReviewJob(rerunJobId) : undefined
       }
@@ -117,7 +116,16 @@ function JobTile({
           }
           position={vertical ? Position.Bottom : Position.Right}
           isConnectable={editable}
-        />
+        >
+          {onAddDependent && (
+            <div className="atlas-outlet">
+              <StemAction
+                label={"Add job after " + job.name}
+                onActivate={onAddDependent}
+              />
+            </div>
+          )}
+        </Handle>
       )}
     </JobNodeCard>
   );

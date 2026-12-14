@@ -47,7 +47,6 @@ export function JobNodeCard({
   selected,
   vertical,
   pending,
-  onAddDependent,
   onReviewJob,
   children,
 }: {
@@ -56,7 +55,6 @@ export function JobNodeCard({
   selected: boolean;
   vertical?: boolean;
   pending?: boolean;
-  onAddDependent?: () => void;
   onReviewJob?: () => void;
   children?: ReactNode;
 }) {
@@ -169,14 +167,6 @@ export function JobNodeCard({
           {job.steps.length === 0 && (
             <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
           )}
-        </div>
-      )}
-      {onAddDependent && (
-        <div className="atlas-outlet" data-vertical={vertical}>
-          <StemAction
-            label={"Add job after " + job.name}
-            onActivate={onAddDependent}
-          />
         </div>
       )}
     </div>
