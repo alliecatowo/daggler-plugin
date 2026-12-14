@@ -48,13 +48,15 @@ For a paired local checkout, set `DAGGLER_LOCAL_WORKSPACE` to its absolute path 
 
 ### Draft a workflow from chat
 
-Give Daggler a target file and the behavior you want.
+In hosted Work, ask Daggler to create a **private workflow draft** with a target file. Ask for a blank workflow, the Node.js checks template, or describe the behavior to generate YAML.
 
 > Draft `.github/workflows/compatibility.yml` for pull requests into `main`. Run `npm ci` and `npm test` on Node 22 and 24, then run `npm run build` after both pass. Open the YAML for review.
 
-Daggler opens the generated YAML as an editable draft. Review the workflow, edit it as needed, and use **Create file** in a paired local checkout. The **YAML** view’s file actions menu offers **Download YAML** when available and **Copy YAML** for a new draft. **Create file** saves a new file under `.github/workflows` in the paired checkout.
+Daggler returns the exact private draft. Use **Open draft** if the result appears inline. In the workspace, **Edit in ChatGPT** puts its draft ID, workflow path, and revision in the composer so you can add your instruction. Use the Ask action on a job, step, or highlighted YAML range to include that selection. On hosts without editable prefill, copy the prompt shown in Daggler. Use **Diff** to review the updated revision after chat edits.
 
-Use **New workflow** for a guided starter. The chat-driven flow requires an installed or hosted build that exposes `path` and `source` on `open_workflow_builder`. If the local connection still shows only the starter, refresh the package and open a new chat.
+Use **New workflow** for a guided starter. In a paired local checkout, `open_workflow_builder` prepares an editable local workflow and **Create file** saves under `.github/workflows`. The **YAML** view’s file actions also offer **Download YAML** on supported hosts and **Copy YAML**.
+
+The [extension audit](docs/extension-audit-61.md) records fixture checks and the remaining installed-host verification.
 
 ## Open the plugin
 

@@ -17,7 +17,11 @@ To edit the workflow from a GitHub run, open **Workflow at this commit**, then c
 
 Keep setup within the user's requested scope. Never request credentials in chat. If a desired repository is missing, ask the user to check the GitHub App installation for that repository. If the host has only the local package, open the selected YAML file or create a workflow and refer the user to the hosted connection for live GitHub tools.
 
-For a specific request to create a workflow, compose a complete GitHub Actions workflow from the requested triggers, jobs, dependencies and steps. Call `open_workflow_builder` with the intended `path` under `.github/workflows` and the YAML as `source`. Supply newly composed YAML or YAML the user explicitly provided for this request. Open the editable YAML review. After review, select **Create file** in a paired stdio checkout or use the **YAML** view’s file actions menu to download or copy the draft.
+When the user asks to create a private workflow from chat and `create_workflow_draft` is available, call it with the intended path under `.github/workflows` and a new operation UUID. Use `template: "blank"` for a blank draft, `template: "node-checks"` for the Node.js checks template, or `source` for newly composed YAML or existing YAML the user explicitly approved uploading. Use the returned workspace and exact draft ID. Reuse the operation UUID if retrying the same request.
+
+For a local workflow, compose the requested triggers, jobs, dependencies and steps. Call `open_workflow_builder` with the intended `path` and YAML `source`. Review the YAML before saving with **Create file** in a paired stdio checkout. Use the **YAML** file actions to download or copy it.
+
+For edits from chat, use the exact private draft ID and expected revision in the current user message or its Daggler attachment. If current context is missing, names competing targets, or describes an unsaved local buffer, ask the user to use **Edit in ChatGPT** on the intended draft or share the exact buffer and requested change. Never pick a draft from prior chat history. After a successful typed edit, open the diff for the resulting revision. A revision conflict requires reviewing the current draft and confirming the target before retrying.
 
 For a guided starter, call `open_workflow_builder` without arguments. Use `form: true` for a host-native name, filename, trigger and test command when the client supports forms. For an existing workflow, use its local or host file entrypoint and guarded save.
 

@@ -257,6 +257,7 @@ export function useWorkflowHost() {
     null,
   );
   const previouslySharedSelection = useRef<string | undefined>(undefined);
+  const contextMayBeAttached = useRef(false);
   const pendingSelection = useRef(Promise.resolve());
   const history = useRef<ViewerState[]>([]);
   const editInFlight = useRef(false);
@@ -659,20 +660,18 @@ export function useWorkflowHost() {
       if (file.size > maxWorkflowBytes) throw new Error(largeFileMessage);
       const source = await file.text();
       if (id === requestId.current && attempt === importAttempt.current) {
+        const document = inspectDocument("provided", file.name, source);
         ++requestId.current;
         setInlineDetails(true);
         setState({
           kind: "ready",
-          document: {
-            ...inspectDocument("provided", file.name, source),
-            initialView: "source",
-          },
+          document: { ...document, initialView: "source" },
         });
       }
-    } catch {
+    } catch (error) {
       if (id === requestId.current && attempt === importAttempt.current) {
         setImportError(
-          file.size > maxWorkflowBytes
+          error instanceof Error && error.message === largeFileMessage
             ? largeFileMessage
             : "The selected file could not be read.",
         );
@@ -1310,7 +1309,12 @@ export function useWorkflowHost() {
       )
         return;
       const selection = text ? JSON.stringify([text, title]) : "";
-      if (!text && previouslySharedSelection.current === undefined) return;
+      if (
+        !text &&
+        previouslySharedSelection.current === undefined &&
+        !contextMayBeAttached.current
+      )
+        return;
       if (previouslySharedSelection.current === selection) return;
       previouslySharedSelection.current = selection;
       const content = text
@@ -1328,13 +1332,25 @@ export function useWorkflowHost() {
           previouslySharedSelection.current !== selection
         )
           return;
+        const update = (blocks: typeof content) =>
+          host.app.updateModelContext({ content: blocks });
+        if (text) contextMayBeAttached.current = true;
         try {
-          if (host.extensions.modelContext)
-            await host.extensions.modelContext.update({ content });
-          else await host.app.updateModelContext({ content });
+          await update(content);
+          contextMayBeAttached.current = Boolean(text);
         } catch {
-          if (previouslySharedSelection.current === selection)
-            previouslySharedSelection.current = undefined;
+          if (previouslySharedSelection.current !== selection) return;
+          previouslySharedSelection.current = undefined;
+          if (text) {
+            // A rejected replacement may leave the previous selection attached.
+            // Try to remove it so a chat turn cannot inherit old selection data.
+            try {
+              await update([]);
+              contextMayBeAttached.current = false;
+            } catch {
+              // The explicit editable handoff does not depend on model context.
+            }
+          }
         }
       });
     },
