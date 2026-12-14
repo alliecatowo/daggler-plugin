@@ -258,7 +258,7 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
     ? `PR #${pullRequestNumber}`
     : "Pull requests";
   const runLabel = context.runId
-    ? `Run #${context.runNumber ?? context.runId}${context.attempt ? ` · Attempt ${context.attempt}` : ""}`
+    ? `Run #${context.runNumber ?? context.runId}${context.attempt && context.attempt > 1 ? ` · Attempt ${context.attempt}` : ""}`
     : "Runs";
 
   return (

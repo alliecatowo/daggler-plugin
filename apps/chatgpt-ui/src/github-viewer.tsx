@@ -330,8 +330,19 @@ export function GitHubViewer({
           <header className="ci-section-title">
             <div className="ci-row-name">
               <h2>{view.kind === "github-run" ? run.name : view.job.name}</h2>
-              <RunMeta run={run} />
-              {view.kind === "github-job-log" && <JobDuration job={view.job} />}
+              {view.kind === "github-job-log" ? (
+                <details className="log-run-details">
+                  <summary>
+                    {run.branch && <span>{run.branch} · </span>}
+                    {run.runNumber ? `Run #${run.runNumber}` : "Run details"}
+                    {run.attempt > 1 && ` · Attempt ${run.attempt}`}
+                    <JobDuration job={view.job} />
+                  </summary>
+                  <RunMeta run={run} />
+                </details>
+              ) : (
+                <RunMeta run={run} />
+              )}
             </div>
             <RunStatus {...(view.kind === "github-run" ? run : view.job)} />
           </header>
@@ -345,13 +356,15 @@ export function GitHubViewer({
                   onAsk={onAsk}
                   sendImmediately
                 />
-                {repair.job && (
-                  <span className="log-caption">
-                    Repair target · {repair.job.name}
-                    {repair.step &&
-                      ` / Step ${repair.step.number}: ${repair.step.name}`}
-                  </span>
-                )}
+                {repair.job &&
+                  (view.kind !== "github-job-log" ||
+                    view.log.stepNumber !== repair.step?.number) && (
+                    <span className="log-caption">
+                      Repair target · {repair.job.name}
+                      {repair.step &&
+                        ` / Step ${repair.step.number}: ${repair.step.name}`}
+                    </span>
+                  )}
               </>
             )}
             {canChangeScope && view.kind === "github-run" && (

@@ -2,13 +2,19 @@ import {
   hasFailureConclusion,
   preferredLogErrorIndex,
   type GitHubView,
+  type LiveRun,
 } from "@daggler/ci-contracts";
 import { Badge } from "@openai/apps-sdk-ui/components/Badge";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
+  CheckCircle,
+  ChevronRight,
+  CircleDashed,
+  Clock,
   Expand,
   FileCode,
   Terminal,
+  XCircle,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useState } from "react";
 import {
@@ -19,12 +25,14 @@ import {
 import type { WorkflowDocument } from "./workflow-document";
 
 import "./investigation.css";
+import "./run-card.css";
 import { runScopeLabel } from "./workflow-browser";
 import { CheckList } from "./check-list";
 
 type CardSummary = {
   title: string;
   metadata: string;
+  reference?: string;
   evidence?: string;
   detail?: string;
   status?: {
@@ -35,6 +43,145 @@ type CardSummary = {
 
 function count(value: number, singular: string, plural = `${singular}s`) {
   return `${value} ${value === 1 ? singular : plural}`;
+}
+
+type Runs = Extract<GitHubView, { kind: "github-runs" }>;
+type Job = Extract<GitHubView, { kind: "github-run" }>["jobs"][number];
+
+function sharedWorkflow({ runs, filters }: Runs) {
+  const first = runs[0];
+  const id = filters?.workflowId ?? first?.workflowId;
+  if (
+    id &&
+    first?.name &&
+    runs.every(
+      (run) =>
+        (run.workflowId ?? filters?.workflowId) === id &&
+        run.name === first.name,
+    )
+  )
+    return first.name;
+}
+
+function runLabel(run: LiveRun) {
+  return [
+    run.runNumber && `Run #${run.runNumber}`,
+    run.attempt > 1 && `Attempt ${run.attempt}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function runReference(run: LiveRun) {
+  return `${run.name} · Run ID ${run.id} · Attempt ${run.attempt}`;
+}
+
+const runDate = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
+function RunState({
+  status,
+  conclusion,
+}: Pick<LiveRun, "status" | "conclusion">) {
+  const state = conclusion ?? status;
+  const [tone, Icon] = hasFailureConclusion(conclusion)
+    ? (["failure", XCircle] as const)
+    : state === "success"
+      ? (["success", CheckCircle] as const)
+      : !conclusion && status !== "completed"
+        ? (["pending", Clock] as const)
+        : (["neutral", CircleDashed] as const);
+  const label =
+    state === "success"
+      ? "Passed"
+      : state === "failure"
+        ? "Failed"
+        : state === "in_progress"
+          ? "Running"
+          : state.replaceAll("_", " ");
+  return (
+    <span className="inline-run-state" data-tone={tone}>
+      <Icon aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+function RunList({
+  view,
+  opening,
+  inspect,
+}: {
+  view: Runs;
+  opening: boolean;
+  inspect: (runId: number, attempt: number) => void;
+}) {
+  const workflow = sharedWorkflow(view);
+  return (
+    <ul className="inline-runs" aria-label="Recent runs">
+      {view.runs.slice(0, 3).map((run) => {
+        const exact = runReference(run);
+        const date = run.startedAt ?? run.updatedAt;
+        const time = Date.parse(date);
+        const branch = run.branch === view.filters?.branch ? null : run.branch;
+        const label = runLabel(run);
+        return (
+          <li key={run.id}>
+            <button
+              type="button"
+              disabled={opening}
+              title={exact}
+              aria-description={exact}
+              onClick={() => inspect(run.id, run.attempt)}
+            >
+              <span className="inline-run-name">
+                <strong>
+                  {[!workflow && run.name, label, workflow && branch]
+                    .filter(Boolean)
+                    .join(" · ") || "Run"}
+                </strong>
+                <small>
+                  {!workflow && branch && <span>{branch}</span>}
+                  {Number.isFinite(time) && (
+                    <time dateTime={date} title={date}>
+                      {!run.startedAt && "Updated "}
+                      {runDate.format(time)}
+                    </time>
+                  )}
+                </small>
+              </span>
+              <RunState {...run} />
+              <ChevronRight aria-hidden="true" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function StepPreview({ job }: { job: Job }) {
+  const focus = job.steps.findIndex(
+    (step) =>
+      hasFailureConclusion(step.conclusion) || step.status === "in_progress",
+  );
+  const start = Math.max(0, focus < 0 ? job.steps.length - 3 : focus - 2);
+  return (
+    <ol className="inline-run-steps" aria-label={`${job.name} steps`}>
+      {job.steps.slice(start, start + 3).map((step) => (
+        <li key={step.number}>
+          <span className="inline-run-name" title={step.name}>
+            {step.number}. {step.name}
+          </span>
+          <RunState {...step} />
+        </li>
+      ))}
+    </ol>
+  );
 }
 
 function summarizeWorkflow(document: WorkflowDocument): CardSummary {
@@ -158,47 +305,42 @@ function summarizeGitHub(view: GitHubView): CardSummary {
         .join(" · "),
     };
   if (view.kind === "github-runs") {
+    const workflow = sharedWorkflow(view);
     return {
-      title: repository,
+      title: workflow ?? repository,
       metadata: [
-        runScopeLabel(view.filters),
-        view.total === null
-          ? `${view.runs.length} verified on page ${view.page}`
-          : count(view.total, "workflow run"),
+        workflow && repository,
+        runScopeLabel(
+          workflow ? { ...view.filters, workflowId: undefined } : view.filters,
+        ),
       ]
         .filter(Boolean)
         .join(" · "),
-      evidence: "GitHub Actions",
+      evidence: [
+        "GitHub Actions",
+        view.total === null
+          ? `${view.runs.length} verified on page ${view.page}`
+          : count(view.total, "run"),
+      ].join(" · "),
     };
   }
   const { run } = view;
   const action = view.kind === "github-run" ? run : view.job;
-  const failure = hasFailureConclusion(action.conclusion);
-  const result = action.conclusion ?? action.status;
-  const firstFailedJob =
-    view.kind === "github-run"
-      ? view.jobs.find(({ conclusion }) => hasFailureConclusion(conclusion))
-      : undefined;
   return {
-    title:
-      view.kind === "github-run"
-        ? (firstFailedJob?.name ??
-          (run.conclusion === "success" ? "Run passed" : run.name))
-        : view.job.name,
-    metadata: [repository, run.branch, `#${run.id}`, `Attempt ${run.attempt}`]
+    title: action.name,
+    reference: runReference(run),
+    metadata: [repository, run.branch, runLabel(run)]
       .filter(Boolean)
       .join(" · "),
     evidence: "GitHub Actions",
-    status: {
-      label: result.replaceAll("_", " "),
-      tone: failure ? "danger" : result === "success" ? "success" : "secondary",
-    },
     detail:
       view.kind === "github-job-log"
-        ? `${count(view.log.lines.length, "redacted log line")}${view.log.stepNumber ? ` from step ${view.log.stepNumber}` : ""}`
-        : firstFailedJob
-          ? `Failed job: ${firstFailedJob.name}`
-          : count(view.jobs.length, "job"),
+        ? `${count(view.log.lines.length, "log line")}${view.log.stepNumber ? ` from step ${view.log.stepNumber}` : ""}`
+        : view.jobsTruncated
+          ? `${view.jobs.length} jobs shown`
+          : view.jobs.length
+            ? count(view.jobs.length, "job")
+            : undefined,
   };
 }
 
@@ -222,7 +364,7 @@ function InlineLogEvidence({
       className="excerpt-line"
       aria-label="Redacted GitHub Actions log evidence"
     >
-      <small>Line {line.number} · Redacted excerpt</small>
+      <small>Log excerpt · Line {line.number}</small>
       <code>{excerpt}</code>
     </div>
   );
@@ -283,6 +425,10 @@ export function InlineCard({
         )
       : undefined;
   const failedStep = repair?.step;
+  const previewJob =
+    github?.kind === "github-run"
+      ? (failedJob ?? github.jobs.find((job) => job.status === "in_progress"))
+      : undefined;
   const rerun = github?.kind === "github-run" && github.sandboxControls?.rerun;
   const actionLabel =
     github?.kind === "github-checks"
@@ -364,52 +510,41 @@ export function InlineCard({
                 {summary.status.label}
               </Badge>
             )}
+            {github?.kind === "github-run" && <RunState {...github.run} />}
+            {github?.kind === "github-job-log" && <RunState {...github.job} />}
           </div>
           <div className="inline-card-identity">
             <h1>{summary.title}</h1>
-            <p>{summary.metadata}</p>
+            {summary.metadata && (
+              <p title={summary.reference} aria-description={summary.reference}>
+                {summary.metadata}
+              </p>
+            )}
           </div>
           {github?.kind === "github-checks" && (
             <CheckList view={github} limit={3} openLink={openLink} />
           )}
           {github?.kind === "github-runs" && github.runs.length > 0 && (
-            <ul className="inline-runs" aria-label="Recent runs">
-              {github.runs.slice(0, 3).map((run) => (
-                <li key={run.id}>
-                  <button
-                    type="button"
-                    disabled={opening}
-                    onClick={() => void openWorkspace(run.id, run.attempt)}
-                  >
-                    <span>
-                      {run.name}
-                      <small>
-                        #{run.id} · Attempt {run.attempt}
-                      </small>
-                    </span>
-                    <span>
-                      {(run.conclusion ?? run.status).replaceAll("_", " ")} ↗
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <RunList view={github} opening={opening} inspect={openWorkspace} />
           )}
-          {repair?.job && (
-            <div className="failed-step-row">
-              <small>
-                {failedStep
-                  ? `Repair target · Failed step ${failedStep.number}`
-                  : "Repair target · Failed job"}
-              </small>
-              <strong>
-                {failedStep
-                  ? `${repair.job.name} / ${failedStep.name}`
-                  : repair.job.name}
-              </strong>
+          {previewJob ? (
+            <div className="inline-run-preview">
+              <strong>{previewJob.name}</strong>
+              {previewJob.steps.length > 0 && <StepPreview job={previewJob} />}
             </div>
+          ) : (
+            repair?.job && (
+              <div className="failed-step-row">
+                <small>
+                  {failedStep
+                    ? `Failed step ${failedStep.number}`
+                    : "Failed job"}
+                </small>
+                {failedStep && <strong>{failedStep.name}</strong>}
+              </div>
+            )
           )}
-          {summary.detail && !failedStep && (
+          {summary.detail && !failedStep && !previewJob && (
             <p className="inline-card-evidence">{summary.detail}</p>
           )}
           {result.kind === "ready" && (

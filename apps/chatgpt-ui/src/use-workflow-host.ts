@@ -1381,7 +1381,7 @@ export function useWorkflowHost() {
   }
 
   const shareSelection = useCallback(
-    function (text?: string, title = "Daggler job selection") {
+    function (text?: string, title = "Workflow", description?: string) {
       const host = activeHost.current;
       if (
         !host ||
@@ -1389,7 +1389,7 @@ export function useWorkflowHost() {
           !host.app.getHostCapabilities()?.updateModelContext?.text)
       )
         return;
-      const selection = text ? JSON.stringify([text, title]) : "";
+      const selection = text ? JSON.stringify([text, title, description]) : "";
       if (
         !text &&
         previouslySharedSelection.current === undefined &&
@@ -1403,7 +1403,11 @@ export function useWorkflowHost() {
             {
               type: "text" as const,
               text,
-              _meta: { "openai/title": title },
+              _meta: {
+                "openai/group": { title },
+                "openai/title": title,
+                "openai/description": description,
+              },
             },
           ]
         : [];
