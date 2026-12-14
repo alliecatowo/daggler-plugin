@@ -28,7 +28,11 @@ try {
   await page.getByRole("link", { name: "Investigate PR #17" }).click();
   await app
     .locator(".inline-card")
-    .getByText("Workflow #34 · PR #17 · main")
+    .getByRole("heading", { name: "CI", exact: true })
+    .waitFor();
+  await app
+    .locator(".inline-card")
+    .getByText(/PR #17 · main/)
     .waitFor();
   await app.getByRole("button", { name: "Explore runs" }).click();
   const run = app.getByRole("region", { name: "Workflow runs" });

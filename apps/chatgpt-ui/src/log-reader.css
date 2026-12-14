@@ -1,0 +1,51 @@
+.log-run-details {
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+.log-run-details summary {
+  cursor: pointer;
+  padding-block: 4px;
+}
+.log-run-details .ci-job-duration::before {
+  content: " · ";
+}
+.log-reader h2,
+.log-reader p {
+  overflow-wrap: anywhere;
+}
+.log-reader .log-controls label {
+  flex-basis: 9rem;
+}
+.log-reader .log-controls input {
+  min-width: 0;
+}
+.log-reader .log-record {
+  border-inline-start: 3px solid transparent;
+  grid-template-columns: minmax(3em, auto) minmax(0, 1fr);
+}
+.log-reader .log-record[data-error="true"] {
+  border-inline-start-color: light-dark(#a93428, #ef9f90);
+}
+.log-reader .log-record time,
+.log-reader .log-marker,
+.log-reader [data-kind="debug"] {
+  color: light-dark(#59636e, #a6afbb);
+}
+.log-reader .log-record time {
+  font-size: 0.6875rem;
+  padding-inline-end: 0.3rem;
+}
+.log-reader [data-kind="command"] {
+  color: light-dark(#126451, #8edcbe);
+}
+.log-reader [data-kind="notice"],
+.log-reader [data-kind="group"] {
+  color: light-dark(#2059a4, #a6caff);
+}
+.log-reader [data-kind="warning"] {
+  color: light-dark(#875409, #efca86);
+}
+.log-reader [data-kind="error"],
+.log-reader [data-kind="error"] .log-marker {
+  color: light-dark(#932f25, #ffb7aa);
+}

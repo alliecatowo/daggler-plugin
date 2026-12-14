@@ -23,16 +23,25 @@ try {
   };
   await page.goto(url + "?scene=failure");
   await shot("failed", app.locator(".inline-card:has(h1)"));
+  const previewSteps = app.getByRole("list", { name: "Typecheck steps" });
+  assert.equal(await previewSteps.locator('[data-tone="success"]').count(), 2);
+  assert.match(
+    await previewSteps.getByRole("listitem").last().innerText(),
+    /Check types[\s\S]*Failed/,
+  );
   await app.getByRole("button", { name: "Read failed step" }).click();
   await shot(
     "log-reader",
     app.getByRole("region", { name: "Redacted log reader" }),
   );
+  await app.getByText(/Partial log/).waitFor();
+  assert.equal(await app.getByText(/Repair target/).count(), 0);
   const find = app.getByRole("searchbox", { name: "Find in redacted log" });
   await find.fill("assignable");
   assert.equal(await app.locator(".log-record").count(), 1);
   await app.getByRole("button", { name: "Jump to error" }).click();
   assert.equal(await find.inputValue(), "");
+  await app.locator(".log-record:focus").waitFor();
   await app.getByRole("button", { name: "Back", exact: true }).click();
   const runDetails = app.getByRole("region", { name: "Run details" });
   assert.match(
@@ -127,7 +136,20 @@ try {
   await app.getByRole("button", { name: "Attempt #3", exact: true }).waitFor();
   await page.goto(url + "?scene=history");
   await shot("history", app.locator(".inline-card:has(h1)"));
-  await app.getByRole("button", { name: /#89/ }).click();
+  const recent = app.getByRole("list", { name: "Recent runs" });
+  assert.doesNotMatch(
+    await recent.innerText(),
+    /Attempt 1|#89|#88|Workflow #34/,
+  );
+  assert.equal(
+    await recent.locator('[data-tone="success"]').innerText(),
+    "Passed",
+  );
+  assert.equal(
+    await recent.locator('[data-tone="failure"]').innerText(),
+    "Failed",
+  );
+  await recent.getByRole("button", { name: /Run #12 · Attempt 2/ }).click();
   await app.getByRole("button", { name: "Run workflow…" }).click();
   await app.getByLabel("suite").selectOption("1");
   await app.getByRole("button", { name: "Review dispatch" }).click();
@@ -135,9 +157,12 @@ try {
   await page.goto(url + "?scene=scoped");
   await app
     .locator(".inline-card")
-    .getByText(/Workflow #34 · PR #17 · main/)
+    .getByText(/PR #17 · main/)
     .waitFor();
-  assert.equal(await app.getByRole("button", { name: /#88/ }).count(), 0);
+  assert.equal(
+    await app.locator('[aria-description*="Run ID 88 "]').count(),
+    0,
+  );
   assert.equal(
     await app.getByRole("button", { name: "Browse repositories" }).count(),
     0,
