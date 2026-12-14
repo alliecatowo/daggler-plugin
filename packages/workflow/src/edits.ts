@@ -332,6 +332,53 @@ function dependencyPair(job: YAMLMap) {
   );
 }
 
+function removeDependencyPair(
+  source: string,
+  job: YAMLMap,
+  pair: NonNullable<ReturnType<typeof dependencyPair>>,
+  valueEnd: number,
+) {
+  const key = pair.key;
+  if (!isScalar(key)) return unsupported();
+  requireDirect(key);
+  const [start] = range(key);
+  const token = job.srcToken;
+  if (token?.type === "flow-collection") {
+    const index = job.items.indexOf(pair);
+    const comma = [token.items[index], token.items[index + 1]]
+      .flatMap((entry) => entry?.start ?? [])
+      .find(({ type }) => type === "comma");
+    if (!comma) return unsupported();
+    if (
+      comma.offset < start &&
+      /^[ \t]*$/.test(source.slice(comma.offset + 1, start))
+    )
+      return replace(source, comma.offset, valueEnd, "");
+    const next = job.items[index + 1];
+    if (!next || !isScalar(next.key)) return unsupported();
+    const [nextStart] = range(next.key);
+    if (
+      comma.offset >= valueEnd &&
+      /^[ \t]*,[ \t]*$/.test(source.slice(valueEnd, nextStart))
+    )
+      return replace(source, start, nextStart, "");
+    return unsupported();
+  }
+  if (token?.type !== "block-map") return unsupported();
+  const newline = source.indexOf("\n", valueEnd);
+  const lineEnd = newline === -1 ? source.length : newline + 1;
+  const tail = source.slice(valueEnd, lineEnd);
+  if (/^[ \t]*#/.test(tail))
+    return replace(source, start, valueEnd + tail.indexOf("#"), "");
+  if (!/^[ \t]*\r?\n?$/.test(tail)) return unsupported();
+  return replace(
+    source,
+    start - indentation(source, start).length,
+    lineEnd,
+    "",
+  );
+}
+
 function replaceDependency(
   source: string,
   job: YAMLMap,
@@ -347,7 +394,7 @@ function replaceDependency(
     const [start, end] = range(node);
     if (source.slice(start, end).includes("\n")) return unsupported();
     if (node.value === need)
-      return add ? source : replace(source, start, end, "[]");
+      return add ? source : removeDependencyPair(source, job, pair, end);
     if (!add) return source;
     return replace(
       source,
@@ -382,6 +429,12 @@ function replaceDependency(
 
   const token = node.srcToken;
   if (token?.type === "flow-collection") {
+    if (node.items.length === 1) {
+      const [sequenceStart, sequenceEnd] = range(node);
+      if (/[\r\n]/.test(source.slice(sequenceStart, sequenceEnd)))
+        return unsupported();
+      return removeDependencyPair(source, job, pair, sequenceEnd);
+    }
     const comma = [token.items[index], token.items[index + 1]]
       .flatMap((entry) => entry?.start ?? [])
       .find((part) => part.type === "comma");
@@ -435,7 +488,7 @@ function replaceDependency(
     (part) => part.type === "map-value-ind",
   );
   if (!separator) return unsupported();
-  return replace(changed, separator.offset + 1, separator.offset + 1, " []");
+  return removeDependencyPair(changed, job, pair, separator.offset + 1);
 }
 
 function replaceYamlScalar(
@@ -483,13 +536,16 @@ function replaceYamlScalar(
   if (Object.is(current.value, value)) return source;
 
   // A one-item flow sequence encodes scalar text safely for either collection style.
-  const replacement = stringify([value], {
-    collectionStyle: "flow",
-    flowCollectionPadding: false,
-    lineWidth: 0,
-    blockQuote: false,
-    defaultStringType: current.type,
-  }).slice(1, -2);
+  const replacement =
+    typeof value === "string" && /[\r\n]/.test(value)
+      ? encode(value, true)
+      : stringify([value], {
+          collectionStyle: "flow",
+          flowCollectionPadding: false,
+          lineWidth: 0,
+          blockQuote: false,
+          defaultStringType: current.type,
+        }).slice(1, -2);
   const before =
     start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
   const after = start === end && source[end] === "#" ? " " : "";

@@ -973,7 +973,8 @@ try {
   await review.getByRole("button", { name: "Confirm removal" }).press("Enter");
   const removalDiff = await app.getByLabel("Unified workflow diff").innerText();
   assert.match(removalDiff, /-  build:/);
-  assert.match(removalDiff, /[+].*needs: \[\]/);
+  assert.match(removalDiff, /[-].*needs:/);
+  assert.doesNotMatch(removalDiff, /[+].*needs: \[\]/);
   await workspace.getByRole("button", { name: "Graph", exact: true }).click();
   assert.equal(await buildJob.count(), 0);
 

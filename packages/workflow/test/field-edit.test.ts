@@ -103,6 +103,19 @@ test("fields refuse conflicting forms, attached comments, a missing job and inva
     false,
   );
 });
+
+test("the shell command field keeps multiline scripts exact in block and flow YAML", () => {
+  const script = "echo one\necho two\n";
+  for (const jobId of ["build", "package"]) {
+    const result = edit([
+      field("jobs.test.steps.0.run", "script", script, { jobId, stepIndex: 0 }),
+    ]);
+    assert.ok(result.ok, result.ok ? undefined : result.message);
+    assert.equal(parse(result.source).jobs[jobId].steps[0].run, script);
+    assert.ok(result.source.includes("# preserve"));
+    assert.ok(!result.source.replaceAll("\r\n", "").includes("\n"));
+  }
+});
 test("insert on one branch rewires exactly one existing edge in a single revision", () => {
   const insert: WorkflowEditCommand = {
     type: "job.add",

@@ -130,6 +130,33 @@ try {
   await app.getByRole("button", { name: "Save file", exact: true }).click();
   await app.getByText("Saved through the host.", { exact: true }).waitFor();
   await app.getByRole("button", { name: "YAML", exact: true }).click();
+  const missingNeed = valid.replace(
+    "    steps:",
+    "    needs: missing # retain this note\n    steps:",
+  );
+  await buffer.fill(missingNeed);
+  await openLint();
+  await diagnostics
+    .getByRole("button", { name: "Preview fix", exact: true })
+    .click();
+  const repairedLint = page.waitForResponse((response) => {
+    if (!response.url().includes("/fixture/draft-tool")) return false;
+    const request = response.request().postDataJSON();
+    return (
+      request?.name === "lint_workflow_actionlint" &&
+      request.arguments?.source === missingNeed.replace("needs: missing ", "")
+    );
+  });
+  await diagnostics
+    .getByRole("button", { name: "Apply to draft", exact: true })
+    .click();
+  assert.deepEqual(
+    (await (await repairedLint).json()).structuredContent.diagnostics,
+    [],
+  );
+  assert.match(await buffer.textContent(), /# retain this note/);
+  assert.doesNotMatch(await buffer.textContent(), /needs:/);
+  await buffer.fill(valid);
   const external = valid.replace("name: CI", "name: Remote update");
   await page.evaluate((source) => window.replaceFixtureFile(source), external);
   await buffer.getByText("Remote update", { exact: false }).waitFor();
