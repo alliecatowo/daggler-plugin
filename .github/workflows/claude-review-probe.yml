@@ -1,0 +1,36 @@
+name: Claude review plumbing probe
+
+on:
+  pull_request:
+    types: [opened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  probe:
+    if: github.head_ref == 'codex/claude-review-probe' && github.event.pull_request.user.login == 'alliecatowo'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Post and check changes requested
+        env:
+          VERDICT: '{"verdict":"request_changes","summary":"Fixture for the review publisher.","findings":[{"path":".github/workflows/claude-review-probe.yml","line":1,"side":"RIGHT","body":"Fixture inline GitHub review comment."}]}'
+        run: |
+          node scripts/publish-claude-review.mjs
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/comments" --jq 'map(select(.user.login == "github-actions[bot]")) | .[0] | {path,line,html_url}'
+          gh pr view "$PR_NUMBER" --json reviewDecision --jq .reviewDecision
+      - name: Post an approval for the same head
+        env:
+          VERDICT: '{"verdict":"approve","summary":"Fixture for testing whether GitHub counts the Actions bot as an approving reviewer.","findings":[]}'
+        run: |
+          node scripts/publish-claude-review.mjs
+          gh pr view "$PR_NUMBER" --json reviewDecision --jq .reviewDecision
