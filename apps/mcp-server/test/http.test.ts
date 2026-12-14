@@ -9,6 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { InvalidTokenError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
 import { createDagglerAuth } from "../src/auth/index.ts";
 import { createCiEvents } from "../src/events/index.ts";
+import { WorkflowDraftStore } from "../src/drafts/index.ts";
 import { createHttpServer } from "../src/http.ts";
 import { newWorkflowShortcut } from "../src/workflow-builder.ts";
 import { WORKFLOW_RESOURCE_URI } from "../src/server.ts";
@@ -258,11 +259,38 @@ test("protected event methods challenge over HTTP and preserve public discovery"
     githubIdentityForGrant: async () => undefined,
     revokeGitHubUser() {},
   });
-  const { server, baseUrl } = await serve({ auth, events });
+  const drafts = new WorkflowDraftStore(":memory:");
+  const { server, baseUrl } = await serve({ auth, events, drafts });
   t.after(async () => {
     server.close();
     await events.close();
+    drafts.close();
     localAuth.close();
+  });
+
+  const client = new Client({
+    name: "Daggler hosted fixture",
+    version: "1.0.0",
+  });
+  t.after(() => client.close());
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL("/mcp", baseUrl)),
+  );
+  const { tools } = await client.listTools();
+  const createDraft = tools.find(
+    ({ name }) => name === "create_workflow_draft",
+  );
+  const reopenDraft = tools.find(({ name }) => name === "get_workflow_draft");
+  const uri = (createDraft?._meta?.ui as { resourceUri?: string } | undefined)
+    ?.resourceUri;
+  assert.ok(uri && uri !== WORKFLOW_RESOURCE_URI);
+  assert.deepEqual(reopenDraft?._meta?.ui, { resourceUri: uri });
+  const {
+    contents: [draftView],
+  } = await client.readResource({ uri });
+  assert.deepEqual(draftView?._meta?.["openai/ui"], {
+    availableDisplayModes: ["inline", "fullscreen"],
+    preferredDisplayMode: "fullscreen",
   });
 
   const delivery = {

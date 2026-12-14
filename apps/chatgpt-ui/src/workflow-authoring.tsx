@@ -15,7 +15,7 @@ import {
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { checkout, nodeCheckSteps } from "./workflow-templates";
+import { checkout, nodeCheckSteps } from "@daggler/workflow";
 import "./workflow-authoring.css";
 import { WorkflowSource } from "./workflow-source";
 

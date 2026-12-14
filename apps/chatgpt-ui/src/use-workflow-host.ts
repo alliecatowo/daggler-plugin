@@ -100,6 +100,24 @@ type ViewerState =
   | { kind: "publish"; view: PublishView }
   | { kind: "error"; message: string; retry?: GitHubReadRequest };
 
+function updateVisibleDraft(
+  current: ViewerState,
+  document: WorkflowDocument,
+): ViewerState {
+  if (
+    document.sourceKind !== "draft" ||
+    current.kind !== "ready" ||
+    current.document.sourceKind !== "draft" ||
+    current.document.documentId !== document.documentId ||
+    current.document.path !== document.path ||
+    current.document.revision > document.revision ||
+    (current.document.revision === document.revision &&
+      (current.document.accepted || !document.accepted))
+  )
+    return current;
+  return { kind: "ready", document };
+}
+
 function deepLinkTool(path: string): GitHubReadRequest | undefined {
   const target = parseGitHubAppPath(path);
   if (target)
@@ -234,10 +252,12 @@ export function useWorkflowHost() {
   const resourceEnvironment = useRef(environment);
   const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
   const requestId = useRef(0);
+  const importAttempt = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
     null,
   );
   const previouslySharedSelection = useRef<string | undefined>(undefined);
+  const pendingSelection = useRef(Promise.resolve());
   const history = useRef<ViewerState[]>([]);
   const editInFlight = useRef(false);
   const fileWrites = useRef(0);
@@ -249,6 +269,7 @@ export function useWorkflowHost() {
   const [canFullscreen, setCanFullscreen] = useState(false);
   const [canAsk, setCanAsk] = useState(false);
   const [inlineDetails, setInlineDetails] = useState(false);
+  const [importError, setImportError] = useState<string>();
   const [state, setState] = useState<ViewerState>(() => {
     if (embedded) return { kind: "loading" };
     if (
@@ -278,6 +299,7 @@ export function useWorkflowHost() {
     let fileEntrypoint = false;
     let stopWatching: (() => void) | undefined;
     let activeLink: string | undefined;
+    const receivedCreations = new Set<string>();
     let interruptedRead = readPendingGitHubRead();
     let requestedEnvironment = Boolean(resourceEnvironment.current);
 
@@ -491,8 +513,32 @@ export function useWorkflowHost() {
       const link = extensions.deepLink.getCurrent()?.url;
       if (disposed || fileEntrypoint || activeLink || (link && link !== "/"))
         return;
-      ++requestId.current;
       try {
+        const next = toolView(result);
+        const data = result.structuredContent;
+        if (next.kind === "ready" && next.document.sourceKind === "draft") {
+          if (typeof data?.resultingRevision === "number") {
+            // Chat edits may arrive in an existing view or a newly rendered card.
+            const initialDelivery = requestId.current === 0;
+            if (initialDelivery) ++requestId.current;
+            setState((current) =>
+              initialDelivery && current.kind === "loading"
+                ? next
+                : updateVisibleDraft(current, next.document),
+            );
+            setPrivateDraftsAvailable(true);
+            return;
+          }
+          const creation = data?.creationOperationId;
+          if (typeof creation === "string") {
+            if (receivedCreations.has(creation)) {
+              setState((current) => updateVisibleDraft(current, next.document));
+              return;
+            }
+            receivedCreations.add(creation);
+          }
+        }
+        ++requestId.current;
         history.current = [];
         setInlineDetails(false);
         if (
@@ -500,7 +546,6 @@ export function useWorkflowHost() {
           result.structuredContent?.sourceKind === "draft"
         )
           setPrivateDraftsAvailable(true);
-        const next = toolView(result);
         if (next.kind === "home") refreshHomeEnvironment();
         const retry = takeInterruptedRead("/");
         if (
@@ -512,7 +557,14 @@ export function useWorkflowHost() {
         ) {
           setState(interruptedReadView(retry));
         } else {
-          setState(next);
+          setState((current) =>
+            next.kind === "ready" &&
+            next.document.sourceKind === "draft" &&
+            current.kind === "ready" &&
+            next.document.documentId === current.document.documentId
+              ? updateVisibleDraft(current, next.document)
+              : next,
+          );
         }
       } catch {
         setState({
@@ -527,9 +579,7 @@ export function useWorkflowHost() {
       activeHost.current = { app, extensions };
       setCanExport(Boolean(app.getHostCapabilities()?.downloadFile));
       applyHostContext(app.getHostContext());
-      setCanAsk(
-        Boolean(extensions.message || app.getHostCapabilities()?.message?.text),
-      );
+      setCanAsk(true);
       if (!fileEntrypoint) void followDeepLink();
     });
     void connected.catch(() => {
@@ -551,13 +601,20 @@ export function useWorkflowHost() {
 
   async function openWorkspace() {
     const host = activeHost.current;
-    if (!host || !canFullscreen) {
-      setInlineDetails(true);
-      return;
+    if (host && canFullscreen) {
+      try {
+        const result = await host.app.requestDisplayMode({
+          mode: "fullscreen",
+        });
+        if (result.mode === "fullscreen") {
+          setDisplayMode(result.mode);
+          return;
+        }
+      } catch {
+        // Hosts can decline individual requests after advertising fullscreen.
+      }
     }
-    const result = await host.app.requestDisplayMode({ mode: "fullscreen" });
-    if (result.mode !== "fullscreen") throw new Error("Fullscreen unavailable");
-    setDisplayMode(result.mode);
+    setInlineDetails(true);
   }
 
   async function pinRun() {
@@ -580,6 +637,8 @@ export function useWorkflowHost() {
       content: [{ type: "text" as const, text }],
     };
     const draft = host.extensions.message;
+    if (!draft && (!send || !host.app.getHostCapabilities()?.message?.text))
+      throw new Error("Requested host messaging mode is unavailable");
     const result = draft
       ? await draft.send({
           ...message,
@@ -593,12 +652,15 @@ export function useWorkflowHost() {
   }
 
   async function openLocalFile(file: File) {
-    const id = ++requestId.current;
-    setState({ kind: "loading" });
+    const id = requestId.current;
+    const attempt = ++importAttempt.current;
+    setImportError(undefined);
     try {
       if (file.size > maxWorkflowBytes) throw new Error(largeFileMessage);
       const source = await file.text();
-      if (id === requestId.current) {
+      if (id === requestId.current && attempt === importAttempt.current) {
+        ++requestId.current;
+        setInlineDetails(true);
         setState({
           kind: "ready",
           document: {
@@ -608,14 +670,12 @@ export function useWorkflowHost() {
         });
       }
     } catch {
-      if (id === requestId.current) {
-        setState({
-          kind: "error",
-          message:
-            file.size > maxWorkflowBytes
-              ? largeFileMessage
-              : "The selected file could not be read.",
-        });
+      if (id === requestId.current && attempt === importAttempt.current) {
+        setImportError(
+          file.size > maxWorkflowBytes
+            ? largeFileMessage
+            : "The selected file could not be read.",
+        );
       }
     }
   }
@@ -876,7 +936,16 @@ export function useWorkflowHost() {
       });
       const next = toolView(response);
       if (next.kind === "error") return next.message;
-      if (id === requestId.current) setState(next);
+      if (
+        next.kind !== "ready" ||
+        next.document.sourceKind !== "draft" ||
+        next.document.documentId !== document.documentId ||
+        next.document.path !== document.path ||
+        next.document.revision < document.revision
+      )
+        return "The host did not confirm the edit in this draft.";
+      if (id === requestId.current)
+        setState((current) => updateVisibleDraft(current, next.document));
     } catch {
       return "The edit could not be confirmed. Refresh the draft before trying again.";
     } finally {
@@ -936,11 +1005,24 @@ export function useWorkflowHost() {
       if (
         next.kind !== "ready" ||
         next.document.sourceKind !== "draft" ||
-        next.document.documentId !== document.documentId
+        next.document.documentId !== document.documentId ||
+        next.document.path !== document.path ||
+        (decision === "accept"
+          ? !next.document.accepted ||
+            next.document.revision !== document.revision ||
+            next.document.source !== document.source ||
+            next.document.diff !== document.diff
+          : next.document.revision !== document.revision + 1 ||
+            next.document.accepted ||
+            Boolean(next.document.diff))
       ) {
-        return { message: "The host did not return this draft." };
+        return {
+          message: "The host did not confirm this review. Refresh the diff.",
+          stale: true,
+        };
       }
-      if (id === requestId.current) setState(next);
+      if (id === requestId.current)
+        setState((current) => updateVisibleDraft(current, next.document));
       const { revision } = next.document;
       return {
         message:
@@ -990,12 +1072,14 @@ export function useWorkflowHost() {
       if (
         next.kind !== "ready" ||
         next.document.sourceKind !== "draft" ||
-        next.document.documentId !== document.documentId
+        next.document.documentId !== document.documentId ||
+        next.document.path !== document.path ||
+        next.document.revision < document.revision
       ) {
         return "The host did not return this draft.";
       }
       if (id === requestId.current) {
-        setState(next);
+        setState((current) => updateVisibleDraft(current, next.document));
         onCurrent?.(next.document.revision);
       }
     } catch {
@@ -1212,33 +1296,46 @@ export function useWorkflowHost() {
     );
   }
 
-  const shareSelection = useCallback(function (
-    text?: string,
-    title = "Daggler job selection",
-  ) {
-    const host = activeHost.current;
-    if (
-      !host ||
-      (!host.extensions.modelContext &&
-        !host.app.getHostCapabilities()?.updateModelContext?.text)
-    )
-      return;
-    if (previouslySharedSelection.current === text) return;
-    previouslySharedSelection.current = text;
-    const content = text
-      ? [
-          {
-            type: "text" as const,
-            text,
-            _meta: { "openai/title": title },
-          },
-        ]
-      : [];
-    const request = host.extensions.modelContext
-      ? host.extensions.modelContext.update({ content })
-      : host.app.updateModelContext({ content });
-    void request.catch(() => {});
-  }, []);
+  const shareSelection = useCallback(
+    function (text?: string, title = "Daggler job selection") {
+      const host = activeHost.current;
+      if (
+        !host ||
+        (!host.extensions.modelContext &&
+          !host.app.getHostCapabilities()?.updateModelContext?.text)
+      )
+        return;
+      const selection = text ? JSON.stringify([text, title]) : "";
+      if (!text && previouslySharedSelection.current === undefined) return;
+      if (previouslySharedSelection.current === selection) return;
+      previouslySharedSelection.current = selection;
+      const content = text
+        ? [
+            {
+              type: "text" as const,
+              text,
+              _meta: { "openai/title": title },
+            },
+          ]
+        : [];
+      pendingSelection.current = pendingSelection.current.then(async () => {
+        if (
+          activeHost.current !== host ||
+          previouslySharedSelection.current !== selection
+        )
+          return;
+        try {
+          if (host.extensions.modelContext)
+            await host.extensions.modelContext.update({ content });
+          else await host.app.updateModelContext({ content });
+        } catch {
+          if (previouslySharedSelection.current === selection)
+            previouslySharedSelection.current = undefined;
+        }
+      });
+    },
+    [canAsk],
+  );
 
   const callWorkflowTool: WorkflowTool = useCallback(async (name, args) => {
     const host = activeHost.current;
@@ -1246,6 +1343,39 @@ export function useWorkflowHost() {
     return host.app.callServerTool({ name, arguments: args });
   }, []);
   const currentFile = state.kind === "ready" ? state.document : undefined;
+  const draftId =
+    currentFile?.sourceKind === "draft" ? currentFile.documentId : undefined;
+  useEffect(() => {
+    if (!draftId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (
+        !editInFlight.current &&
+        window.document.visibilityState !== "hidden"
+      ) {
+        const id = requestId.current;
+        try {
+          const result = await callWorkflowTool("get_workflow_draft", {
+            draftId,
+          });
+          if (active && !editInFlight.current && id === requestId.current) {
+            const next = toolView(result);
+            if (next.kind === "ready" && next.document.documentId === draftId)
+              setState((current) => updateVisibleDraft(current, next.document));
+          }
+        } catch {
+          // Refresh diff remains available if the host cannot read in the background.
+        }
+      }
+      if (active) timer = setTimeout(refresh, 4000);
+    }
+    timer = setTimeout(refresh, 4000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [draftId, callWorkflowTool]);
   const pairedPath = currentFile?.hostFile?.uri.startsWith("paired:")
     ? currentFile.path
     : null;
@@ -1308,6 +1438,7 @@ export function useWorkflowHost() {
     showInlineCard: displayMode === "inline" && !inlineDetails,
     nativeWorkspace: displayMode === "fullscreen",
     openWorkspace,
+    importError,
     askChatGPT: canAsk ? askChatGPT : undefined,
     openLocalFile:
       !embedded || environment?.transport === "stdio"

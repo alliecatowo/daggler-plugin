@@ -1,4 +1,8 @@
-import { hasFailureConclusion, type GitHubView } from "@daggler/ci-contracts";
+import {
+  hasFailureConclusion,
+  preferredLogErrorIndex,
+  type GitHubView,
+} from "@daggler/ci-contracts";
 import { Badge } from "@openai/apps-sdk-ui/components/Badge";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import {
@@ -10,7 +14,7 @@ import { useState } from "react";
 import {
   AskChatGPTAction,
   contextualPrompt,
-  failureRepairPrompt,
+  failureRepairTarget,
 } from "./chat-follow-up";
 import type { WorkflowDocument } from "./workflow-document";
 
@@ -203,10 +207,9 @@ function InlineLogEvidence({
 }: {
   lines: Extract<GitHubView, { kind: "github-job-log" }>["log"]["lines"];
 }) {
-  const recent = [...lines].reverse();
   const line =
-    recent.find(({ text }) => text.includes("##[error]")) ??
-    recent.find(({ text }) => text.trim());
+    lines[preferredLogErrorIndex(lines.map(({ text }) => text))] ??
+    lines.findLast(({ text }) => text.trim());
   if (!line) return null;
   const characters = Array.from(line.text);
   const excerpt =
@@ -254,11 +257,11 @@ export function InlineCard({
       : result.kind === "github"
         ? summarizeGitHub(result.view)
         : undefined;
-  const repair = failureRepairPrompt(
+  const repair = failureRepairTarget(
     result.kind === "github" ? result.view : null,
   );
   const prompt =
-    repair ??
+    repair?.prompt ??
     contextualPrompt(
       result.kind === "ready" ? result.document : null,
       result.kind === "github" ? result.view : null,
@@ -279,9 +282,7 @@ export function InlineCard({
             job.status === "completed" && hasFailureConclusion(job.conclusion),
         )
       : undefined;
-  const failedStep = failedJob?.steps.find((step) =>
-    hasFailureConclusion(step.conclusion),
-  );
+  const failedStep = repair?.step;
   const rerun = github?.kind === "github-run" && github.sandboxControls?.rerun;
   const actionLabel =
     github?.kind === "github-checks"
@@ -302,11 +303,14 @@ export function InlineCard({
                   ? "Browse repositories"
                   : result.kind === "error"
                     ? "View details"
-                    : "Explore workflow";
+                    : result.kind === "ready" &&
+                        result.document.sourceKind === "draft"
+                      ? "Open draft"
+                      : "Explore workflow";
   const askLabel = repair
     ? "Fix with GPT"
     : result.kind === "ready" && result.document.sourceKind === "draft"
-      ? "Review draft"
+      ? "Edit in ChatGPT"
       : github
         ? "Summarize attempt"
         : "Explain workflow";
@@ -387,10 +391,18 @@ export function InlineCard({
               ))}
             </ul>
           )}
-          {github?.kind === "github-run" && failedStep && (
+          {repair?.job && (
             <div className="failed-step-row">
-              <small>Failed step {failedStep.number}</small>
-              <strong>{failedStep.name}</strong>
+              <small>
+                {failedStep
+                  ? `Repair target · Failed step ${failedStep.number}`
+                  : "Repair target · Failed job"}
+              </small>
+              <strong>
+                {failedStep
+                  ? `${repair.job.name} / ${failedStep.name}`
+                  : repair.job.name}
+              </strong>
             </div>
           )}
           {summary.detail && !failedStep && (

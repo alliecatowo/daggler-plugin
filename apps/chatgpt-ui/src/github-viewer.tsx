@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { LinkExternalWebsite } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
-import { AskChatGPTAction, failureRepairPrompt } from "./chat-follow-up";
+import { AskChatGPTAction, failureRepairTarget } from "./chat-follow-up";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
 import {
@@ -287,7 +287,7 @@ export function GitHubViewer({
 
   const { run } = view;
   const runInput = { ...repository, runId: run.id, attempt: run.attempt };
-  const repair = failureRepairPrompt(view);
+  const repair = failureRepairTarget(view);
   function readLog(jobId: number, stepNumber?: number) {
     void openTool("get_job_log", { ...runInput, jobId, stepNumber });
   }
@@ -319,13 +319,22 @@ export function GitHubViewer({
           </header>
           <div className="ci-actions">
             {repair && onAsk && (
-              <AskChatGPTAction
-                key={repair}
-                label="Fix with GPT"
-                prompt={repair}
-                onAsk={onAsk}
-                sendImmediately
-              />
+              <>
+                <AskChatGPTAction
+                  key={repair.prompt}
+                  label="Fix with GPT"
+                  prompt={repair.prompt}
+                  onAsk={onAsk}
+                  sendImmediately
+                />
+                {repair.job && (
+                  <span className="log-caption">
+                    Repair target · {repair.job.name}
+                    {repair.step &&
+                      ` / Step ${repair.step.number}: ${repair.step.name}`}
+                  </span>
+                )}
+              </>
             )}
             {canChangeScope && view.kind === "github-run" && (
               <Button

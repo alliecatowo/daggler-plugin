@@ -1,7 +1,12 @@
 import highlighter from "highlight.js/lib/core";
 import yaml from "highlight.js/lib/languages/yaml";
-import { useEffect, useMemo, useRef } from "react";
-import { sourceAnchorRange, type SourceAnchor } from "./workflow-source-anchor";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import {
+  sourceAnchorRange,
+  sourceTextSelection,
+  type SourceAnchor,
+  type YamlTextSelection,
+} from "./workflow-source-anchor";
 
 highlighter.registerLanguage("yaml", yaml);
 
@@ -38,10 +43,12 @@ export function WorkflowSource({
   source,
   anchor,
   label = "Workflow YAML",
+  onSelectionChange,
 }: {
   source: string;
   label?: string;
   anchor: SourceAnchor | null;
+  onSelectionChange?: (selection: YamlTextSelection | null) => void;
 }) {
   const codeElement = useRef<HTMLElement>(null);
   // HTML parsing drops NUL. Use text nodes for that input so diagnostics keep
@@ -64,6 +71,41 @@ export function WorkflowSource({
       code !== null && range ? markRange(code, range.from, range.to) : code,
     [code, range],
   );
+  useLayoutEffect(() => {
+    const element = codeElement.current;
+    if (!element || !onSelectionChange) return;
+    const owner = element.ownerDocument;
+    onSelectionChange(null);
+    function selectionChanged() {
+      if (owner.activeElement?.matches('textarea[aria-label="Prompt to copy"]'))
+        return;
+      const selection = owner.getSelection();
+      const range =
+        selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+      if (
+        !element ||
+        !range ||
+        range.collapsed ||
+        !element.contains(range.startContainer) ||
+        !element.contains(range.endContainer)
+      ) {
+        onSelectionChange?.(null);
+        return;
+      }
+      const before = owner.createRange();
+      before.selectNodeContents(element);
+      before.setEnd(range.startContainer, range.startOffset);
+      const from = before.toString().length;
+      onSelectionChange?.(
+        sourceTextSelection(source, from, from + range.toString().length),
+      );
+    }
+    owner.addEventListener("selectionchange", selectionChanged);
+    return () => {
+      owner.removeEventListener("selectionchange", selectionChanged);
+      onSelectionChange(null);
+    };
+  }, [anchor, onSelectionChange, source]);
   useEffect(() => {
     if (!anchor) return;
     const target =

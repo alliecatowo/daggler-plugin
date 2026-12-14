@@ -389,6 +389,8 @@ export {
   type WorkflowEditStep,
 } from "./edits.ts";
 
+export { BLANK_WORKFLOW } from "./blank.ts";
+export { checkout, jobTemplates, nodeCheckSteps } from "./templates.ts";
 export { sandboxPublicationTriggers } from "./triggers.ts";
 export {
   workflowFields,

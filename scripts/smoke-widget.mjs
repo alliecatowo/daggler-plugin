@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { chromium } from "playwright-core";
 import {
   applyWorkflowEdit,
+  BLANK_WORKFLOW,
   createWorkflowDiff,
 } from "../packages/workflow/dist/index.js";
 import { WORKFLOW_EXAMPLE } from "../packages/workflow/dist/example.js";
@@ -59,6 +60,23 @@ const draftResults = draftSources.map((source, revision) => ({
   },
   _meta: { source, diff: createWorkflowDiff(draftBase, source, example.path) },
 }));
+const templateDraftId = "9a358ed2-8430-4ba0-b7ce-b56125579527";
+const blankDraft = {
+  ...draftResults[0],
+  structuredContent: {
+    ...draftResults[0].structuredContent,
+    creationOperationId: "a0672d06-32de-4d89-8e61-9ac4133a7d09",
+  },
+  _meta: { source: BLANK_WORKFLOW, diff: "" },
+};
+const templateDraft = {
+  ...draftResults[0],
+  structuredContent: {
+    ...draftResults[0].structuredContent,
+    draftId: templateDraftId,
+    creationOperationId: "2d703f26-2f28-43b2-af6a-0d9ac0454ae9",
+  },
+};
 const addJobCommand = {
   type: "job.add",
   jobId: "pending_job",
@@ -339,12 +357,22 @@ const hostHtml = `<!doctype html>
   const appPath = query.get("path");
   const openFile = query.has("file");
   const openScalarDraft = query.has("scalarDraft");
-  const openDraft = query.has("draft") || openScalarDraft;
+  const chatDraft = query.get("chatDraft");
+  const openDraft = query.has("draft") || openScalarDraft || chatDraft !== null;
   const draftResults = ${JSON.stringify(draftResults)};
-  let currentDraft = openScalarDraft ? ${JSON.stringify(scalarDraftInitial)} : draftResults[0];
+  const blankDraft = ${JSON.stringify(blankDraft)};
+  const templateDraft = ${JSON.stringify(templateDraft)};
+  let currentDraft = openScalarDraft ? ${JSON.stringify(scalarDraftInitial)} :
+    chatDraft === "blank" ? blankDraft :
+    chatDraft === "template" ? templateDraft : draftResults[0];
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
+  window.deliverChatResult = (result) => notify("ui/notifications/tool-result", result);
+  window.setChatDraft = (draft) => { currentDraft = draft; };
+  window.reloadWidget = () => widget.location.reload();
   let rejectDraftReview = false;
+  let unconfirmedDraftReview = false;
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
+  window.returnUnconfirmedReview = () => { unconfirmedDraftReview = true; };
   let publishedRunAvailable = false;
   let preparedPublishedDispatch = false;
   window.revealPublishedRun = () => { publishedRunAvailable = true; };
@@ -401,10 +429,10 @@ const hostHtml = `<!doctype html>
         protocolVersion: params.protocolVersion,
         hostInfo: {name: "Local MCP Apps test host", version: "1.0.0"},
         hostCapabilities: {
-          message: {text: {}},
+          ...(!query.has("noMessage") && {message: {text: {}}}),
           ...(openFile && {serverResources: {}}),
           ...(query.has("selectionContext") && {updateModelContext: {text: {}}}),
-          experimental: {"openai/message": {}, ...(openFile && {"openai/resource": {}}), ...(query.has("selectionContext") && {"openai/modelContext": {}})}
+          experimental: {...(!query.has("baseMessage") && !query.has("noMessage") && {"openai/message": {}}), ...(openFile && {"openai/resource": {}}), ...(query.has("selectionContext") && {"openai/modelContext": {}})}
         },
         hostContext: {
           theme: openDraft ? "light" : "dark",
@@ -415,7 +443,7 @@ const hostHtml = `<!doctype html>
           }}}),
           displayMode: mode,
           ...(appPath !== null && {"openai/deepLink": {url: appPath}}),
-          availableDisplayModes: ["inline", "fullscreen"]
+          availableDisplayModes: query.has("noFullscreen") ? ["inline"] : ["inline", "fullscreen"]
         }
       }});
     }
@@ -481,6 +509,11 @@ const hostHtml = `<!doctype html>
         send({id, result: currentDraft});
       }
       if (params.name === "review_workflow_draft" && args.decision === "accept") {
+        if (unconfirmedDraftReview) {
+          unconfirmedDraftReview = false;
+          send({id, result: currentDraft});
+          return;
+        }
         if (rejectDraftReview) {
           rejectDraftReview = false;
           send({id, error: {code: -32601, message: "Internal host diagnostic"}});
@@ -520,8 +553,15 @@ const hostHtml = `<!doctype html>
     if (method === "tools/call" && params.name === "open_daggler_workspace") {
       send({id, result: workspaceHome});
     }
-    if (method === "ui/request-display-mode") send({id, result: {mode: params.mode}});
-    if (method === "ui/message" || method === "ui/update-model-context") send({id, result: {}});
+    if (method === "ui/request-display-mode") {
+      if (query.has("rejectFullscreen")) send({id, error: {code: -32602, message: "Denied"}});
+      else send({id, result: {mode: query.has("inlineOnly") ? "inline" : params.mode}});
+    }
+    if (method === "ui/message") {
+      if (query.has("rejectMessage")) send({id, result: {isError: true}});
+      else send({id, result: {}});
+    }
+    if (method === "ui/update-model-context") send({id, result: {}});
     if (method === "tools/call" && params.name === "get_open_workflow_path") {
       const path = query.has("selectionContext") && !query.has("unpaired") ? fixture.path : undefined;
       send({id, result: {content: [], structuredContent: path ? {path} : {}}});
@@ -1740,7 +1780,7 @@ try {
     /[+].*macos-latest/,
   );
   const discard = draftReview.getByRole("button", {
-    name: "Discard",
+    name: "Discard all draft changes",
     exact: true,
   });
   await discard.press("Enter");
@@ -1846,6 +1886,223 @@ try {
       expectedRevision,
       decision: "accept",
     })),
+  );
+
+  const chatWorkspace = app.locator("main.viewer");
+  // Pair fullscreen outcomes with both editable and unavailable composers.
+  for (const [display, composer, requested, prefilled] of [
+    ["noFullscreen", "extended", false, true],
+    ["rejectFullscreen", "baseMessage", true, false],
+    ["inlineOnly", "noMessage", true, false],
+    ["accepted", "rejectMessage", true, false],
+  ]) {
+    await page.goto(`${url}/?chatDraft=blank&${display}&${composer}`);
+    await card.getByRole("button", { name: "Open draft", exact: true }).click();
+    await chatWorkspace
+      .getByRole("heading", { name: "Blank workflow" })
+      .waitFor();
+    await chatWorkspace
+      .getByRole("button", { name: "Edit in ChatGPT", exact: true })
+      .click();
+    if (prefilled)
+      await chatWorkspace
+        .getByText("Follow-up added to your composer.")
+        .waitFor();
+    else {
+      const copy = chatWorkspace.getByRole("textbox", {
+        name: "Prompt to copy",
+      });
+      await copy.waitFor();
+      assert.match(await copy.inputValue(), new RegExp(draftId));
+    }
+    const hostCalls = await page.evaluate(() => window.requests);
+    assert.equal(
+      hostCalls.some(({ method }) => method === "ui/request-display-mode"),
+      requested,
+    );
+    const messages = hostCalls.filter(({ method }) => method === "ui/message");
+    assert.equal(
+      messages.length,
+      Number(prefilled || composer === "rejectMessage"),
+    );
+    for (const { params } of messages) {
+      assert.deepEqual(params._meta["openai/message"], {
+        target: "active",
+        send: false,
+      });
+      assert.match(params.content[0].text, /\.github\/workflows\/ci\.yml/);
+      assert.match(
+        params.content[0].text,
+        new RegExp(`${draftId} at revision 0`),
+      );
+    }
+  }
+
+  await page.goto(`${url}/?mode=fullscreen&chatDraft=blank&selectionContext`);
+  await chatWorkspace
+    .getByRole("heading", { name: "Blank workflow" })
+    .waitFor();
+  assert.equal(
+    await chatWorkspace
+      .getByRole("button", { name: "Add job", exact: true })
+      .count(),
+    1,
+  );
+  await chatWorkspace
+    .getByRole("button", { name: "Add job", exact: true })
+    .click();
+  await chatWorkspace.getByLabel("Job ID").waitFor();
+  const sendResult = (result) =>
+    page.evaluate((value) => window.deliverChatResult(value), result);
+  await page.evaluate((draft) => {
+    window.setChatDraft(draft);
+    window.deliverChatResult(draft);
+  }, templateDraft);
+  await chatWorkspace.getByRole("group", { name: "Inspect Build job" }).click();
+  const lastMessage = () =>
+    page.evaluate(
+      () =>
+        window.requests.findLast(({ method }) => method === "ui/message")
+          ?.params,
+    );
+  await chatWorkspace
+    .getByRole("button", { name: "Ask about this job" })
+    .click();
+  await chatWorkspace.getByText("Follow-up added to your composer.").waitFor();
+  assert.match(
+    (await lastMessage()).content[0].text,
+    new RegExp(`${templateDraftId} at revision 0.*job ID: build`),
+  );
+  await chatWorkspace
+    .getByRole("button", { name: /^Ask about step \d+:/ })
+    .last()
+    .click();
+  await page.waitForFunction(
+    () =>
+      window.requests.filter(({ method }) => method === "ui/message").length ===
+      2,
+  );
+  assert.match(
+    (await lastMessage()).content[0].text,
+    new RegExp(
+      `${templateDraftId} at revision 0.*Selected step [1-9]+ \\(index \\d+`,
+    ),
+  );
+  await yaml.click();
+  const draftYaml = chatWorkspace.locator(".yaml-source code");
+  const selectedYaml = "runs-on: ubuntu-latest";
+  await draftYaml.evaluate((code, value) => {
+    const doc = code.ownerDocument;
+    const selection = doc.getSelection();
+    const walker = doc.createTreeWalker(code, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode())
+      nodes.push(node);
+    const from = code.textContent.indexOf(value);
+    if (from < 0) throw new Error("Fixture selection missing");
+    const offset = (position) => {
+      for (const node of nodes) {
+        if (position <= node.length) return [node, position];
+        position -= node.length;
+      }
+      throw new Error("Fixture selection out of range");
+    };
+    const range = doc.createRange();
+    range.setStart(...offset(from));
+    range.setEnd(...offset(from + value.length));
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }, selectedYaml);
+  const askYaml = chatWorkspace.getByRole("button", {
+    name: "Ask about selection",
+  });
+  await askYaml.click();
+  await page.waitForFunction(
+    () =>
+      window.requests.filter(({ method }) => method === "ui/message").length ===
+      3,
+  );
+  assert.match(
+    (await lastMessage()).content[0].text,
+    new RegExp(
+      `${templateDraftId} at revision 0.*\\.github/workflows/ci\\.yml`,
+    ),
+  );
+  assert.ok(
+    (await lastMessage()).content[0].text.includes(
+      JSON.stringify(selectedYaml),
+    ),
+  );
+  assert.match(
+    (await lastMessage()).content[0].text,
+    /column \d+ through line \d+, column \d+ \(exclusive\)/,
+  );
+  await draftYaml.evaluate((code) =>
+    code.ownerDocument.getSelection().removeAllRanges(),
+  );
+  await askYaml.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => {
+    const last = window.requests.findLast(
+      ({ method }) => method === "ui/update-model-context",
+    );
+    return (
+      last?.params.content[0]?._meta["openai/title"] === "Current Daggler draft"
+    );
+  });
+
+  const editedTemplate = {
+    ...draftResults[2],
+    structuredContent: {
+      ...draftResults[2].structuredContent,
+      draftId: templateDraftId,
+      resultingRevision: 2,
+    },
+  };
+  // Duplicate creation and edit broadcasts for A must leave the visible draft B alone.
+  await sendResult(blankDraft);
+  await sendResult({
+    ...draftResults[2],
+    structuredContent: {
+      ...draftResults[2].structuredContent,
+      resultingRevision: 2,
+    },
+  });
+  await chatWorkspace.getByText(/Draft revision 0/).waitFor();
+  assert.equal(
+    await chatWorkspace.getByText("Blank workflow", { exact: true }).count(),
+    0,
+  );
+  // Simulate a separate chat tool invocation with no result pushed into this iframe.
+  await page.evaluate((draft) => window.setChatDraft(draft), editedTemplate);
+  await diff.click();
+  await chatWorkspace.getByText("Base revision 0 · Draft revision 2").waitFor();
+  assert.match(
+    await chatWorkspace.getByLabel("Unified workflow diff").innerText(),
+    /Chat edit/,
+  );
+  await sendResult(templateDraft);
+  await sendResult(editedTemplate);
+  await page.evaluate(() => window.returnUnconfirmedReview());
+  await chatWorkspace
+    .getByRole("button", { name: "Accept draft", exact: true })
+    .click();
+  await chatWorkspace
+    .getByRole("alert")
+    .filter({ hasText: "did not confirm this review" })
+    .waitFor();
+  assert.equal(
+    await chatWorkspace.getByText("Accepted", { exact: true }).count(),
+    0,
+  );
+  await page.evaluate(() => window.reloadWidget());
+  await chatWorkspace
+    .getByText(/Draft revision 2/)
+    .first()
+    .waitFor();
+  await diff.click();
+  assert.match(
+    await chatWorkspace.getByLabel("Unified workflow diff").innerText(),
+    /Chat edit/,
   );
 
   const openAddJobAfterBuild = async () => {
@@ -2485,6 +2742,28 @@ try {
     exact: true,
   });
   await title.waitFor();
+  assert.equal(
+    await page
+      .getByRole("button", { name: "release.yml", exact: true })
+      .count(),
+    0,
+  );
+  await page
+    .getByRole("textbox", { name: "Workflow YAML" })
+    .fill(
+      example.source.replace("BUILD_LABEL: fixture", "BUILD_LABEL: unsaved"),
+    );
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "too-large.yml",
+    mimeType: "text/yaml",
+    buffer: Buffer.alloc(256 * 1024 + 1, "x"),
+  });
+  await page.getByRole("alert").filter({ hasText: "256 KiB" }).waitFor();
+  await title.waitFor();
+  assert.match(
+    await page.getByRole("textbox", { name: "Workflow YAML" }).innerText(),
+    /BUILD_LABEL: unsaved/,
+  );
   assert.ok(
     await title.evaluate((node) => node.clientWidth >= node.scrollWidth),
   );

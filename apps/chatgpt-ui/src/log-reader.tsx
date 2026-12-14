@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import type { GitHubView } from "@daggler/ci-contracts";
+import { preferredLogErrorIndex, type GitHubView } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Search } from "@openai/apps-sdk-ui/components/Icon";
 
@@ -13,9 +13,8 @@ export function LogReader({ view }: { view: JobLog }) {
   const matches = log.lines.filter((line) =>
     line.text.toLowerCase().includes(needle),
   );
-  const errorLine = [...log.lines]
-    .reverse()
-    .find((line) => line.text.includes("##[error]"));
+  const errorLine =
+    log.lines[preferredLogErrorIndex(log.lines.map(({ text }) => text))];
   const title =
     log.scope === "step"
       ? (job.steps.find((step) => step.number === log.stepNumber)?.name ??
