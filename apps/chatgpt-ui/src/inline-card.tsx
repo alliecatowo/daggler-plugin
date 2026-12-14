@@ -209,7 +209,7 @@ function InlineLogEvidence({
 }) {
   const line =
     lines[preferredLogErrorIndex(lines.map(({ text }) => text))] ??
-    lines.findLast(({ text }) => text.trim());
+    [...lines].reverse().find(({ text }) => text.trim());
   if (!line) return null;
   const characters = Array.from(line.text);
   const excerpt =

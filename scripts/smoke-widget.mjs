@@ -371,8 +371,11 @@ const hostHtml = `<!doctype html>
   window.reloadWidget = () => widget.location.reload();
   let rejectDraftReview = false;
   let unconfirmedDraftReview = false;
+  let rejectModelContext = false;
+  window.contextAttachment = [];
   window.rejectNextDraftReview = () => { rejectDraftReview = true; };
   window.returnUnconfirmedReview = () => { unconfirmedDraftReview = true; };
+  window.rejectNextModelContext = () => { rejectModelContext = true; };
   let publishedRunAvailable = false;
   let preparedPublishedDispatch = false;
   window.revealPublishedRun = () => { publishedRunAvailable = true; };
@@ -392,6 +395,8 @@ const hostHtml = `<!doctype html>
   };
   const failDefault = query.has("failDefault");
   const lostDefault = query.has("lostDefault");
+  let emptyDiscovery = query.has("emptyDiscovery");
+  let delayRefresh = false;
   let failDiscovery = query.has("failDiscovery");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
@@ -420,7 +425,7 @@ const hostHtml = `<!doctype html>
   window.openAppPath = (url) => {
     notify("ui/notifications/host-context-changed", {"openai/deepLink": {url}});
   };
-  window.addEventListener("message", (event) => {
+  window.addEventListener("message", async (event) => {
     if (event.source !== widget || event.origin !== location.origin) return;
     const { id, method, params } = event.data;
     window.requests.push({method, params});
@@ -435,7 +440,7 @@ const hostHtml = `<!doctype html>
           experimental: {...(!query.has("baseMessage") && !query.has("noMessage") && {"openai/message": {}}), ...(openFile && {"openai/resource": {}}), ...(query.has("selectionContext") && {"openai/modelContext": {}})}
         },
         hostContext: {
-          theme: openDraft ? "light" : "dark",
+          theme: query.get("theme") || (openDraft ? "light" : "dark"),
           ...(query.has("hostStyles") && {styles: {variables: {
             "--color-background-primary": "#171a1f",
             "--color-text-primary": "#ebeff5",
@@ -526,6 +531,19 @@ const hostHtml = `<!doctype html>
           send({id, result: currentDraft});
         }
       }
+      if (params.name === "review_workflow_draft" && args.decision === "discard" &&
+          args.expectedRevision === currentDraft.structuredContent.revision) {
+        currentDraft = {
+          ...currentDraft,
+          structuredContent: {
+            ...currentDraft.structuredContent,
+            revision: args.expectedRevision + 1,
+            accepted: undefined,
+          },
+          _meta: { source: draftResults[0]._meta.source, diff: "" },
+        };
+        send({id, result: currentDraft});
+      }
     }
     if (method === "tools/call" && params.name === "prepare_run_action" && params.arguments.publicationApprovalId) {
       preparedPublishedDispatch = true;
@@ -561,7 +579,15 @@ const hostHtml = `<!doctype html>
       if (query.has("rejectMessage")) send({id, result: {isError: true}});
       else send({id, result: {}});
     }
-    if (method === "ui/update-model-context") send({id, result: {}});
+    if (method === "ui/update-model-context") {
+      if (rejectModelContext) {
+        rejectModelContext = false;
+        send({id, error: {code: -32602, message: "Context denied"}});
+      } else {
+        window.contextAttachment = params.content;
+        send({id, result: {}});
+      }
+    }
     if (method === "tools/call" && params.name === "get_open_workflow_path") {
       const path = query.has("selectionContext") && !query.has("unpaired") ? fixture.path : undefined;
       send({id, result: {content: [], structuredContent: path ? {path} : {}}});
@@ -575,6 +601,18 @@ const hostHtml = `<!doctype html>
       send({id, result: {content: [], structuredContent: {revision, version: "1.7.12", diagnostics}}});
     }
     if (github && method === "tools/call" && params.name === "list_repositories") {
+      if (emptyDiscovery) {
+        emptyDiscovery = false;
+        delayRefresh = true;
+        send({id, result: {content: [], structuredContent: {
+          kind: "github-repositories", repositories: [], defaultRepositoryUnavailable: true
+        }}});
+        return;
+      }
+      if (delayRefresh) {
+        delayRefresh = false;
+        await new Promise((resolve) => { window.releaseDiscovery = resolve; });
+      }
       if (failDiscovery && params.arguments.includeDefault === true) {
         failDiscovery = false;
         send({id, result: {
@@ -1187,6 +1225,35 @@ try {
   ]);
   await app.getByText("Acme/pipeline", { exact: true }).waitFor();
   await app.getByText("Acme/other", { exact: true }).waitFor();
+
+  await page.goto(`${url}/?mode=fullscreen&github&emptyDiscovery`);
+  await browseGitHub.click();
+  const repositories = app.getByRole("region", {
+    name: "Connected repositories",
+  });
+  await repositories.getByText(/No connected repositories/).waitFor();
+  assert.equal(
+    await repositories.getByText(/Choose a connected repository/).count(),
+    0,
+  );
+  await repositories
+    .getByRole("button", { name: "Refresh repositories" })
+    .click();
+  await app
+    .getByRole("status")
+    .filter({ hasText: "Loading repositories…" })
+    .waitFor();
+  await page.waitForFunction(
+    () => typeof window.releaseDiscovery === "function",
+  );
+  await page.evaluate(() => window.releaseDiscovery());
+  await chooseOther.click();
+  await otherRuns.waitFor();
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    { name: "list_repositories", arguments: {} },
+    openOther,
+  ]);
 
   // A delayed repository result must not overwrite a newer navigation.
   await page.goto(`${url}/?mode=fullscreen&github&delayRuns`);
@@ -1889,54 +1956,84 @@ try {
   );
 
   const chatWorkspace = app.locator("main.viewer");
-  // Pair fullscreen outcomes with both editable and unavailable composers.
-  for (const [display, composer, requested, prefilled] of [
-    ["noFullscreen", "extended", false, true],
-    ["rejectFullscreen", "baseMessage", true, false],
-    ["inlineOnly", "noMessage", true, false],
-    ["accepted", "rejectMessage", true, false],
-  ]) {
-    await page.goto(`${url}/?chatDraft=blank&${display}&${composer}`);
-    await card.getByRole("button", { name: "Open draft", exact: true }).click();
-    await chatWorkspace
-      .getByRole("heading", { name: "Blank workflow" })
-      .waitFor();
-    await chatWorkspace
-      .getByRole("button", { name: "Edit in ChatGPT", exact: true })
-      .click();
-    if (prefilled)
-      await chatWorkspace
-        .getByText("Follow-up added to your composer.")
-        .waitFor();
-    else {
-      const copy = chatWorkspace.getByRole("textbox", {
-        name: "Prompt to copy",
-      });
-      await copy.waitFor();
-      assert.match(await copy.inputValue(), new RegExp(draftId));
-    }
-    const hostCalls = await page.evaluate(() => window.requests);
-    assert.equal(
-      hostCalls.some(({ method }) => method === "ui/request-display-mode"),
-      requested,
-    );
-    const messages = hostCalls.filter(({ method }) => method === "ui/message");
-    assert.equal(
-      messages.length,
-      Number(prefilled || composer === "rejectMessage"),
-    );
-    for (const { params } of messages) {
-      assert.deepEqual(params._meta["openai/message"], {
-        target: "active",
-        send: false,
-      });
-      assert.match(params.content[0].text, /\.github\/workflows\/ci\.yml/);
-      assert.match(
-        params.content[0].text,
-        new RegExp(`${draftId} at revision 0`),
+  // Cross every fullscreen response with every composer capability. The
+  // rotating viewport, input, and theme choices cover all pairs of those
+  // factors and all their pairs with each fullscreen/composer outcome.
+  const displayOutcomes = [
+    "accepted",
+    "inlineOnly",
+    "rejectFullscreen",
+    "noFullscreen",
+  ];
+  const composerOutcomes = [
+    "extended",
+    "baseMessage",
+    "noMessage",
+    "rejectMessage",
+  ];
+  const priorViewport = page.viewportSize();
+  for (const [displayIndex, display] of displayOutcomes.entries()) {
+    for (const [composerIndex, composer] of composerOutcomes.entries()) {
+      const presentation = (displayIndex + composerIndex) % 4;
+      const narrow = presentation === 0 || presentation === 1;
+      const keyboard = presentation === 0 || presentation === 2;
+      const theme = presentation === 0 || presentation === 3 ? "light" : "dark";
+      const activate = (control) =>
+        keyboard ? control.press("Enter") : control.click();
+      await page.setViewportSize({ width: narrow ? 390 : 1160, height: 740 });
+      await page.goto(
+        `${url}/?chatDraft=blank&${display}&${composer}&theme=${theme}`,
       );
+      await activate(
+        card.getByRole("button", { name: "Open draft", exact: true }),
+      );
+      await chatWorkspace
+        .getByRole("heading", { name: "Blank workflow" })
+        .waitFor();
+      assert.equal(await app.locator("html").getAttribute("data-theme"), theme);
+      await activate(
+        chatWorkspace.getByRole("button", {
+          name: "Edit in ChatGPT",
+          exact: true,
+        }),
+      );
+      if (composer === "extended") {
+        await chatWorkspace
+          .getByText("Follow-up added to your composer.")
+          .waitFor();
+      } else {
+        const copy = chatWorkspace.getByRole("textbox", {
+          name: "Prompt to copy",
+        });
+        await copy.waitFor();
+        assert.match(await copy.inputValue(), new RegExp(draftId));
+      }
+      const hostCalls = await page.evaluate(() => window.requests);
+      assert.equal(
+        hostCalls.some(({ method }) => method === "ui/request-display-mode"),
+        display !== "noFullscreen",
+      );
+      const messages = hostCalls.filter(
+        ({ method }) => method === "ui/message",
+      );
+      assert.equal(
+        messages.length,
+        Number(composer === "extended" || composer === "rejectMessage"),
+      );
+      for (const { params } of messages) {
+        assert.deepEqual(params._meta["openai/message"], {
+          target: "active",
+          send: false,
+        });
+        assert.match(params.content[0].text, /\.github\/workflows\/ci\.yml/);
+        assert.match(
+          params.content[0].text,
+          new RegExp(`${draftId} at revision 0`),
+        );
+      }
     }
   }
+  await page.setViewportSize(priorViewport);
 
   await page.goto(`${url}/?mode=fullscreen&chatDraft=blank&selectionContext`);
   await chatWorkspace
@@ -1973,6 +2070,14 @@ try {
     (await lastMessage()).content[0].text,
     new RegExp(`${templateDraftId} at revision 0.*job ID: build`),
   );
+  await page.waitForFunction(() =>
+    window.contextAttachment[0]?.text.includes("job ID: build"),
+  );
+  await page.evaluate(() => window.rejectNextModelContext());
+  await chatWorkspace
+    .getByRole("group", { name: "Inspect Test job" })
+    .press("Enter");
+  await page.waitForFunction(() => window.contextAttachment.length === 0);
   await chatWorkspace
     .getByRole("button", { name: /^Ask about step \d+:/ })
     .last()
@@ -1985,7 +2090,7 @@ try {
   assert.match(
     (await lastMessage()).content[0].text,
     new RegExp(
-      `${templateDraftId} at revision 0.*Selected step [1-9]+ \\(index \\d+`,
+      `${templateDraftId} at revision 0.*job ID: test.*Selected step 1 \\(index 0`,
     ),
   );
   await yaml.click();
@@ -2104,6 +2209,32 @@ try {
     await chatWorkspace.getByLabel("Unified workflow diff").innerText(),
     /Chat edit/,
   );
+  await chatWorkspace
+    .getByRole("button", { name: "Discard all draft changes", exact: true })
+    .click();
+  await chatWorkspace
+    .getByText(/Restore the original YAML and discard all changes/)
+    .waitFor();
+  await chatWorkspace
+    .getByRole("button", { name: "Restore original YAML", exact: true })
+    .click();
+  await chatWorkspace.getByText("Base revision 0 · Draft revision 3").waitFor();
+  assert.equal(
+    await chatWorkspace.getByLabel("Unified workflow diff").count(),
+    0,
+  );
+  const discardArgs = await page.evaluate(
+    () =>
+      window.requests.findLast(
+        ({ method, params }) =>
+          method === "tools/call" && params.name === "review_workflow_draft",
+      ).params.arguments,
+  );
+  assert.deepEqual(discardArgs, {
+    draftId: templateDraftId,
+    expectedRevision: 2,
+    decision: "discard",
+  });
 
   const openAddJobAfterBuild = async () => {
     await app.getByRole("group", { name: "Inspect Build job" }).click();

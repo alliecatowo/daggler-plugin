@@ -32,6 +32,19 @@ export function draftChatContext(document: WorkflowDocument) {
   return `Daggler private draft ${document.documentId} at revision ${document.revision}. Workflow path ${JSON.stringify(document.path)}.`;
 }
 
+function snapshotChatContext(document: WorkflowDocument) {
+  const origin = document.githubSnapshot?.origin ?? document.fileOrigin;
+  if (origin) {
+    const attempt =
+      "runId" in origin
+        ? ` from run ${origin.runId}, attempt ${origin.attempt}`
+        : "";
+    return `Read-only GitHub workflow ${JSON.stringify(document.path)} in ${origin.owner}/${origin.repo} at commit ${origin.headSha}${attempt}.`;
+  }
+  if (document.localOrigin?.ref)
+    return `Read-only checkout snapshot ${JSON.stringify(document.path)} at revision ${document.localOrigin.revision}.`;
+}
+
 function draftEditInstructions() {
   return "If I ask for changes, apply them to this exact private draft at the stated revision, then show its diff. If the revision changed, ask me to reopen the draft and review it before retrying.";
 }
@@ -51,6 +64,8 @@ export function workflowSelectionText(
   if (!job || !/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/.test(job.id)) return;
   const draft = draftChatContext(document);
   if (draft) return `${draft} Selected job ID: ${job.id}.`;
+  const snapshot = snapshotChatContext(document);
+  if (snapshot) return `${snapshot} Selected job ID: ${job.id}.`;
   if (document.sourceKind === "example")
     return `Daggler example workflow. Selected job ID: ${job.id}.`;
 
@@ -64,6 +79,8 @@ export function workflowSelectionText(
   const label = localContextFilename(document);
   if (label)
     return `Daggler selected job ID: ${job.id}. The host opened ${label}. Use local file tools in the active checkout to locate and verify the exact workflow before editing. Ask for the file path if it is unavailable or ambiguous.`;
+  if (document.path)
+    return `Daggler selected job ID: ${job.id} in the open editor's copy of ${JSON.stringify(document.path)} at editor revision ${document.revision}. Ask for the intended saved path or private draft before applying changes.`;
 }
 
 export function selectedStepPrompt(
@@ -153,6 +170,7 @@ export function workflowYamlSelectionContext(
   const buffer = unsaved ? "the unsaved editor buffer" : "the editor";
   const target =
     draft ??
+    snapshotChatContext(document) ??
     `Workflow ${JSON.stringify(location)} at editor revision ${document.revision}.`;
   const diagnostic = document.inspection.diagnostics.find(
     ({ code, line }) =>

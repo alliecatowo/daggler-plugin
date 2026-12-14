@@ -1,4 +1,5 @@
 import {
+  repositoryWorkflowPath,
   repositoryWorkflowOriginSchema,
   runWorkflowOriginSchema,
   sandboxControlsSchema,
@@ -136,7 +137,9 @@ export function parseDraftDocument(
   if (
     data?.sourceKind !== "draft" ||
     typeof data.draftId !== "string" ||
+    !z.uuid().safeParse(data.draftId).success ||
     typeof data.path !== "string" ||
+    !repositoryWorkflowPath.safeParse(data.path).success ||
     typeof data.revision !== "number" ||
     !Number.isSafeInteger(data.revision) ||
     data.revision < 0 ||

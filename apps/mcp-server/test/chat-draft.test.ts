@@ -76,6 +76,18 @@ test("chat creation opens exact private drafts and guards edits across two same-
     assert.notEqual(templateId, draftId);
     assert.match(String(template._meta?.source), /npm test/);
     assert.equal(template.structuredContent?.path, draftPath);
+    const generated = await create({
+      source: String(template._meta?.source).replace(
+        "npm test",
+        "echo generated fixture",
+      ),
+      path: draftPath,
+      operationId: randomUUID(),
+    });
+    assert.notEqual(generated.structuredContent?.draftId, draftId);
+    assert.notEqual(generated.structuredContent?.draftId, templateId);
+    assert.equal(generated.structuredContent?.revision, 0);
+    assert.match(String(generated._meta?.source), /echo generated fixture/);
     assert.equal(
       (await create({ ...blankRequest, path: ".github/workflows/wrong.yml" }))
         ._meta?.code,

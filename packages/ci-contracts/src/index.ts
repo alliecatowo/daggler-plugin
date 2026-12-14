@@ -193,14 +193,17 @@ export function hasFailureConclusion(conclusion: string | null) {
 }
 
 export function preferredLogErrorIndex(lines: readonly string[]) {
-  const detail = lines.findLastIndex(
-    (line) =>
-      line.includes("##[error]") &&
-      !/##\[error\]\s*Process completed with exit code \d+\.?\s*$/i.test(line),
-  );
-  return detail >= 0
-    ? detail
-    : lines.findLastIndex((line) => line.includes("##[error]"));
+  let footer = -1;
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index];
+    if (!line.includes("##[error]")) continue;
+    if (
+      !/##\[error\]\s*Process completed with exit code \d+\.?\s*$/i.test(line)
+    )
+      return index;
+    if (footer === -1) footer = index;
+  }
+  return footer;
 }
 
 export const runListSchema = z.object({
