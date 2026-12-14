@@ -11,6 +11,38 @@ export const workflowDependencyRepairSchema = z.strictObject({
   need: workflowJobIdSchema,
 });
 
+export const workflowJobKeyRepairSchema = z.strictObject({
+  type: z.literal("yaml.removeJobKey"),
+  key: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,99}$/),
+  line: z.number().int().positive(),
+  column: z.number().int().positive(),
+});
+
+export function actionlintJobKeyRepair({
+  code,
+  message,
+  line,
+  column,
+}: {
+  code: string;
+  message: string;
+  line?: number;
+  column?: number;
+}) {
+  const key =
+    code === "actionlint/syntax-check"
+      ? /^unexpected key "([A-Za-z][A-Za-z0-9_-]{0,99})" for "job" section\./.exec(
+          message,
+        )?.[1]
+      : undefined;
+  return workflowJobKeyRepairSchema.safeParse({
+    type: "yaml.removeJobKey",
+    key,
+    line,
+    column,
+  }).data;
+}
+
 // Exact release tag targets reviewed against the source repositories' GitHub
 // Git References API. Never treat a moving major tag or branch as equivalent.
 export const reviewedActionReleaseCommits = {
@@ -40,6 +72,7 @@ const diagnostic = z.object({
     .discriminatedUnion("type", [
       workflowDependencyRepairSchema,
       workflowActionPinSchema,
+      workflowJobKeyRepairSchema,
     ])
     .optional(),
 });

@@ -1,4 +1,5 @@
 import {
+  BLANK_WORKFLOW,
   stepYaml,
   workflowYaml,
   workflowStepConversionSchema,
@@ -38,6 +39,12 @@ const starters = [
     detail: "Lint and test independently",
     Icon: Branch,
   },
+  {
+    id: "blank",
+    title: "Blank workflow",
+    detail: "Add your own jobs",
+    Icon: FileCode,
+  },
 ] as const;
 type Starter = (typeof starters)[number]["id"];
 type Trigger = Parameters<typeof workflowYaml>[1];
@@ -48,6 +55,7 @@ function starterJobs(
   command: string,
   lintCommand: string,
 ): JobDefinition[] {
+  if (starter === "blank") return [];
   const job = (
     jobId: string,
     name: string,
@@ -147,21 +155,26 @@ function WorkflowForm({
   });
   const [lintCommand, setLintCommand] = useState("npm run lint");
   const [filename, setFilename] = useState<string>();
+  const blank = starter === "blank";
   const suggested =
     (name
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-|-$/g, "") || "workflow") + ".yml";
-  const path = ".github/workflows/" + (filename ?? suggested);
+  const defaultFilename = blank ? "workflow.yml" : suggested;
+  const path = ".github/workflows/" + (filename ?? defaultFilename);
   const commandKey = starter === "command" ? "shell" : "test";
   const command = commands[commandKey];
   const jobs = starterJobs(starter, runner, command, lintCommand);
-  const source = workflowYaml(name.trim(), trigger, jobs);
+  const source = blank
+    ? BLANK_WORKFLOW
+    : workflowYaml(name.trim(), trigger, jobs);
   const canReview = Boolean(
-    name.trim() &&
-    command.trim() &&
-    (starter !== "parallel" || lintCommand.trim()),
+    blank ||
+    (name.trim() &&
+      command.trim() &&
+      (starter !== "parallel" || lintCommand.trim())),
   );
 
   function submit(event: FormEvent) {
@@ -182,21 +195,23 @@ function WorkflowForm({
       </header>
       <div className="author-columns">
         <div className="author-fields">
-          <label>
-            Workflow name
-            <input
-              autoFocus
-              required
-              maxLength={100}
-              value={name}
-              onChange={(e) => setName(e.currentTarget.value)}
-            />
-          </label>
+          {!blank && (
+            <label>
+              Workflow name
+              <input
+                autoFocus
+                required
+                maxLength={100}
+                value={name}
+                onChange={(e) => setName(e.currentTarget.value)}
+              />
+            </label>
+          )}
           <label>
             Workflow file
             <input
               aria-label="Workflow filename"
-              value={filename ?? suggested}
+              value={filename ?? defaultFilename}
               required
               pattern="[A-Za-z0-9_\-][A-Za-z0-9_.\-]*\.ya?ml"
               maxLength={100}
@@ -226,45 +241,49 @@ function WorkflowForm({
               </label>
             ))}
           </fieldset>
-          <label>
-            Trigger
-            <select
-              aria-label="Trigger"
-              value={trigger}
-              onChange={(e) => setTrigger(e.currentTarget.value as Trigger)}
-            >
-              <option value="workflow_dispatch">Manual dispatch</option>
-              <option value="pull_request">Pull request</option>
-              <option value="push">Push</option>
-            </select>
-          </label>
-          <label>
-            Runner
-            <select
-              aria-label="Runner"
-              value={runner}
-              onChange={(e) => setRunner(e.currentTarget.value)}
-            >
-              <option>ubuntu-latest</option>
-              <option>macos-latest</option>
-              <option>windows-latest</option>
-            </select>
-          </label>
-          <label>
-            {starter === "command" ? "Shell command" : "Test command"}
-            <textarea
-              rows={2}
-              maxLength={16384}
-              required
-              value={command}
-              onChange={(event) =>
-                setCommands({
-                  ...commands,
-                  [commandKey]: event.currentTarget.value,
-                })
-              }
-            />
-          </label>
+          {!blank && (
+            <>
+              <label>
+                Trigger
+                <select
+                  aria-label="Trigger"
+                  value={trigger}
+                  onChange={(e) => setTrigger(e.currentTarget.value as Trigger)}
+                >
+                  <option value="workflow_dispatch">Manual dispatch</option>
+                  <option value="pull_request">Pull request</option>
+                  <option value="push">Push</option>
+                </select>
+              </label>
+              <label>
+                Runner
+                <select
+                  aria-label="Runner"
+                  value={runner}
+                  onChange={(e) => setRunner(e.currentTarget.value)}
+                >
+                  <option>ubuntu-latest</option>
+                  <option>macos-latest</option>
+                  <option>windows-latest</option>
+                </select>
+              </label>
+              <label>
+                {starter === "command" ? "Shell command" : "Test command"}
+                <textarea
+                  rows={2}
+                  maxLength={16384}
+                  required
+                  value={command}
+                  onChange={(event) =>
+                    setCommands({
+                      ...commands,
+                      [commandKey]: event.currentTarget.value,
+                    })
+                  }
+                />
+              </label>
+            </>
+          )}
           {starter === "parallel" && (
             <label>
               Lint command

@@ -105,6 +105,8 @@ type DocumentViewProps = {
   onSave: () => Promise<string>;
   onResolveFile: (choice: "buffer" | "file") => void;
   onCreateFile: () => Promise<string>;
+  onDraftStepDirty: (dirty: boolean) => void;
+  newerDraftStepRevision?: number;
   onExport?: () => Promise<string>;
   onAsk?: (prompt: string, send?: boolean) => Promise<string>;
   onReview: (
@@ -130,6 +132,8 @@ function WorkflowContent({
   onSave,
   onResolveFile,
   onCreateFile,
+  onDraftStepDirty,
+  newerDraftStepRevision,
   onExport,
   onAsk,
   onReview,
@@ -163,6 +167,7 @@ function WorkflowContent({
     trigger: HTMLButtonElement;
   } | null>(null);
   const [editingStep, setEditingStep] = useState<number | null>(null);
+  const [stepDraftDirty, setStepDraftDirty] = useState(false);
   const [editingJob, setEditingJob] = useState(false);
   const [removalRevision, setRemovalRevision] = useState<number | null>(null);
   const reviewRemoval = removalRevision === document.revision;
@@ -194,7 +199,8 @@ function WorkflowContent({
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs } = document.inspection;
   const blankDraft =
-    document.sourceKind === "draft" && document.source === BLANK_WORKFLOW;
+    document.source === BLANK_WORKFLOW &&
+    (document.sourceKind === "draft" || document.newFile);
   const lint = useWorkflowLint(
     document,
     environment,
@@ -282,6 +288,7 @@ function WorkflowContent({
     environment?.transport === "stdio" &&
     environment.localRun &&
     document.sourceKind === "provided" &&
+    !blankDraft &&
     !snapshot &&
     localPath &&
     localPath.length <= 255 &&
@@ -316,18 +323,25 @@ function WorkflowContent({
     view === "source" && yamlSelection
       ? workflowYamlSelectionContext(diagnosed, yamlSelection)
       : undefined;
-  const attachment =
-    highlighted?.text ??
-    diagnosticContext?.text ??
-    workflowSelectionText(document, contextJob) ??
-    draftChatContext(document);
-  const attachmentTitle = highlighted
-    ? "Daggler YAML selection"
-    : diagnosticContext
-      ? "Daggler workflow diagnostics"
-      : contextJob
-        ? undefined
-        : "Current Daggler draft";
+  const dirtyDraftContext = stepDraftDirty
+    ? draftChatContext(document)
+    : undefined;
+  const attachment = dirtyDraftContext
+    ? dirtyDraftContext +
+      " An unfinished step edit is visible. Ask to save or discard it before making changes in chat."
+    : (highlighted?.text ??
+      diagnosticContext?.text ??
+      workflowSelectionText(document, contextJob) ??
+      draftChatContext(document));
+  const attachmentTitle = dirtyDraftContext
+    ? "Unsaved step edit"
+    : highlighted
+      ? "Daggler YAML selection"
+      : diagnosticContext
+        ? "Daggler workflow diagnostics"
+        : contextJob
+          ? undefined
+          : "Current Daggler draft";
   useEffect(() => {
     shareSelection(attachment, attachmentTitle);
   }, [attachment, attachmentTitle, shareSelection]);
@@ -488,6 +502,7 @@ function WorkflowContent({
   const firstActionlintIssue = lint.report?.result?.diagnostics.find(
     ({ line }) => line !== undefined,
   );
+  const actionlintCount = lint.report?.result?.diagnostics.length;
   const actionlintAnchor = firstActionlintIssue?.line
     ? { line: firstActionlintIssue.line, column: firstActionlintIssue.column }
     : undefined;
@@ -565,6 +580,7 @@ function WorkflowContent({
           </div>
           <LintStatus
             document={diagnosed}
+            actionlintChecked={actionlintCount !== undefined}
             pending={lint.pending}
             open={lintOpen}
             setOpen={setLintOpen}
@@ -582,12 +598,12 @@ function WorkflowContent({
                     {lint.pending
                       ? "Checking this revision…"
                       : (lint.report?.message ??
-                        (lint.report?.result
+                        (actionlintCount !== undefined
                           ? "Checked revision " +
                             document.revision +
                             " · " +
-                            lint.report.result.diagnostics.length +
-                            " findings"
+                            actionlintCount +
+                            (actionlintCount === 1 ? " finding" : " findings")
                           : environment.actionlint.available
                             ? environment.transport === "http"
                               ? "Check this YAML on the connected server."
@@ -661,6 +677,7 @@ function WorkflowContent({
               </Button>
             )}
           {document.newFile &&
+            !blankDraft &&
             environment?.transport === "stdio" &&
             environment.localRun && (
               <Button
@@ -1428,6 +1445,11 @@ function WorkflowContent({
                                     index={index}
                                     kind={kind}
                                     value={value}
+                                    newerRevision={newerDraftStepRevision}
+                                    onDirty={(dirty) => {
+                                      setStepDraftDirty(dirty);
+                                      onDraftStepDirty(dirty);
+                                    }}
                                     commit={commit}
                                     close={() => setEditingStep(null)}
                                   />
@@ -1570,6 +1592,8 @@ export function WorkflowViewer() {
     privateDraftsAvailable,
     shareSelection,
     editWorkflow,
+    setDraftStepDirty,
+    deferredDraftStep,
     editYaml,
     reviewWorkflow,
     refreshDraft,
@@ -1802,7 +1826,12 @@ export function WorkflowViewer() {
                   onClick={() =>
                     void openGitHubTool("create_workflow_draft", {
                       path: document.path,
-                      source: document.source,
+                      ...(document.source === BLANK_WORKFLOW
+                        ? {
+                            template: "blank",
+                            operationId: document.documentId,
+                          }
+                        : { source: document.source }),
                     })
                   }
                 >
@@ -2135,6 +2164,12 @@ export function WorkflowViewer() {
           onSave={() => saveHostFile(document)}
           onResolveFile={(choice) => resolveFile(document, choice)}
           onCreateFile={() => saveNewFile(document)}
+          onDraftStepDirty={(dirty) => setDraftStepDirty(document, dirty)}
+          newerDraftStepRevision={
+            deferredDraftStep?.documentId === document.documentId
+              ? deferredDraftStep.revision
+              : undefined
+          }
           onExport={exportYaml ? () => exportYaml(document) : undefined}
           onReview={(decision) => reviewWorkflow(document, decision)}
           refreshDraft={(onCurrent) => refreshDraft(document, onCurrent)}

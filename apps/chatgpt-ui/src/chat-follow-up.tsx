@@ -46,7 +46,7 @@ function snapshotChatContext(document: WorkflowDocument) {
 }
 
 function draftEditInstructions() {
-  return "If I ask for changes, apply them to this exact private draft at the stated revision, then show its diff. If the revision changed, ask me to reopen the draft and review it before retrying.";
+  return "If I ask for changes, apply them to this exact private draft at the stated revision, then show its diff. If this message names competing targets, ask which one to use. If the revision changed, ask me to reopen the draft and review it before retrying.";
 }
 
 export function editDraftPrompt(document: WorkflowDocument) {

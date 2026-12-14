@@ -287,6 +287,64 @@ export function useWorkflowHost() {
       };
     return { kind: "home", githubAvailable: false };
   });
+  const dirtyDraftStep = useRef<
+    | {
+        documentId: string;
+        revision: number;
+        latest?: WorkflowDocument;
+      }
+    | undefined
+  >(undefined);
+  const [deferredDraftStep, setDeferredDraftStep] = useState<{
+    documentId: string;
+    revision: number;
+  }>();
+
+  const setDraftStepDirty = useCallback(
+    (document: WorkflowDocument, dirty: boolean) => {
+      if (document.sourceKind !== "draft") return;
+      const held = dirtyDraftStep.current;
+      if (dirty) {
+        if (held?.documentId !== document.documentId) {
+          dirtyDraftStep.current = {
+            documentId: document.documentId,
+            revision: document.revision,
+          };
+        }
+        return;
+      }
+      if (held?.documentId !== document.documentId) return;
+      dirtyDraftStep.current = undefined;
+      setDeferredDraftStep(undefined);
+      const latest = held.latest;
+      if (latest) setState((current) => updateVisibleDraft(current, latest));
+    },
+    [],
+  );
+
+  const deferDraftStepUpdate = useCallback((next: WorkflowDocument) => {
+    const held = dirtyDraftStep.current;
+    if (
+      next.sourceKind !== "draft" ||
+      held?.documentId !== next.documentId ||
+      next.revision <= held.revision
+    )
+      return false;
+    if (
+      !held.latest ||
+      next.revision > held.latest.revision ||
+      (next.revision === held.latest.revision &&
+        next.accepted &&
+        !held.latest.accepted)
+    ) {
+      held.latest = next;
+      setDeferredDraftStep({
+        documentId: next.documentId,
+        revision: next.revision,
+      });
+    }
+    return true;
+  }, []);
 
   useEffect(() => {
     if (!embedded) return;
@@ -518,6 +576,7 @@ export function useWorkflowHost() {
         const next = toolView(result);
         const data = result.structuredContent;
         if (next.kind === "ready" && next.document.sourceKind === "draft") {
+          if (deferDraftStepUpdate(next.document)) return;
           if (typeof data?.resultingRevision === "number") {
             // Chat edits may arrive in an existing view or a newly rendered card.
             const initialDelivery = requestId.current === 0;
@@ -889,6 +948,11 @@ export function useWorkflowHost() {
     command: WorkflowEditCommand,
   ) {
     if (editInFlight.current) return "An edit is already in progress.";
+    if (
+      dirtyDraftStep.current?.documentId === document.documentId &&
+      dirtyDraftStep.current.latest
+    )
+      return "Copy your unfinished step edit before opening the newer draft revision.";
     if (isRepositorySnapshot(document))
       return "Create a private draft to edit this GitHub revision.";
     if (document.localOrigin?.ref)
@@ -1082,6 +1146,8 @@ export function useWorkflowHost() {
         return "The host did not return this draft.";
       }
       if (id === requestId.current) {
+        if (deferDraftStepUpdate(next.document))
+          return "A newer revision is available. Copy or discard your unfinished step edit before opening it.";
         setState((current) => updateVisibleDraft(current, next.document));
         onCurrent?.(next.document.revision);
       }
@@ -1381,7 +1447,11 @@ export function useWorkflowHost() {
           });
           if (active && !editInFlight.current && id === requestId.current) {
             const next = toolView(result);
-            if (next.kind === "ready" && next.document.documentId === draftId)
+            if (
+              next.kind === "ready" &&
+              next.document.documentId === draftId &&
+              !deferDraftStepUpdate(next.document)
+            )
               setState((current) => updateVisibleDraft(current, next.document));
           }
         } catch {
@@ -1395,7 +1465,7 @@ export function useWorkflowHost() {
       active = false;
       clearTimeout(timer);
     };
-  }, [draftId, callWorkflowTool]);
+  }, [draftId, callWorkflowTool, deferDraftStepUpdate]);
   const pairedPath = currentFile?.hostFile?.uri.startsWith("paired:")
     ? currentFile.path
     : null;
@@ -1470,6 +1540,8 @@ export function useWorkflowHost() {
     openWorkspaceHome,
     shareSelection,
     editWorkflow,
+    setDraftStepDirty,
+    deferredDraftStep,
     editYaml,
     reviewWorkflow,
     refreshDraft,

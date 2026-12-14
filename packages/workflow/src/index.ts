@@ -27,6 +27,7 @@ import {
 } from "./schema.ts";
 
 export {
+  actionlintJobKeyRepair,
   workflowInspectionSchema,
   type WorkflowDiagnostic,
   type WorkflowStep,
