@@ -1,4 +1,4 @@
-import type { WorkflowEditStep } from "@daggler/workflow";
+import type { WorkflowEditStep } from "./edits.ts";
 
 export const checkout = {
   type: "uses",

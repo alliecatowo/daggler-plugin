@@ -7,7 +7,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { LinkExternalWebsite } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
-import { AskChatGPTAction, failureRepairPrompt } from "./chat-follow-up";
+import { AskChatGPTAction, failureRepairTarget } from "./chat-follow-up";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
 import {
@@ -35,7 +35,7 @@ type GitHubProps = RunMonitorHost & {
   openTool: (
     name: string,
     args: Record<string, unknown>,
-    options?: { restoreRuns?: boolean },
+    options?: { restoreRuns?: boolean; retainPrevious?: boolean },
   ) => Promise<void>;
   openLink: (url: string) => void;
   onAsk?: (prompt: string, send?: boolean) => Promise<string>;
@@ -125,7 +125,7 @@ export function GitHubViewer({
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
-        {view.defaultRepositoryUnavailable && (
+        {view.repositories.length > 0 && view.defaultRepositoryUnavailable && (
           <p role="status" className="text-sm text-secondary">
             Couldn’t open your default repository. Choose a connected
             repository.
@@ -163,10 +163,28 @@ export function GitHubViewer({
             )}
           </ul>
         ) : (
-          <p>
-            Install the Daggler GitHub App on a repository you can access, then
-            reopen this list.
-          </p>
+          <div>
+            <p>
+              No connected repositories. Check that the Daggler GitHub App has
+              access to the repository you want to open.
+            </p>
+            {canChangeScope && (
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  void openTool(
+                    "list_repositories",
+                    {},
+                    { retainPrevious: false },
+                  )
+                }
+              >
+                Refresh repositories
+              </Button>
+            )}
+          </div>
         )}
       </section>
     );
@@ -287,7 +305,7 @@ export function GitHubViewer({
 
   const { run } = view;
   const runInput = { ...repository, runId: run.id, attempt: run.attempt };
-  const repair = failureRepairPrompt(view);
+  const repair = failureRepairTarget(view);
   function readLog(jobId: number, stepNumber?: number) {
     void openTool("get_job_log", { ...runInput, jobId, stepNumber });
   }
@@ -319,13 +337,22 @@ export function GitHubViewer({
           </header>
           <div className="ci-actions">
             {repair && onAsk && (
-              <AskChatGPTAction
-                key={repair}
-                label="Fix with GPT"
-                prompt={repair}
-                onAsk={onAsk}
-                sendImmediately
-              />
+              <>
+                <AskChatGPTAction
+                  key={repair.prompt}
+                  label="Fix with GPT"
+                  prompt={repair.prompt}
+                  onAsk={onAsk}
+                  sendImmediately
+                />
+                {repair.job && (
+                  <span className="log-caption">
+                    Repair target · {repair.job.name}
+                    {repair.step &&
+                      ` / Step ${repair.step.number}: ${repair.step.name}`}
+                  </span>
+                )}
+              </>
             )}
             {canChangeScope && view.kind === "github-run" && (
               <Button

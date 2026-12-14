@@ -51,6 +51,7 @@ import {
 } from "react";
 import {
   anchorRange,
+  sourceAnchorRange,
   type SourceAnchor,
   type YamlTextSelection,
 } from "./workflow-source-anchor";
@@ -296,16 +297,24 @@ export function WorkflowYamlEditor({
             ) {
               selectionChanged.current(null);
             } else {
-              const line = doc.lineAt(from).number;
-              const lastLine = doc.line(Math.min(doc.lines, line + 11));
+              const first = doc.lineAt(from);
+              const lastLine = doc.line(Math.min(doc.lines, first.number + 11));
               const end = Math.min(to, from + 1600, lastLine.to);
-              const text = doc.sliceString(from, end);
+              const last = doc.lineAt(end);
+              const anchor = {
+                line: first.number,
+                column: from - first.from + 1,
+                endLine: last.number,
+                endColumn: end - last.from + 1,
+              };
+              const source = text.current;
+              const range = sourceAnchorRange(source, anchor);
+              const excerpt = range && source.slice(range.from, range.to);
               selectionChanged.current(
-                text.trim()
+                excerpt?.trim()
                   ? {
-                      text,
-                      line,
-                      endLine: doc.lineAt(Math.max(from, end - 1)).number,
+                      text: excerpt,
+                      ...anchor,
                       truncated: end < to,
                     }
                   : null,

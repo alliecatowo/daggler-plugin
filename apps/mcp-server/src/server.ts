@@ -45,6 +45,7 @@ import {
 } from "./run-actions/index.ts";
 
 export const WORKFLOW_RESOURCE_URI = "ui://daggler/workflow.html";
+const DRAFT_WORKSPACE_RESOURCE_URI = "ui://daggler/private-draft.html";
 const defaultUi = new URL("../../chatgpt-ui/dist/index.html", import.meta.url);
 
 const readOnly = {
@@ -96,47 +97,63 @@ export function createMcpServer({
     Boolean(auth),
   );
 
-  registerAppResource(
-    server,
-    "daggler-workflow",
-    WORKFLOW_RESOURCE_URI,
-    { description: "GitHub Actions workflow graph and static diagnostics" },
-    async () => {
-      const text = await readFile(uiFile, "utf8").catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === "ENOENT") {
-            throw new McpError(
-              ErrorCode.InternalError,
-              "Build the Daggler UI with mise run build.",
-            );
-          }
-          throw error;
-        },
-      );
-
-      const environment = await workflowEnvironment(
-        local,
-        Boolean(workspaceRoot),
-        Boolean(auth),
-      );
-      const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
-      return {
-        contents: [
-          {
-            uri: WORKFLOW_RESOURCE_URI,
-            mimeType: RESOURCE_MIME_TYPE,
-            text: text.replace("<head>", "<head>" + tag),
-            _meta: {
-              "openai/ui": OpenAIUiResourceMetadataSchema.parse({
-                availableDisplayModes: ["inline", "fullscreen", "pip"],
-                preferredDisplayMode: "inline",
-              }),
-            },
+  function registerWorkflowView(
+    name: string,
+    uri: string,
+    preferredDisplayMode: "inline" | "fullscreen",
+  ) {
+    registerAppResource(
+      server,
+      name,
+      uri,
+      { description: "GitHub Actions workflow graph and static diagnostics" },
+      async () => {
+        const text = await readFile(uiFile, "utf8").catch(
+          (error: NodeJS.ErrnoException) => {
+            if (error.code === "ENOENT") {
+              throw new McpError(
+                ErrorCode.InternalError,
+                "Build the Daggler UI with mise run build.",
+              );
+            }
+            throw error;
           },
-        ],
-      };
-    },
-  );
+        );
+
+        const environment = await workflowEnvironment(
+          local,
+          Boolean(workspaceRoot),
+          Boolean(auth),
+        );
+        const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
+        return {
+          contents: [
+            {
+              uri,
+              mimeType: RESOURCE_MIME_TYPE,
+              text: text.replace("<head>", "<head>" + tag),
+              _meta: {
+                "openai/ui": OpenAIUiResourceMetadataSchema.parse({
+                  availableDisplayModes:
+                    preferredDisplayMode === "inline"
+                      ? ["inline", "fullscreen", "pip"]
+                      : ["inline", "fullscreen"],
+                  preferredDisplayMode,
+                }),
+              },
+            },
+          ],
+        };
+      },
+    );
+  }
+  registerWorkflowView("daggler-workflow", WORKFLOW_RESOURCE_URI, "inline");
+  if (auth && drafts)
+    registerWorkflowView(
+      "daggler-private-draft",
+      DRAFT_WORKSPACE_RESOURCE_URI,
+      "fullscreen",
+    );
 
   const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
   const openWorkspace = async () => ({
@@ -298,6 +315,7 @@ export function createMcpServer({
           (await auth.githubIdentity(authInfo))?.userId,
         resourceMetadataUrl: auth.resourceMetadataUrl,
         workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        draftWorkspaceResourceUri: DRAFT_WORKSPACE_RESOURCE_URI,
         store: drafts,
         githubRunSource: async (authInfo, origin) => {
           const token = await github.authorize(authInfo);

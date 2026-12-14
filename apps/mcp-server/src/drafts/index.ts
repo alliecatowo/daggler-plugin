@@ -7,9 +7,12 @@ import {
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import {
+  BLANK_WORKFLOW,
   MAX_WORKFLOW_SOURCE_LENGTH,
+  nodeCheckSteps,
   workflowEditCommandsSchema,
   workflowInspectionSchema,
+  workflowYaml,
 } from "@daggler/workflow";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
@@ -27,6 +30,7 @@ export interface DraftToolsOptions {
   ): Promise<string | number | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;
+  draftWorkspaceResourceUri?: string;
   store: WorkflowDraftStore;
   githubRunSource?(
     authInfo: AuthInfo | undefined,
@@ -67,12 +71,22 @@ const output = z.object({
   changed: z.boolean().optional(),
   replayed: z.boolean().optional(),
   resultingRevision: revision.optional(),
+  creationOperationId: z.uuid().optional(),
 });
 type OperationOutput = Pick<
   z.infer<typeof output>,
-  "view" | "changed" | "replayed" | "resultingRevision"
+  "view" | "changed" | "replayed" | "resultingRevision" | "creationOperationId"
 >;
 const suggestedPath = ".github/workflows/workflow.yml";
+const nodeChecksWorkflow = workflowYaml("Node.js CI", "pull_request", [
+  {
+    type: "job.add",
+    jobId: "test",
+    name: "Node.js checks",
+    runsOn: "ubuntu-latest",
+    steps: nodeCheckSteps,
+  },
+]);
 
 const annotateRead = {
   readOnlyHint: true,
@@ -137,6 +151,14 @@ export function registerDraftTools(
     securitySchemes: [{ type: "oauth2", scopes: [scope] }],
     ui: { resourceUri: options.workflowResourceUri },
   };
+  const workspaceMeta = {
+    ..._meta,
+    ui: {
+      resourceUri:
+        options.draftWorkspaceResourceUri ?? options.workflowResourceUri,
+    },
+    "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+  };
   const { store } = options;
 
   async function withOwner(
@@ -172,11 +194,15 @@ export function registerDraftTools(
     {
       title: "Create a private workflow draft",
       description:
-        "Store a private Daggler draft from GitHub Actions YAML that the user explicitly approves uploading. Does not modify a source file or repository. Do not supply unapproved local file contents.",
-      inputSchema: z.object({
-        source: workflowSource.describe(
-          "Workflow YAML explicitly provided and approved for uploading by the user.",
-        ),
+        "When asked in chat to create a private workflow, call this tool to open the exact new Daggler draft. Use template blank for an empty workflow, node-checks for the Node.js template, or source for newly generated YAML requested by the user or existing YAML explicitly approved for upload. Supply a new operationId and reuse it on retry. Use the exact returned draft ID for any follow-up. This does not save a file or run a workflow.",
+      inputSchema: z.strictObject({
+        source: workflowSource
+          .describe(
+            "New YAML requested by the user or YAML explicitly approved for upload.",
+          )
+          .optional(),
+        template: z.enum(["blank", "node-checks"]).optional(),
+        operationId: z.uuid().optional(),
         path: workflowPath
           .optional()
           .describe(
@@ -185,11 +211,40 @@ export function registerDraftTools(
       }),
       outputSchema: output,
       annotations: annotateCreate,
-      _meta,
+      _meta: workspaceMeta,
     },
-    ({ source, path }, { authInfo }) =>
+    ({ source, template, path, operationId }, { authInfo }) =>
       withOwner(authInfo, (owner) => {
-        const draft = store.create(owner, path ?? suggestedPath, source);
+        if (
+          (!source && !template) ||
+          (source && template) ||
+          (template && !operationId)
+        )
+          return failure(
+            "INVALID_INPUT",
+            "Provide either workflow YAML or a template. A template requires an operation ID for retries.",
+          );
+        const target = path ?? suggestedPath;
+        const yaml =
+          source ??
+          (template === "blank" ? BLANK_WORKFLOW : nodeChecksWorkflow);
+        const created = operationId
+          ? store.createWithOperation(
+              owner,
+              target,
+              yaml,
+              operationId,
+              template === "blank",
+            )
+          : undefined;
+        if (created && "conflict" in created)
+          return failure(
+            "OPERATION_CONFLICT",
+            "This operation ID already created a draft with a different path or source.",
+          );
+        const draft = operationId
+          ? created?.document
+          : store.create(owner, target, yaml);
         if (!draft)
           return failure(
             "INVALID_WORKFLOW",
@@ -197,7 +252,12 @@ export function registerDraftTools(
           );
         return draftResponse(
           draft,
-          "Created a private workflow draft at revision 0.",
+          created?.replayed
+            ? `Reopened the same private draft at revision ${draft.revision}.`
+            : "Created a private workflow draft at revision 0.",
+          operationId
+            ? { creationOperationId: operationId, replayed: created?.replayed }
+            : {},
         );
       }),
   );
@@ -327,7 +387,7 @@ export function registerDraftTools(
       inputSchema: inputId,
       outputSchema: output,
       annotations: annotateRead,
-      _meta,
+      _meta: workspaceMeta,
     },
     ({ draftId }, { authInfo }) =>
       withOwner(authInfo, (owner) => {
@@ -421,7 +481,7 @@ export function registerDraftTools(
     {
       title: "Apply targeted edits to a workflow draft",
       description:
-        "Apply a batch of typed changes to your private Daggler draft at its current revision and render the updated workflow. Use the same operation ID for retrying the same edit. This never modifies a GitHub repository or local file.",
+        "Apply typed edits using the exact draftId and expectedRevision from the user's current Daggler context or explicitly named draft. If chat contains no current target, competing targets, or an unsaved buffer, ask the user to use Edit in ChatGPT in the intended draft. Never infer the active draft from earlier messages or bump the expected revision after a conflict. Reuse the operation ID for retries of the same edit. The result opens the updated private work; it never writes a repository or local file.",
       inputSchema: inputId.extend({
         expectedRevision: revision,
         operationId: z

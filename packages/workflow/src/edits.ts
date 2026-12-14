@@ -1,5 +1,6 @@
 import { createTwoFilesPatch } from "diff";
-import { jobValue, stepValue } from "./authoring.ts";
+import { jobValue, stepValue, workflowYaml } from "./authoring.ts";
+import { BLANK_WORKFLOW } from "./blank.ts";
 import {
   fieldValueError,
   lookupField,
@@ -733,6 +734,8 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
     const needs = [...new Set(command.needs)];
     for (const need of needs) validateDependency(jobs, jobId, need);
+    if (!command.insertOn && source === BLANK_WORKFLOW)
+      return workflowYaml("Workflow", "workflow_dispatch", [command]);
     if (!command.insertOn)
       return appendPair(source, jobs, jobId, jobValue(command));
     const edge = command.insertOn;
@@ -1371,7 +1374,10 @@ export function applyWorkflowEdit(
 
   let source = snapshot.source;
   const before = inspectWorkflow(source);
-  if (before.kind !== "workflow")
+  if (
+    before.kind !== "workflow" &&
+    !(source === BLANK_WORKFLOW && parsed.data[0]?.type === "job.add")
+  )
     return {
       ok: false,
       code: "INVALID_WORKFLOW",

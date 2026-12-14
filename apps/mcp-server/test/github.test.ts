@@ -463,6 +463,25 @@ test("bounds both the downloaded body and returned excerpt", async () => {
   assert.ok(excerpt.truncated);
 });
 
+test("keeps a detailed error in the bounded excerpt when a generic exit footer follows", () => {
+  const detail = "##[error]Expected the fixture status to be ready";
+  const footer = "##[error]Process completed with exit code 1.";
+  const output = [
+    "Running fixture assertions",
+    detail,
+    ...Array.from({ length: 70 }, () => "Additional output"),
+    footer,
+  ].join("\n");
+  const excerpt = logExcerpt(output, false);
+  assert.ok(excerpt.truncated);
+  assert.equal(excerpt.lines.find(({ text }) => text === detail)?.number, 2);
+  assert.equal(
+    excerpt.lines.some(({ text }) => text === footer),
+    false,
+  );
+  assert.equal(logExcerpt(footer, false).lines[0]?.text, footer);
+});
+
 test("MCP tool guards provider calls and keeps workflow source out of model content", async () => {
   const scopedQueries: string[] = [];
   const { requests, fetch } = setup((url) => {

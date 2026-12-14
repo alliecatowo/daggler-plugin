@@ -22,7 +22,7 @@ import {
 
 import { WorkflowDiff } from "./workflow-diagnostics";
 import type { WorkflowDocument } from "./workflow-document";
-import { jobTemplates } from "./workflow-templates";
+import { jobTemplates } from "@daggler/workflow";
 
 type Commit = (command: WorkflowEditCommand) => Promise<boolean>;
 type StepKind = WorkflowEditStep["type"];

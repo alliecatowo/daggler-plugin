@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { preferredLogErrorIndex } from "@daggler/ci-contracts";
 
 export const MAX_LOG_BYTES = 2 * 1024 * 1024;
 const MAX_EXCERPT_LINES = 32;
@@ -87,8 +88,7 @@ export function logExcerpt(text: string, sourceTruncated: boolean) {
   const lines = text.split(/\r?\n/);
   if (!lines.at(-1)) lines.pop();
 
-  // Prefer the last GitHub error annotation over post-job cleanup at the end.
-  const failure = lines.findLastIndex((line) => line.includes("##[error]"));
+  const failure = preferredLogErrorIndex(lines.map(stripVTControlCharacters));
   const end = failure < 0 ? lines.length : Math.min(lines.length, failure + 7);
   const start = Math.max(0, end - MAX_EXCERPT_LINES);
   let privateKey = false;

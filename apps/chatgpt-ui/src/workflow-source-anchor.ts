@@ -8,7 +8,9 @@ export type SourceAnchor = {
 export type YamlTextSelection = {
   text: string;
   line: number;
+  column: number;
   endLine: number;
+  endColumn: number;
   truncated: boolean;
 };
 
@@ -41,4 +43,32 @@ export function sourceAnchorRange(source: string, anchor: SourceAnchor) {
     const to = breaks[line - 1]?.index ?? source.length;
     return { from, to, text: source.slice(from, to) };
   });
+}
+
+export function sourceTextSelection(source: string, from: number, to: number) {
+  if (from === to || (from === 0 && to === source.length)) return null;
+  const breaks = [...source.matchAll(/\r\n?|\n/g)];
+  function position(offset: number) {
+    const index = breaks.findIndex(
+      (lineBreak) => lineBreak.index + lineBreak[0].length > offset,
+    );
+    const line = index === -1 ? breaks.length : index;
+    const previous = breaks[line - 1];
+    const start = previous ? previous.index + previous[0].length : 0;
+    return { line: line + 1, column: offset - start + 1 };
+  }
+  const start = position(from);
+  const limit = breaks[start.line + 10]?.index ?? source.length;
+  const end = Math.min(to, from + 1600, limit);
+  const last = position(end);
+  const text = source.slice(from, end);
+  return text.trim()
+    ? {
+        text,
+        ...start,
+        endLine: last.line,
+        endColumn: last.column,
+        truncated: end < to,
+      }
+    : null;
 }

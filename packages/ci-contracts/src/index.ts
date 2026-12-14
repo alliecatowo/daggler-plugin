@@ -192,6 +192,20 @@ export function hasFailureConclusion(conclusion: string | null) {
   return conclusion !== null && failedConclusions.has(conclusion);
 }
 
+export function preferredLogErrorIndex(lines: readonly string[]) {
+  let footer = -1;
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index];
+    if (!line.includes("##[error]")) continue;
+    if (
+      !/##\[error\]\s*Process completed with exit code \d+\.?\s*$/i.test(line)
+    )
+      return index;
+    if (footer === -1) footer = index;
+  }
+  return footer;
+}
+
 export const runListSchema = z.object({
   kind: z.literal("github-runs"),
   evidence: z.literal("github-actions"),

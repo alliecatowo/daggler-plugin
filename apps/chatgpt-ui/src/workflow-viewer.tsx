@@ -1,5 +1,6 @@
 import { type GitHubView } from "@daggler/ci-contracts";
 import {
+  BLANK_WORKFLOW,
   createWorkflowDiff,
   readFieldValues,
   readWorkflowStep,
@@ -24,9 +25,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AskChatGPTAction,
   contextualPrompt,
-  failureRepairPrompt,
+  draftChatContext,
+  failureRepairTarget,
   localWorkflowRepairPrompt,
   selectedJobPrompt,
+  selectedStepPrompt,
   workflowDiagnosticContext,
   workflowSelectionText,
   workflowYamlSelectionContext,
@@ -190,6 +193,8 @@ function WorkflowContent({
   const [simulated, setSimulated] = useState(false);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const { kind, jobs } = document.inspection;
+  const blankDraft =
+    document.sourceKind === "draft" && document.source === BLANK_WORKFLOW;
   const lint = useWorkflowLint(
     document,
     environment,
@@ -248,11 +253,12 @@ function WorkflowContent({
     document.sourceKind === "draft" ||
     (!document.hostFile && Boolean(document.diff));
   const editable =
-    kind === "workflow" &&
-    !snapshot &&
-    !document.inspection.diagnostics.some(
-      ({ severity }) => severity === "error",
-    );
+    blankDraft ||
+    (kind === "workflow" &&
+      !snapshot &&
+      !document.inspection.diagnostics.some(
+        ({ severity }) => severity === "error",
+      ));
   const stepOrder = useStepOrder(
     {
       documentId: document.documentId,
@@ -313,15 +319,19 @@ function WorkflowContent({
   const attachment =
     highlighted?.text ??
     diagnosticContext?.text ??
-    workflowSelectionText(document, contextJob);
+    workflowSelectionText(document, contextJob) ??
+    draftChatContext(document);
   const attachmentTitle = highlighted
     ? "Daggler YAML selection"
     : diagnosticContext
       ? "Daggler workflow diagnostics"
-      : undefined;
+      : contextJob
+        ? undefined
+        : "Current Daggler draft";
   useEffect(() => {
     shareSelection(attachment, attachmentTitle);
   }, [attachment, attachmentTitle, shareSelection]);
+  useEffect(() => () => shareSelection(), [shareSelection]);
 
   useLayoutEffect(() => {
     if (
@@ -669,6 +679,7 @@ function WorkflowContent({
               label="Ask about selection"
               prompt={highlighted.prompt}
               onAsk={onAsk}
+              preserveSelection
             />
           )}
           {!lintOpen && diagnosticAction}
@@ -872,7 +883,11 @@ function WorkflowContent({
           />
         ) : (
           view === "source" && (
-            <WorkflowSource source={document.source} anchor={anchor} />
+            <WorkflowSource
+              source={document.source}
+              anchor={anchor}
+              onSelectionChange={setYamlSelection}
+            />
           )
         )}
       </WorkflowYamlWorkspace>
@@ -931,14 +946,14 @@ function WorkflowContent({
                         )
                       }
                     >
-                      Discard
+                      Discard all draft changes
                     </Button>
                   </div>
                   {confirmDiscard && (
                     <>
                       <p>
-                        Restore the base YAML and discard all changes in this
-                        diff?
+                        Restore the original YAML and discard all changes since
+                        the draft was created?
                       </p>
                       <div className="edit-actions">
                         <Button
@@ -958,7 +973,7 @@ function WorkflowContent({
                           disabled={reviewing || staleReview}
                           onClick={() => void review("discard")}
                         >
-                          Discard changes
+                          Restore original YAML
                         </Button>
                       </div>
                     </>
@@ -975,7 +990,7 @@ function WorkflowContent({
       )}
 
       <div hidden={view !== "graph"} className="graph-workspace">
-        {jobs.length > 0 && (
+        {(jobs.length > 0 || (blankDraft && addingJob)) && (
           <>
             <WorkflowGraph
               inspection={diagnosed.inspection}
@@ -1191,6 +1206,13 @@ function WorkflowContent({
                                   kind,
                                 )
                               : undefined;
+                          const stepPrompt = onAsk
+                            ? selectedStepPrompt(
+                                document,
+                                selectedJob.id,
+                                index,
+                              )
+                            : undefined;
                           return (
                             <li
                               key={index}
@@ -1233,6 +1255,15 @@ function WorkflowContent({
                                   )}
                                 </div>
                                 <div className="inspector-step-controls">
+                                  {onAsk && stepPrompt && (
+                                    <AskChatGPTAction
+                                      key={stepPrompt}
+                                      label={`Ask about step ${index + 1}: ${step.name}`}
+                                      prompt={stepPrompt}
+                                      onAsk={onAsk}
+                                      iconOnly
+                                    />
+                                  )}
                                   {sourceSpan && (
                                     <Button
                                       type="button"
@@ -1478,17 +1509,21 @@ function WorkflowContent({
             )}
           </>
         )}
-        {jobs.length === 0 && (
+        {jobs.length === 0 && !addingJob && (
           <div className="viewer-message">
             <h2>
-              {kind === "unsupported"
-                ? "This file is not a GitHub Actions workflow"
-                : "No workflow graph available"}
+              {blankDraft
+                ? "Blank workflow"
+                : kind === "unsupported"
+                  ? "This file is not a GitHub Actions workflow"
+                  : "No workflow graph available"}
             </h2>
             <p>
-              {kind === "unsupported"
-                ? "Open a workflow from .github/workflows to inspect its jobs."
-                : "Review the source and diagnostics for details."}
+              {blankDraft
+                ? "Add the first job to build this workflow."
+                : kind === "unsupported"
+                  ? "Open a workflow from .github/workflows to inspect its jobs."
+                  : "Review the source and diagnostics for details."}
             </p>
           </div>
         )}
@@ -1509,6 +1544,7 @@ export function WorkflowViewer() {
     pinRun,
     isPinned,
     openWorkspace,
+    importError,
     askChatGPT,
     openLocalFile,
     openFixture,
@@ -1585,13 +1621,14 @@ export function WorkflowViewer() {
       pullRequestNumber: filters?.pullRequestNumber,
     };
   }
-  const fixtureContext =
-    document && !pickerContext ? (fixture ?? defaultFixture) : undefined;
+  const fixtureContext = !pickerContext ? fixture : undefined;
   const runAction = state.kind === "run-action" ? state.view : null;
   const publish = state.kind === "publish" ? state.view : null;
   const workspacePrompt =
-    (nativeWorkspace || document?.hostFile?.uri.startsWith("paired:")) &&
-    !failureRepairPrompt(github)
+    (document?.sourceKind === "draft" ||
+      nativeWorkspace ||
+      document?.hostFile?.uri.startsWith("paired:")) &&
+    !failureRepairTarget(github)
       ? contextualPrompt(document, github)
       : undefined;
 
@@ -1809,17 +1846,29 @@ export function WorkflowViewer() {
               Browse GitHub
             </Button>
           )}
-          {(fixtureContext || openLocalFile) &&
-            !github &&
-            !runAction &&
-            !publish && <FixtureRepositoryPicker select={openFixture} />}
+          {fixtureContext && !github && !runAction && !publish && (
+            <FixtureRepositoryPicker select={openFixture} />
+          )}
           {workspacePrompt && askChatGPT && (
             <AskChatGPTAction
               key={workspacePrompt}
               prompt={workspacePrompt}
               onAsk={askChatGPT}
-              iconOnly
+              label={
+                document?.sourceKind === "draft" ? "Edit in ChatGPT" : undefined
+              }
+              iconOnly={document?.sourceKind !== "draft"}
             />
+          )}
+          {openLocalFile && document && !fixtureContext && (
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
+              onClick={() => picker.current?.click()}
+            >
+              Open local file…
+            </Button>
           )}
           {openLocalFile && (
             <input
@@ -1836,6 +1885,12 @@ export function WorkflowViewer() {
           )}
         </div>
       </header>
+
+      {importError && (
+        <p role="alert" className="viewer-message">
+          {importError}
+        </p>
+      )}
 
       {home && (
         <div className="workspace-home">
@@ -1932,7 +1987,7 @@ export function WorkflowViewer() {
       )}
       {state.kind === "loading" && (
         <div className="viewer-message" role="status">
-          Opening workflow…
+          {state.message ?? "Opening workflow…"}
         </div>
       )}
       {state.kind === "error" && (

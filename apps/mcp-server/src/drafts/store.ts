@@ -10,6 +10,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   applyWorkflowEdit,
+  BLANK_WORKFLOW,
   createWorkflowDiff,
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
@@ -126,6 +127,12 @@ export class WorkflowDraftStore {
         PRIMARY KEY(draft_id, operation_id),
         FOREIGN KEY(draft_id, revision) REFERENCES workflow_draft_revisions(draft_id, revision)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS workflow_draft_creations (
+        owner TEXT NOT NULL,
+        operation_id TEXT NOT NULL,
+        draft_id TEXT NOT NULL REFERENCES workflow_drafts(id),
+        PRIMARY KEY(owner, operation_id)
+      ) STRICT;
     `);
   }
 
@@ -202,30 +209,72 @@ export class WorkflowDraftStore {
       return undefined;
     const inspection = inspectWorkflow(source);
     if (inspection.kind !== "workflow") return undefined;
-    const id = randomUUID();
-    this.transaction(() => {
-      this.db
-        .prepare(
-          `
-        INSERT INTO workflow_drafts (id, owner, path, head_revision) VALUES (?, ?, ?, 0)
-      `,
-        )
-        .run(id, String(owner), path);
-      this.db
-        .prepare(
-          `
-        INSERT INTO workflow_draft_revisions (draft_id, revision, source) VALUES (?, 0, ?)
-      `,
-        )
-        .run(id, source);
+    return this.transaction(() => {
+      const draft = this.insert(owner, path, source, inspection);
       if (origin) {
         this.db
           .prepare(
             "INSERT INTO workflow_draft_origins (draft_id, origin) VALUES (?, ?)",
           )
-          .run(id, JSON.stringify(origin));
+          .run(draft.id, JSON.stringify(origin));
       }
+      return { ...draft, ...(origin && draftOrigin(origin)) };
     });
+  }
+
+  createWithOperation(
+    owner: Owner,
+    path: string,
+    source: string,
+    operationId: string,
+    allowBlank: boolean,
+  ) {
+    if (Buffer.byteLength(source) > MAX_WORKFLOW_SOURCE_LENGTH) return;
+    const inspection = inspectWorkflow(source);
+    if (
+      inspection.kind !== "workflow" &&
+      !(allowBlank && source === BLANK_WORKFLOW)
+    )
+      return;
+    return this.transaction(() => {
+      const prior = this.db
+        .prepare(
+          "SELECT draft_id FROM workflow_draft_creations WHERE owner = ? AND operation_id = ?",
+        )
+        .get(String(owner), operationId) as { draft_id: string } | undefined;
+      if (prior) {
+        const row = this.snapshot(owner, prior.draft_id);
+        if (!row || row.path !== path || row.base !== source)
+          return { conflict: true } as const;
+        return { document: this.document(row), replayed: true };
+      }
+      const document = this.insert(owner, path, source, inspection);
+      this.db
+        .prepare(
+          "INSERT INTO workflow_draft_creations (owner, operation_id, draft_id) VALUES (?, ?, ?)",
+        )
+        .run(String(owner), operationId, document.id);
+      return { document, replayed: false };
+    });
+  }
+
+  private insert(
+    owner: Owner,
+    path: string,
+    source: string,
+    inspection: WorkflowInspection,
+  ): DraftDocument {
+    const id = randomUUID();
+    this.db
+      .prepare(
+        "INSERT INTO workflow_drafts (id, owner, path, head_revision) VALUES (?, ?, ?, 0)",
+      )
+      .run(id, String(owner), path);
+    this.db
+      .prepare(
+        "INSERT INTO workflow_draft_revisions (draft_id, revision, source) VALUES (?, 0, ?)",
+      )
+      .run(id, source);
     return {
       id,
       path,
@@ -233,8 +282,7 @@ export class WorkflowDraftStore {
       inspection,
       revision: 0,
       diff: "",
-      ...(origin && draftOrigin(origin)),
-    } satisfies DraftDocument;
+    };
   }
 
   private appendRevision(row: DraftRow, revision: number, source: string) {
