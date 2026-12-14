@@ -481,9 +481,13 @@ try {
   await picker.getByLabel("Workflow file").selectOption(path);
   await app.getByRole("heading", { name: "project-checks.yml" }).waitFor();
   await app.getByRole("button", { name: "Run", exact: true }).click();
+  const historicalRunMenu = app.getByRole("group", { name: "Run destination" });
+  await historicalRunMenu.getByRole("button", { name: /^Simulate/ }).waitFor();
   assert.equal(
-    await app.getByRole("button", { name: /^Run locally/ }).isDisabled(),
-    true,
+    await historicalRunMenu
+      .getByRole("button", { name: /^Run locally/ })
+      .count(),
+    0,
   );
   await page.goto(hostUrl + "?generated");
   await app.getByRole("heading", { name: "guided-check.yml" }).waitFor();
