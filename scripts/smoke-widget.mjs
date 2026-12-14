@@ -919,8 +919,10 @@ try {
   await build.click();
   const graphRegion = app.locator(".react-flow");
   await graphRegion.locator(".react-flow__edge").nth(2).waitFor();
+  const buildTile = build.locator(".atlas-job");
+  await buildTile.hover();
   const originalPosition = await build.evaluate((node) => node.style.transform);
-  const box = await build.boundingBox();
+  const box = await buildTile.boundingBox();
   assert.ok(box);
   await graphRegion.evaluate((graph) => {
     window.dragVisibilityLost = false;
@@ -979,10 +981,16 @@ try {
   await buildJob.waitFor();
   await removeJob.click();
   await review.getByRole("button", { name: "Confirm removal" }).press("Enter");
-  const removalDiff = await app.getByLabel("Unified workflow diff").innerText();
-  assert.match(removalDiff, /-  build:/);
-  assert.match(removalDiff, /[-].*needs:/);
-  assert.doesNotMatch(removalDiff, /[+].*needs: \[\]/);
+  const removalDiff = app.getByLabel("Unified workflow diff");
+  const removedYaml = await removalDiff
+    .locator('[data-change="removed"]')
+    .allInnerTexts();
+  const addedYaml = await removalDiff
+    .locator('[data-change="added"]')
+    .allInnerTexts();
+  assert.match(removedYaml.join("\n"), /\bbuild:/);
+  assert.match(removedYaml.join("\n"), /\bneeds:/);
+  assert.doesNotMatch(addedYaml.join("\n"), /\bneeds: \[\]/);
   await workspace.getByRole("button", { name: "Graph", exact: true }).click();
   assert.equal(await buildJob.count(), 0);
 
