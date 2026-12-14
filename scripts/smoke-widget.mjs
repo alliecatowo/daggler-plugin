@@ -1549,7 +1549,12 @@ try {
           .at(-1)?.params.content,
     );
   const [selected] = await readSelection();
-  assert.equal(selected._meta["openai/title"], "Daggler job selection");
+  assert.equal(selected._meta["openai/title"], "ci.yml · build");
+  assert.deepEqual(selected._meta["openai/group"], { title: "ci.yml · build" });
+  assert.doesNotMatch(
+    JSON.stringify(selected._meta),
+    /host-resource:|\/Users\//,
+  );
   assert.match(selected.text, /Selected job ID: build/i);
   assert.match(
     selected.text,
@@ -1622,10 +1627,7 @@ try {
     ),
   );
   const [diagnosticContext] = await readSelection();
-  assert.equal(
-    diagnosticContext._meta["openai/title"],
-    "Daggler workflow diagnostics",
-  );
+  assert.equal(diagnosticContext._meta["openai/title"], "ci.yml · L12:3");
   assert.match(diagnosticContext.text, /1 errors.*unsaved editor buffer/);
   assert.doesNotMatch(
     diagnosticContext.text,
@@ -1652,7 +1654,7 @@ try {
   );
   assert.equal(
     (await readSelection())[0]._meta["openai/title"],
-    "Daggler workflow diagnostics",
+    "ci.yml · L12:3",
   );
 
   const highlightedLine = raw
@@ -1665,11 +1667,22 @@ try {
     () =>
       window.requests
         .filter(({ method }) => method === "ui/update-model-context")
-        .at(-1)?.params.content[0]?._meta["openai/title"] ===
-      "Daggler YAML selection",
+        .at(-1)?.params.content[0]?._meta["openai/title"] === "ci.yml · L12",
   );
   const [excerpt] = await readSelection();
+  assert.equal(excerpt._meta["openai/group"].title, "ci.yml · L12");
+  assert.equal(
+    excerpt._meta["openai/description"],
+    "Selected YAML · Unsaved changes",
+  );
+  assert.doesNotMatch(JSON.stringify(excerpt._meta), /fixture-private-source/);
   assert.match(excerpt.text, /actionlint\/syntax-check at line 12, column 3/);
+  assert.equal(excerpt._meta["openai/group"].title, "ci.yml · L12");
+  assert.equal(
+    excerpt._meta["openai/description"],
+    "Selected YAML · Unsaved changes",
+  );
+  assert.doesNotMatch(JSON.stringify(excerpt._meta), /fixture-private-source/);
   assert.match(excerpt.text, /"concurrncy: fixture-private-source"/);
   assert.doesNotMatch(excerpt.text, /private-other-line/);
   await app.getByRole("button", { name: "Ask about selection" }).click();
@@ -1689,8 +1702,7 @@ try {
     () =>
       window.requests
         .filter(({ method }) => method === "ui/update-model-context")
-        .at(-1)?.params.content[0]?._meta["openai/title"] ===
-      "Daggler workflow diagnostics",
+        .at(-1)?.params.content[0]?._meta["openai/title"] === "ci.yml · L12:3",
   );
   assert.doesNotMatch(
     (await readSelection())[0].text,
@@ -2132,7 +2144,16 @@ try {
   );
   await yaml.click();
   const draftYaml = chatWorkspace.locator(".yaml-source code");
-  const selectedYaml = "runs-on: ubuntu-latest";
+  // Include the newline after the last selected line, but not the next line.
+  const selectedYaml =
+    draftBase
+      .slice(draftBase.indexOf("runs-on: ubuntu-latest"))
+      .split("\n")
+      .slice(0, 2)
+      .join("\n") + "\n";
+  const selectedLine = draftBase
+    .slice(0, draftBase.indexOf(selectedYaml))
+    .split("\n").length;
   await draftYaml.evaluate((code, value) => {
     const doc = code.ownerDocument;
     const selection = doc.getSelection();
@@ -2155,6 +2176,11 @@ try {
     selection.removeAllRanges();
     selection.addRange(range);
   }, selectedYaml);
+  await page.waitForFunction(
+    (title) =>
+      window.contextAttachment[0]?._meta["openai/group"]?.title === title,
+    `ci.yml · L${selectedLine}–${selectedLine + 1}`,
+  );
   const askYaml = chatWorkspace.getByRole("button", {
     name: "Ask about selection",
   });
@@ -2187,11 +2213,17 @@ try {
     const last = window.requests.findLast(
       ({ method }) => method === "ui/update-model-context",
     );
-    return (
-      last?.params.content[0]?._meta["openai/title"] === "Current Daggler draft"
-    );
+    return last?.params.content[0]?._meta["openai/title"] === "ci.yml · r0";
   });
 
+  const [wholeDraft] = await readSelection();
+  assert.equal(wholeDraft._meta["openai/group"].title, "ci.yml · r0");
+  assert.equal(
+    wholeDraft._meta["openai/description"],
+    "Private draft · Revision 0",
+  );
+  assert.ok(!JSON.stringify(wholeDraft._meta).includes(templateDraftId));
+  assert.ok(wholeDraft.text.includes(templateDraftId));
   const editedTemplate = {
     ...draftResults[2],
     structuredContent: {
@@ -2335,7 +2367,7 @@ try {
     await page.waitForFunction(
       () =>
         window.contextAttachment[0]?._meta["openai/title"] ===
-        "Unsaved step edit",
+        "ci.yml · Unsaved step",
     );
     assert.doesNotMatch(
       await page.evaluate(() => window.contextAttachment[0].text),

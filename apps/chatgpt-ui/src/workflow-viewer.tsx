@@ -30,6 +30,7 @@ import {
   localWorkflowRepairPrompt,
   selectedJobPrompt,
   selectedStepPrompt,
+  workflowContextLabel,
   workflowDiagnosticContext,
   workflowSelectionText,
   workflowYamlSelectionContext,
@@ -99,7 +100,7 @@ type DocumentViewProps = {
   callWorkflowTool: WorkflowTool;
   document: WorkflowDocument;
   theme: "dark" | "light";
-  shareSelection: (text?: string, title?: string) => void;
+  shareSelection: (text?: string, title?: string, description?: string) => void;
   onEdit: (command: WorkflowEditCommand) => Promise<string | undefined>;
   onEditYaml: (source: string) => void;
   onSave: () => Promise<string>;
@@ -326,25 +327,24 @@ function WorkflowContent({
   const dirtyDraftContext = stepDraftDirty
     ? draftChatContext(document)
     : undefined;
+  const selection = highlighted ?? diagnosticContext;
+  const jobText = workflowSelectionText(document, contextJob);
   const attachment = dirtyDraftContext
     ? dirtyDraftContext +
       " An unfinished step edit is visible. Ask to save or discard it before making changes in chat."
-    : (highlighted?.text ??
-      diagnosticContext?.text ??
-      workflowSelectionText(document, contextJob) ??
-      draftChatContext(document));
-  const attachmentTitle = dirtyDraftContext
-    ? "Unsaved step edit"
-    : highlighted
-      ? "Daggler YAML selection"
-      : diagnosticContext
-        ? "Daggler workflow diagnostics"
-        : contextJob
-          ? undefined
-          : "Current Daggler draft";
+    : (selection?.text ?? jobText ?? draftChatContext(document));
+  const focus = dirtyDraftContext
+    ? "Unsaved step"
+    : (selection?.focus ??
+      (jobText && contextJob ? contextJob : `r${document.revision}`));
+  const label = workflowContextLabel(document, focus);
+  const description =
+    !dirtyDraftContext && selection
+      ? `${selection.detail} · ${label.description}`
+      : label.description;
   useEffect(() => {
-    shareSelection(attachment, attachmentTitle);
-  }, [attachment, attachmentTitle, shareSelection]);
+    shareSelection(attachment, label.title, description);
+  }, [attachment, label.title, description, shareSelection]);
   useEffect(() => () => shareSelection(), [shareSelection]);
 
   useLayoutEffect(() => {
