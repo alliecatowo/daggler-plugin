@@ -31,6 +31,7 @@ jobs:
           persist-credentials: false
       - name: Prepare the pull request diff
         id: diff
+        shell: bash
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -42,7 +43,21 @@ jobs:
             exit 0
           fi
           git -c core.quotePath=false diff --no-ext-diff --no-textconv --find-renames \
-            "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/daggler-review.patch"
+            "$BASE_SHA...$HEAD_SHA" |
+            awk '
+              /^diff --git / { in_hunk = 0 }
+              /^@@ / {
+                old_line = -$2
+                new_line = $3 + 0
+                in_hunk = 1
+                print
+                next
+              }
+              in_hunk && /^\+/ { printf "RIGHT %d %s\n", new_line++, $0; next }
+              in_hunk && /^-/ { printf "LEFT %d %s\n", old_line++, $0; next }
+              in_hunk && /^ / { printf "RIGHT %d %s\n", new_line++, $0; old_line++; next }
+              { print }
+            ' > "$RUNNER_TEMP/daggler-review.patch"
           if [[ $(wc -c < "$RUNNER_TEMP/daggler-review.patch") -gt 120000 ]]; then
             echo "::error::The diff exceeds the Claude review limit and needs a reviewer."
             exit 1
@@ -67,9 +82,10 @@ jobs:
 
             Look for concrete bugs, regressions, and security issues introduced by the diff.
             Approve when the review is complete and you found no blocking issues.
-            Request changes for actionable blocking findings. Give each finding a repository-relative
-            path, an actual line in the diff (not its offset within the patch), and LEFT for
-            removed lines or RIGHT for added lines. State the affected behavior and suggest a fix.
+            Request changes for actionable blocking findings. For each finding, give the
+            repository-relative path and copy the LEFT or RIGHT label and file line number
+            prefixed on the affected diff line. Ignore line numbers added by the Read tool.
+            State the affected behavior and suggest a fix.
             Use incomplete if you could not review the full change, such as a binary change
             you cannot assess. Summarize your reasoning briefly. Return only the structured verdict.
           claude_args: |
