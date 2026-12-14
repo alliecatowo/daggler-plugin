@@ -40,6 +40,13 @@ const logsSchema = z.array(
   }),
 );
 
+const runSourceSchema = z.object({
+  path: z.string(),
+  mode: z.enum(["file", "draft"]),
+  revision: z.string(),
+  sha256: z.string(),
+});
+
 const logLabels = { info: "Info", warning: "Warning", error: "Error" } as const;
 
 type Execution = {
@@ -47,6 +54,7 @@ type Execution = {
   handle: string;
   status: RunStatus;
   output: string;
+  source?: z.infer<typeof runSourceSchema>;
   logs?: z.infer<typeof logsSchema>;
   truncated: boolean;
 };
@@ -101,6 +109,7 @@ function execution(value: unknown): Execution {
     handle,
     status: data.status as RunStatus,
     output: data.output,
+    source: runSourceSchema.safeParse(response._meta?.source).data,
     logs: logsSchema.safeParse(data.logs).data,
     truncated: data.truncated,
   };
@@ -115,6 +124,7 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
       state.draft !== draft)
       ? undefined
       : state;
+  const [previous, setPrevious] = useState<Execution>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -134,6 +144,8 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
           await callTool("get_local_run", { runHandle: handle }),
         );
         if (stopped) return;
+        if (next.handle !== handle)
+          throw new Error("The paired runner returned a different execution.");
         setView(next);
         if (next.status === "starting" || next.status === "running")
           timer = setTimeout(poll, 750);
@@ -156,6 +168,7 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
   async function prepare() {
     setBusy(true);
     setError("");
+    if (view?.kind === "execution") setPrevious(view);
     setView(undefined);
     try {
       const response = result(
@@ -335,25 +348,8 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
       {view?.kind === "execution" && (
         <>
           <p>Local act / Docker output</p>
-          {view.truncated && <p>Showing the most recent output.</p>}
           {running && !view.output && <p>Waiting for output…</p>}
-          {(view.output || Boolean(view.logs?.length)) && (
-            <pre tabIndex={0} aria-label="Local run output">
-              {view.logs?.length
-                ? view.logs.map(({ level, context, text }, index) => (
-                    <span className="local-run-log-line" key={index}>
-                      <span className="local-run-log-level" data-level={level}>
-                        {logLabels[level]}
-                      </span>
-                      {context && (
-                        <span className="local-run-log-context">{context}</span>
-                      )}{" "}
-                      {text}
-                    </span>
-                  ))
-                : view.output}
-            </pre>
-          )}
+          <LocalRunOutput execution={view} label="Local run output" />
           <div className="ci-actions">
             {running ? (
               <>
@@ -393,7 +389,71 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
           </div>
         </>
       )}
+      {previous && (
+        <details key={previous.handle}>
+          <summary>Previous local run · {statuses[previous.status]}</summary>
+          <LocalRunOutput
+            execution={previous}
+            label="Previous local run output"
+          />
+        </details>
+      )}
+      {(view || previous) && (
+        <p>
+          Local results are available for the current and previous run in this
+          paired session.
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
+  );
+}
+
+function LocalRunOutput({
+  execution,
+  label,
+}: {
+  execution: Execution;
+  label: string;
+}) {
+  const { source, truncated, output, logs } = execution;
+  return (
+    <>
+      {source && (
+        <dl>
+          <dt>Workflow</dt>
+          <dd>
+            {source.path}
+            {source.mode === "draft" && " · Unsaved draft"}
+          </dd>
+          <dt>Supporting files</dt>
+          <dd>
+            <code>{source.revision}</code>
+          </dd>
+          <dt>Workflow SHA-256</dt>
+          <dd>
+            <code>{source.sha256}</code>
+          </dd>
+        </dl>
+      )}
+      {truncated && <p>Showing the most recent output.</p>}
+      {(output || Boolean(logs?.length)) && (
+        <pre tabIndex={0} aria-label={label}>
+          {logs?.length
+            ? logs.map(({ level, context, text }, index) => (
+                <span className="local-run-log-line" key={index}>
+                  <span className="local-run-log-level" data-level={level}>
+                    {logLabels[level]}
+                  </span>
+                  {context && (
+                    <span className="local-run-log-context">{context}</span>
+                  )}{" "}
+                  {text}
+                </span>
+              ))
+            : output}
+        </pre>
+      )}
+    </>
   );
 }

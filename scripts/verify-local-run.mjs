@@ -230,9 +230,13 @@ try {
   const calls = [];
   const errors = [];
   page.on("pageerror", (error) => errors.push(error));
+  const runHandles = [];
   await page.exposeFunction("callPackagedTool", async (params) => {
     calls.push(params.name);
-    return client.callTool(params);
+    const result = await client.callTool(params);
+    if (params.name === "execute_local_run")
+      runHandles.push(result._meta?.runHandle);
+    return result;
   });
   const hostUrl = `http://127.0.0.1:${hostServer.address().port}/`;
   await page.goto(hostUrl);
@@ -280,6 +284,42 @@ try {
   assert.match(output, /Job succeeded/);
   assert.equal(calls.filter((name) => name === "execute_local_run").length, 1);
   assert.ok(calls.includes("get_local_run"));
+  await panel
+    .getByText(
+      "Local results are available for the current and previous run in this paired session.",
+    )
+    .waitFor();
+  await panel.getByRole("button", { name: "Review another run" }).click();
+  await panel.getByRole("button", { name: "Run locally", exact: true }).click();
+  await panel
+    .getByRole("status")
+    .getByText("Passed", { exact: true })
+    .waitFor();
+  assert.equal(runHandles.length, 2);
+  assert.ok(runHandles.every((handle) => typeof handle === "string"));
+  const [firstHandle, secondHandle] = runHandles;
+  assert.notEqual(firstHandle, secondHandle);
+  const oldResult = await client.callTool({
+    name: "get_local_run",
+    arguments: { runHandle: firstHandle },
+  });
+  assert.equal(oldResult.structuredContent?.status, "passed");
+  assert.match(oldResult.structuredContent?.output, /Workflow ready/);
+  assert.deepEqual(oldResult._meta?.source, {
+    path,
+    mode: "file",
+    revision,
+    sha256: createHash("sha256").update(source).digest("hex"),
+  });
+  const oldResultSummary = panel.getByText("Previous local run · Passed", {
+    exact: true,
+  });
+  await oldResultSummary.click();
+  await panel.getByLabel("Previous local run output").waitFor();
+  assert.match(
+    await panel.getByLabel("Previous local run output").textContent(),
+    /Workflow ready/,
+  );
   const callsBeforeNativeHome = calls.length;
   const checkout = app.getByRole("region", { name: "Paired checkout" });
   await page.goto(hostUrl + "?native-home");
@@ -528,6 +568,33 @@ try {
     .waitFor();
   assert.equal(countCalls("execute_local_run"), executedBefore + 1);
   assert.equal(countCalls("create_local_workflow_file"), savedBefore);
+  const evictedRun = await client.callTool({
+    name: "get_local_run",
+    arguments: { runHandle: firstHandle },
+  });
+  assert.equal(evictedRun.isError, true);
+  assert.match(JSON.stringify(evictedRun.content), /latest two results/);
+  const retainedRun = await client.callTool({
+    name: "get_local_run",
+    arguments: { runHandle: secondHandle },
+  });
+  assert.equal(retainedRun.structuredContent?.status, "passed");
+  assert.deepEqual(retainedRun._meta?.source, oldResult._meta?.source);
+  assert.doesNotMatch(
+    retainedRun.structuredContent?.output,
+    /Reviewed command/,
+  );
+  const currentRun = await client.callTool({
+    name: "get_local_run",
+    arguments: { runHandle: runHandles.at(-1) },
+  });
+  assert.equal(currentRun.structuredContent?.status, "passed");
+  assert.deepEqual(currentRun._meta?.source, {
+    path: generatedPath,
+    mode: "draft",
+    revision,
+    sha256: createHash("sha256").update(revisedSource).digest("hex"),
+  });
   await assert.rejects(readFile(join(fixture, generatedPath)), {
     code: "ENOENT",
   });
@@ -544,7 +611,7 @@ try {
   );
   assert.deepEqual(errors, []);
   console.log(
-    "Packaged stdio verified native-style Home, branch browsing, live act/Docker output, paired file repair, and execution of exact edited draft YAML without creating a checkout file.",
+    "Packaged stdio verified native-style Home, branch browsing, live act/Docker output and two-run evidence retention, paired file repair, and execution of exact edited draft YAML without creating a checkout file.",
   );
 } finally {
   await browser?.close();
