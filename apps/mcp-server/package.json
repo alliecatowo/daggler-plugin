@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/install-hosted-actionlint.mjs",
     "check": "tsc -p tsconfig.json --noEmit",
     "dev": "node --watch --watch-kill-signal SIGINT src/http.ts",
     "start": "node dist/http.js",

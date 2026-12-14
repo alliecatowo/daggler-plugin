@@ -106,7 +106,7 @@ test("updates dependency shapes without deleting inline or standalone comments",
     { type: "job.removeNeed", jobId: "test", need: "build" },
   ]);
   assert.ok(scalar.ok);
-  assert.equal(scalar.source, base.replace("needs: build", "needs: []"));
+  assert.equal(scalar.source, base.replace("needs: build #", "#"));
   assert.deepEqual(scalar.inspection.edges, []);
 
   const flow = base.replace("needs: build", "needs: [missing, build]");
@@ -129,10 +129,18 @@ test("updates dependency shapes without deleting inline or standalone comments",
   assert.equal(
     removed.source,
     block
-      .replace("needs: # heading", "needs: [] # heading")
+      .replace("needs: # heading", "# heading")
       .replace("- build # documented edge", "# documented edge"),
   );
   assert.deepEqual(removed.inspection.edges, []);
+
+  const singleton = base.replace("needs: build", "needs: [build]");
+  const last = edit(
+    [{ type: "job.removeNeed", jobId: "test", need: "build" }],
+    singleton,
+  );
+  assert.ok(last.ok);
+  assert.equal(last.source, base.replace("needs: build #", "#"));
 });
 
 test("updates runners and appends steps in flow style without reformatting peers", () => {
@@ -624,7 +632,7 @@ test("removes a job and only its dependent needs edges in one revision", () => {
     result.source,
     base
       .replace(/  build:\n[\s\S]*?(?=  test:)/, "")
-      .replace("needs: build # documented edge", "needs: [] # documented edge"),
+      .replace("needs: build # documented edge", "# documented edge"),
   );
   assert.deepEqual(
     result.inspection.jobs.map(({ id }) => id),
@@ -640,7 +648,7 @@ test("preserves flow siblings and refuses to remove the final job", () => {
   assert.ok(removed.ok);
   assert.match(
     removed.source,
-    /test: \{runs-on: ubuntu-latest, needs: \[\], steps: \[\{run: test\}\]\}/,
+    /test: \{runs-on: ubuntu-latest, steps: \[\{run: test\}\]\}/,
   );
   const last = edit([{ type: "job.remove", jobId: "test" }], removed.source);
   assert.ok(!last.ok && last.code === "INVALID_WORKFLOW");

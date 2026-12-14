@@ -6,6 +6,8 @@ The current staging origin is `https://daggler-mcp.onrender.com`. The hosted MCP
 
 Use a Render Node web service with the repository root as the build directory, Node matching `mise.toml`, build command `pnpm install --frozen-lockfile && pnpm -r build`, and start command `pnpm --filter @daggler/mcp-server start`. Set the health check path to `/healthz`. The hosted server uses Render's assigned `PORT`.
 
+The Render build installs actionlint from the pinned GitHub release, verifies the archive against the Linux checksum and checks the executable version before packaging it. After the deploy, verify the commit at `/healthz` and confirm the workspace reports actionlint available. Run a synthetic YAML sample through `lint_workflow_actionlint` and check the returned line and column.
+
 | Variable                        | Value                                                                                                                                        |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DAGGLER_PUBLIC_URL`            | Exact HTTPS origin used by the MCP host. Render's `RENDER_EXTERNAL_URL` supplies the default.                                                |

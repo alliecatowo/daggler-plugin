@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -51,7 +52,13 @@ async function findEngine(): Promise<Engine | undefined> {
     process.env.MISE_DATA_DIR ?? join(homedir(), ".local", "share", "mise");
   const binaries = process.env.DAGGLER_ACTIONLINT_BIN
     ? [process.env.DAGGLER_ACTIONLINT_BIN]
-    : [exe, join(installs, "installs", "actionlint", engineVersion, exe)];
+    : [
+        ...(process.env.RENDER === "true"
+          ? [fileURLToPath(new URL("./actionlint-bin", import.meta.url))]
+          : []),
+        exe,
+        join(installs, "installs", "actionlint", engineVersion, exe),
+      ];
   for (const binary of binaries) {
     try {
       const { code, stdout } = await invoke(binary, ["-version"], "", tmpdir());
@@ -200,9 +207,11 @@ export function registerWorkflowEnvironment(
             {
               type: "text",
               text:
-                error instanceof Error
-                  ? error.message
-                  : "actionlint is unavailable.",
+                !local && !(await actionlintEngine())
+                  ? "Server actionlint is unavailable. Use the static workflow diagnostics or check the YAML with actionlint in a paired checkout."
+                  : error instanceof Error
+                    ? error.message
+                    : "actionlint is unavailable.",
             },
           ],
         };
