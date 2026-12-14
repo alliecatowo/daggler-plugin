@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { applyPatch } from "diff";
 import { parseDocument } from "yaml";
 import {
+  actionlintJobKeyRepair,
   applyWorkflowEdit,
   inspectWorkflow,
   previewWorkflowRepair,
@@ -141,6 +142,49 @@ test("updates dependency shapes without deleting inline or standalone comments",
   );
   assert.ok(last.ok);
   assert.equal(last.source, base.replace("needs: build #", "#"));
+});
+
+test("removes only the actionlint job key at the reviewed line and column", () => {
+  const source = [
+    "name: Audit",
+    "on: push",
+    "jobs:",
+    "  first:",
+    "    runs-on: ubuntu-latest",
+    "    banana: true # keep this note",
+    "    steps: [{run: echo first}]",
+    "  second:",
+    "    runs-on: ubuntu-latest",
+    "    banana: false",
+    "    steps: [{run: echo second}]",
+    "",
+  ].join("\r\n");
+  const diagnostic = {
+    code: "actionlint/syntax-check",
+    severity: "error" as const,
+    message:
+      'unexpected key "banana" for "job" section. expected a supported key',
+    line: 6,
+    column: 5,
+  };
+  const repair = actionlintJobKeyRepair(diagnostic);
+  assert.ok(repair);
+  const result = previewWorkflowRepair(
+    { source, revision: 3 },
+    { ...diagnostic, repair },
+  );
+  assert.ok(result);
+  assert.equal(result.source, source.replace("banana: true #", "#"));
+  assert.equal(edit([repair], source, 2).ok, false);
+  assert.equal(edit([{ ...repair, column: 6 }], source).ok, false);
+  assert.equal(
+    edit([repair], source.replace("true #", "&alias true #")).ok,
+    false,
+  );
+  assert.equal(
+    edit([repair], source.replace("true #", "{nested: true} #")).ok,
+    false,
+  );
 });
 
 test("updates runners and appends steps in flow style without reformatting peers", () => {

@@ -24,12 +24,14 @@ const states: Record<SimulationJob["state"], string> = {
 
 export function LintStatus({
   document,
+  actionlintChecked,
   pending,
   open,
   setOpen,
   children,
 }: {
   document: WorkflowDocument;
+  actionlintChecked: boolean;
   pending: boolean;
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -93,7 +95,9 @@ export function LintStatus({
                 ? "Lint unavailable"
                 : notes
                   ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
-                  : "Lint clear"}
+                  : actionlintChecked
+                    ? "Lint clear"
+                    : "Built-in checks clear"}
         </span>
       </Button>
       {visible && (
@@ -103,7 +107,10 @@ export function LintStatus({
           popover="manual"
           className="lint-popover anchored-popover"
         >
-          <ValidationSummary document={document} />
+          <ValidationSummary
+            document={document}
+            actionlintChecked={actionlintChecked}
+          />
           {children}
         </div>
       )}
@@ -113,8 +120,10 @@ export function LintStatus({
 
 export function ValidationSummary({
   document,
+  actionlintChecked,
 }: {
   document: WorkflowDocument;
+  actionlintChecked: boolean;
 }) {
   const { diagnostics, jobs, edges, kind } = document.inspection;
   const errors = diagnostics.filter((d) => d.severity === "error").length;
@@ -137,7 +146,9 @@ export function ValidationSummary({
                   ? `${warnings} ${warnings === 1 ? "warning" : "warnings"} to review`
                   : notes
                     ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
-                    : "No lint issues"}
+                    : actionlintChecked
+                      ? "No lint issues"
+                      : "No built-in lint issues"}
           </h2>
         </div>
       </header>
@@ -156,7 +167,8 @@ export function ValidationSummary({
         </div>
       </dl>
       <p className="check-note">
-        Checks YAML, triggers, job definitions, steps, and dependencies.
+        Built-in checks inspect YAML, triggers, job definitions, steps, and
+        dependencies.
       </p>
     </section>
   );

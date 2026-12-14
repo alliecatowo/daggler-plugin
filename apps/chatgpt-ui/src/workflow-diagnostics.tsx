@@ -102,6 +102,11 @@ function RepairDisclosure({
               <p>
                 Pin <code>{preview.command.ref}</code> to the reviewed commit.
               </p>
+            ) : preview.command.type === "yaml.removeJobKey" ? (
+              <p>
+                Remove the unrecognized job key{" "}
+                <code>{preview.command.key}</code>.
+              </p>
             ) : (
               <p>
                 Remove <code>{preview.command.need}</code> from the dependencies

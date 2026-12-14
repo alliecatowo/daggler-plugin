@@ -3,7 +3,10 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdtemp, rm } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import {
+  actionlintJobKeyRepair,
+  MAX_WORKFLOW_SOURCE_LENGTH,
+} from "@daggler/workflow";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -111,13 +114,17 @@ export async function checkWithActionlint(source: string, revision: number) {
     return {
       revision,
       version: engine.version,
-      diagnostics: entries.map((item) => ({
-        code: "actionlint/" + item.kind,
-        severity: "error" as const,
-        line: item.line,
-        column: item.column,
-        message: item.message,
-      })),
+      diagnostics: entries.map((item) => {
+        const diagnostic = {
+          code: "actionlint/" + item.kind,
+          severity: "error" as const,
+          line: item.line,
+          column: item.column,
+          message: item.message,
+        };
+        const repair = actionlintJobKeyRepair(diagnostic);
+        return { ...diagnostic, ...(repair && { repair }) };
+      }),
     };
   } catch {
     throw new Error(

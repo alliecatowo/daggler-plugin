@@ -14,6 +14,7 @@ import {
   isNode,
   isScalar,
   isSeq,
+  LineCounter,
   parseDocument,
   stringify,
   type Node,
@@ -30,9 +31,11 @@ import {
 } from "./index.ts";
 
 import {
+  actionlintJobKeyRepair,
   reviewedActionReleaseCommits,
   workflowActionPinSchema,
   workflowDependencyRepairSchema,
+  workflowJobKeyRepairSchema,
   workflowJobIdSchema as jobId,
 } from "./schema.ts";
 const nonEmpty = (max: number) =>
@@ -98,6 +101,7 @@ export const workflowEditCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("job.addNeed"), jobId, need: jobId }),
   workflowDependencyRepairSchema,
   workflowActionPinSchema,
+  workflowJobKeyRepairSchema,
   z.strictObject({ type: z.literal("job.remove"), jobId }),
   z.strictObject({
     type: z.literal("job.setRunner"),
@@ -332,7 +336,7 @@ function dependencyPair(job: YAMLMap) {
   );
 }
 
-function removeDependencyPair(
+function removeMappingPair(
   source: string,
   job: YAMLMap,
   pair: NonNullable<ReturnType<typeof dependencyPair>>,
@@ -379,6 +383,40 @@ function removeDependencyPair(
   );
 }
 
+function removeJobKey(
+  source: string,
+  root: unknown,
+  lineCounter: LineCounter,
+  { key, line, column }: z.infer<typeof workflowJobKeyRepairSchema>,
+) {
+  if (!isMap(root)) return unsupported();
+  requireDirect(root);
+  const jobs = root.get("jobs", true);
+  if (!isMap(jobs)) return unsupported();
+  requireDirect(jobs);
+  for (const { value: job } of jobs.items) {
+    if (!isMap(job) || job.flow) continue;
+    const pair = job.items.find(({ key: name }) => {
+      if (!isScalar(name) || name.value !== key) return false;
+      const { line: actualLine, col } = lineCounter.linePos(range(name)[0]);
+      return actualLine === line && col === column;
+    });
+    if (!pair) continue;
+    requireDirect(job);
+    const value = pair.value;
+    if (!isScalar(value)) return unsupported();
+    requireDirect(value);
+    const [start, end] = range(value);
+    if (/[\r\n]/.test(source.slice(range(pair.key)[0], end)) || start === end)
+      return unsupported();
+    return removeMappingPair(source, job, pair, end);
+  }
+  throw new EditRejected(
+    "TARGET_NOT_FOUND",
+    "The YAML key moved or changed. Run actionlint again before applying the fix.",
+  );
+}
+
 function replaceDependency(
   source: string,
   job: YAMLMap,
@@ -394,7 +432,7 @@ function replaceDependency(
     const [start, end] = range(node);
     if (source.slice(start, end).includes("\n")) return unsupported();
     if (node.value === need)
-      return add ? source : removeDependencyPair(source, job, pair, end);
+      return add ? source : removeMappingPair(source, job, pair, end);
     if (!add) return source;
     return replace(
       source,
@@ -433,7 +471,7 @@ function replaceDependency(
       const [sequenceStart, sequenceEnd] = range(node);
       if (/[\r\n]/.test(source.slice(sequenceStart, sequenceEnd)))
         return unsupported();
-      return removeDependencyPair(source, job, pair, sequenceEnd);
+      return removeMappingPair(source, job, pair, sequenceEnd);
     }
     const comma = [token.items[index], token.items[index + 1]]
       .flatMap((entry) => entry?.start ?? [])
@@ -488,7 +526,7 @@ function replaceDependency(
     (part) => part.type === "map-value-ind",
   );
   if (!separator) return unsupported();
-  return removeDependencyPair(changed, job, pair, separator.offset + 1);
+  return removeMappingPair(changed, job, pair, separator.offset + 1);
 }
 
 function replaceYamlScalar(
@@ -768,14 +806,19 @@ function applyField(
 }
 
 function applyCommand(source: string, command: WorkflowEditCommand): string {
+  const lineCounter =
+    command.type === "yaml.removeJobKey" ? new LineCounter() : undefined;
   const document = parseDocument(source, {
     keepSourceTokens: true,
     prettyErrors: false,
     schema: "core",
+    lineCounter,
   });
   const root = document.contents;
   if (command.type === "yaml.setScalar")
     return replaceYamlScalar(source, root, command);
+  if (command.type === "yaml.removeJobKey")
+    return removeJobKey(source, root, lineCounter!, command);
   if (command.type === "field.set")
     return applyField(source, document, command);
   const jobs = document.get("jobs", true);
@@ -1507,6 +1550,16 @@ export function previewWorkflowRepair(
 ) {
   const command = diagnostic.repair;
   if (!command) return;
+  if (command.type === "yaml.removeJobKey") {
+    const indicated = actionlintJobKeyRepair(diagnostic);
+    if (
+      !indicated ||
+      indicated.key !== command.key ||
+      indicated.line !== command.line ||
+      indicated.column !== command.column
+    )
+      return;
+  }
   if (
     command.type === "job.removeNeed" &&
     diagnostic.code !== "NEEDS_SELF" &&
@@ -1521,8 +1574,11 @@ export function previewWorkflowRepair(
 
   const matches = (candidate: WorkflowDiagnostic) => {
     if (
+      command.type === "yaml.removeJobKey" ||
+      !candidate.repair ||
+      candidate.repair.type === "yaml.removeJobKey" ||
       candidate.code !== diagnostic.code ||
-      candidate.repair?.jobId !== command.jobId
+      candidate.repair.jobId !== command.jobId
     )
       return false;
     if (command.type === "job.removeNeed")
@@ -1537,7 +1593,11 @@ export function previewWorkflowRepair(
     );
   };
 
-  if (!inspectWorkflow(snapshot.source).diagnostics.some(matches)) return;
+  if (
+    command.type !== "yaml.removeJobKey" &&
+    !inspectWorkflow(snapshot.source).diagnostics.some(matches)
+  )
+    return;
   const preview = applyWorkflowEdit(snapshot, {
     expectedRevision: snapshot.revision,
     commands: [command],

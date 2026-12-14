@@ -68,6 +68,26 @@ try {
       ),
     ),
   );
+  await openLint();
+  await diagnostics
+    .getByRole("button", { name: "Preview fix", exact: true })
+    .click();
+  const removeUnknownKey = page.waitForResponse((response) => {
+    if (!response.url().includes("/fixture/draft-tool")) return false;
+    const request = response.request().postDataJSON();
+    return (
+      request?.name === "lint_workflow_actionlint" &&
+      request.arguments?.source === valid
+    );
+  });
+  await diagnostics
+    .getByRole("button", { name: "Apply to draft", exact: true })
+    .click();
+  assert.deepEqual(
+    (await (await removeUnknownKey).json()).structuredContent.diagnostics,
+    [],
+  );
+  assert.doesNotMatch(await buffer.textContent(), /banana/);
   const sample = [
     "name: CI",
     "on: push",

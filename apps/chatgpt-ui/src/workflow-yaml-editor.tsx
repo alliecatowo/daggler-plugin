@@ -220,7 +220,9 @@ export function WorkflowYamlEditor({
         setFeedback(
           repair.command.type === "step.pinAction"
             ? `Pinned ${repair.command.ref} to the reviewed commit.`
-            : `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
+            : repair.command.type === "yaml.removeJobKey"
+              ? `Removed the job key ${repair.command.key}.`
+              : `Removed ${repair.command.need} from ${repair.command.jobId} dependencies.`,
         );
         return true;
       },

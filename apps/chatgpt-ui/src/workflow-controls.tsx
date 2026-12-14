@@ -660,6 +660,8 @@ export function EditStep({
   index,
   kind,
   value,
+  newerRevision,
+  onDirty,
   commit,
   close,
 }: {
@@ -667,6 +669,8 @@ export function EditStep({
   index: number;
   kind: StepKind;
   value: string;
+  newerRevision?: number;
+  onDirty: (dirty: boolean) => void;
   commit: Commit;
   close: () => void;
 }) {
@@ -676,14 +680,21 @@ export function EditStep({
   const [values, setValues] = useState({ run: "", uses: "", [kind]: value });
   const [inputError, setInputError] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const reportDirty = useRef(onDirty);
+  useLayoutEffect(() => {
+    reportDirty.current = onDirty;
+  }, [onDirty]);
+  useLayoutEffect(() => () => reportDirty.current(false), []);
 
   function setValue(text: string) {
+    reportDirty.current(true);
     setValues((previous) => ({ ...previous, [targetKind]: text }));
     setInputError(undefined);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving || newerRevision !== undefined) return;
     const body = values[targetKind];
     let command: WorkflowEditCommand;
     if (targetKind === kind) {
@@ -728,6 +739,7 @@ export function EditStep({
           options={stepKinds}
           value={targetKind}
           onChange={({ value }) => {
+            reportDirty.current(true);
             setTargetKind(value);
             setInputError(undefined);
           }}
@@ -768,8 +780,19 @@ export function EditStep({
           {inputError}
         </p>
       )}
+      {newerRevision !== undefined && (
+        <p role="alert">
+          Draft revision {newerRevision} is available. Copy your unfinished edit
+          before opening the latest revision.
+        </p>
+      )}
       <div className="edit-actions">
-        <Button type="submit" color="primary" size="sm" disabled={saving}>
+        <Button
+          type="submit"
+          color="primary"
+          size="sm"
+          disabled={saving || newerRevision !== undefined}
+        >
           Save step
         </Button>
         <Button
@@ -779,7 +802,9 @@ export function EditStep({
           size="sm"
           onClick={close}
         >
-          Cancel
+          {newerRevision === undefined
+            ? "Cancel"
+            : "Discard edit and show latest"}
         </Button>
       </div>
     </form>

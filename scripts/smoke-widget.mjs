@@ -389,6 +389,7 @@ const hostHtml = `<!doctype html>
   let authorized = false;
   if (recoverGitHub) frame.src = "/widget?widgetState";
   if (query.has("diagnosticContext")) frame.src = "/widget?diagnosticContext";
+  if (query.has("remoteLint")) frame.src = "/widget?remoteLint";
   window.reloadAfterGitHubSignIn = () => {
     authorized = true;
     widget.location.reload();
@@ -565,7 +566,7 @@ const hostHtml = `<!doctype html>
     if (method === "tools/call" && params.name === "get_workflow_environment") {
       send({id, result: {content: [], structuredContent: {
         transport: "http", localRun: false, githubAvailable: github,
-        actionlint: {available: false}
+        actionlint: query.has("remoteLint") ? {available: true, version: "1.7.12"} : {available: false}
       }}});
     }
     if (method === "tools/call" && params.name === "open_daggler_workspace") {
@@ -592,7 +593,8 @@ const hostHtml = `<!doctype html>
       const path = query.has("selectionContext") && !query.has("unpaired") ? fixture.path : undefined;
       send({id, result: {content: [], structuredContent: path ? {path} : {}}});
     }
-    if (method === "tools/call" && params.name === "lint_workflow_actionlint" && query.has("diagnosticContext")) {
+    if (method === "tools/call" && params.name === "lint_workflow_actionlint" &&
+        (query.has("diagnosticContext") || query.has("remoteLint"))) {
       const {source, revision} = params.arguments;
       const diagnostics = source.includes("concurrncy") ? [{
         code: "actionlint/syntax-check", severity: "error", line: 12, column: 3,
@@ -682,6 +684,12 @@ const server = createServer((request, response) => {
     widgetSource = widget.replace(
       "<head>",
       `<head><meta name="daggler-environment" content='{"transport":"stdio","localRun":true,"actionlint":{"available":true}}'>`,
+    );
+  }
+  if (request.url === "/widget?remoteLint") {
+    widgetSource = widget.replace(
+      "<head>",
+      `<head><meta name="daggler-environment" content='{"transport":"http","localRun":false,"actionlint":{"available":true,"version":"1.7.12"}}'>`,
     );
   }
   response
@@ -2186,6 +2194,7 @@ try {
     await chatWorkspace.getByLabel("Unified workflow diff").innerText(),
     /Chat edit/,
   );
+
   await sendResult(templateDraft);
   await sendResult(editedTemplate);
   await page.evaluate(() => window.returnUnconfirmedReview());
@@ -2236,6 +2245,103 @@ try {
     expectedRevision: 2,
     decision: "discard",
   });
+
+  for (const changedStep of [0, 1]) {
+    await page.goto(url + "/?mode=fullscreen&draft&selectionContext");
+    await chatWorkspace.getByText(/Draft revision 0/).waitFor();
+    const source = [
+      "name: CI",
+      "on: push",
+      "jobs:",
+      "  verify:",
+      "    name: Verify",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - name: First",
+      "        run: echo first",
+      "      - name: Second",
+      "        run: echo second",
+      "",
+    ].join("\n");
+    const originalDraft = {
+      ...templateDraft,
+      structuredContent: {
+        ...draftResults[0].structuredContent,
+        draftId: templateDraftId,
+        revision: 10,
+      },
+      _meta: { source, diff: "" },
+    };
+    const remoteSource = source.replace(
+      changedStep === 0 ? "echo first" : "echo second",
+      "echo remote",
+    );
+    const remoteDraft = {
+      ...originalDraft,
+      structuredContent: {
+        ...originalDraft.structuredContent,
+        revision: 11,
+        resultingRevision: 11,
+      },
+      _meta: {
+        source: remoteSource,
+        diff: createWorkflowDiff(source, remoteSource, example.path),
+      },
+    };
+    await page.evaluate((draft) => {
+      window.setChatDraft(draft);
+      window.deliverChatResult(draft);
+    }, originalDraft);
+    await chatWorkspace.getByText(/Draft revision 10/).waitFor();
+    await chatWorkspace
+      .getByRole("group", { name: "Inspect Verify job" })
+      .click();
+    await chatWorkspace
+      .getByRole("button", { name: "Edit step 1: First" })
+      .click();
+    const commandEditor = chatWorkspace.getByRole("textbox", {
+      name: "Command",
+      exact: true,
+    });
+    await commandEditor.fill("echo unfinished");
+    await page.waitForFunction(
+      () =>
+        window.contextAttachment[0]?._meta["openai/title"] ===
+        "Unsaved step edit",
+    );
+    assert.doesNotMatch(
+      await page.evaluate(() => window.contextAttachment[0].text),
+      /echo unfinished/,
+    );
+    await page.evaluate((draft) => window.setChatDraft(draft), remoteDraft);
+    if (changedStep === 0) await sendResult(remoteDraft);
+    await chatWorkspace
+      .getByRole("alert")
+      .filter({ hasText: "Draft revision 11 is available" })
+      .waitFor();
+    assert.equal(await commandEditor.inputValue(), "echo unfinished");
+    assert.equal(
+      await chatWorkspace
+        .getByRole("button", { name: "Save step", exact: true })
+        .isDisabled(),
+      true,
+    );
+    await chatWorkspace.getByText(/Draft revision 10/).waitFor();
+    await chatWorkspace
+      .getByRole("button", {
+        name: "Discard edit and show latest",
+        exact: true,
+      })
+      .click();
+    await chatWorkspace.getByText(/Draft revision 11/).waitFor();
+    await chatWorkspace
+      .getByRole("button", { name: "Edit step 1: First" })
+      .click();
+    assert.equal(
+      await commandEditor.inputValue(),
+      changedStep === 0 ? "echo remote" : "echo first",
+    );
+  }
 
   const openAddJobAfterBuild = async () => {
     await app.getByRole("group", { name: "Inspect Build job" }).click();
@@ -2614,6 +2720,54 @@ try {
   await publication
     .getByRole("region", { name: "Published workflow outcomes" })
     .waitFor();
+
+  await page.goto(url + "/?mode=fullscreen&remoteLint");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  const blankStarter = app.getByRole("dialog", { name: "New workflow" });
+  await blankStarter.getByRole("radio", { name: /Blank workflow/ }).check();
+  assert.equal(await blankStarter.getByLabel("Runner").count(), 0);
+  assert.equal(await blankStarter.getByLabel("Test command").count(), 0);
+  await blankStarter.getByLabel("Workflow filename").fill("blank-fixture.yml");
+  assert.match(
+    await blankStarter.getByLabel("Generated workflow YAML").innerText(),
+    /jobs: \{\}/,
+  );
+  await blankStarter.getByRole("button", { name: "Review workflow" }).click();
+  await app.getByRole("heading", { name: "blank-fixture.yml" }).waitFor();
+  await app
+    .getByRole("heading", { name: "Blank workflow", exact: true })
+    .waitFor();
+  assert.equal(
+    await app.getByRole("button", { name: "Create file", exact: true }).count(),
+    0,
+  );
+  await app.getByRole("button", { name: "Add job", exact: true }).click();
+  await app.getByLabel("Job ID").fill("first");
+  await app.getByLabel("Display name").fill("First check");
+  await app.getByLabel("Runner", { exact: true }).selectOption("ubuntu-latest");
+  await app.getByRole("button", { name: "Add step", exact: true }).click();
+  await app.getByLabel("Command", { exact: true }).fill("echo first");
+  await app
+    .getByRole("button", { name: "Add job", exact: true })
+    .last()
+    .click();
+  await app.getByRole("group", { name: "Inspect First check job" }).waitFor();
+  const lintScope = app.getByRole("button", { name: "Lint", exact: true });
+  await lintScope.getByText("Built-in checks clear").waitFor();
+  await lintScope.press("Enter");
+  const lintResult = app.getByRole("region", { name: "Lint results" });
+  await lintResult.getByText("No built-in lint issues").waitFor();
+  await app
+    .getByRole("button", { name: "Run actionlint", exact: true })
+    .click();
+  await lintResult.getByText("No lint issues", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "YAML", exact: true }).click();
+  await app
+    .getByRole("textbox", { name: "Workflow YAML" })
+    .fill(
+      "name: Changed\non: push\njobs:\n  first:\n    runs-on: ubuntu-latest\n    steps: [{run: echo changed}]\n",
+    );
+  await lintScope.getByText("Built-in checks clear").waitFor();
 
   await page.goto(url + "/?mode=fullscreen");
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
