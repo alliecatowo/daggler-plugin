@@ -25,6 +25,7 @@ export const runInput = repositoryInput.extend({
 });
 
 export const runDetailsInputSchema = runInput.extend({
+  expectedRepositoryId: githubId.optional(),
   workflowId: githubId.optional(),
   headSha: z
     .string()
@@ -32,15 +33,18 @@ export const runDetailsInputSchema = runInput.extend({
     .optional(),
 });
 
-export const runWorkflowOriginSchema = runInput.extend({
+export const repositoryWorkflowPath = z
+  .string()
+  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
+
+export const runWorkflowSourceInputSchema = runDetailsInputSchema.extend({
+  path: repositoryWorkflowPath.optional(),
+});
+export const runWorkflowOriginSchema = runWorkflowSourceInputSchema.extend({
   attempt: githubId,
   headSha: z.string().regex(/^[a-f\d]{40}$/i),
 });
 export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
-
-export const repositoryWorkflowPath = z
-  .string()
-  .regex(/^\.github\/workflows\/[a-zA-Z0-9_.-]{1,150}\.ya?ml$/);
 
 const repositoryWorkflowRef = z
   .string()
@@ -176,7 +180,7 @@ export const runListInputSchema = repositoryInput
     expectedRepositoryId: githubId.optional(),
   });
 
-export const jobLogInputSchema = runInput.extend({
+export const jobLogInputSchema = runDetailsInputSchema.extend({
   jobId: githubId,
   stepNumber: githubId.optional(),
 });

@@ -78,6 +78,7 @@ try {
     .getByRole("region", { name: "Redacted log reader" })
     .getByText("Process completed with exit code 0.")
     .waitFor();
+  await app.getByText(/Repair target · .*Step 3: Check types/).waitFor();
   await page.evaluate(() => {
     window.repairPrompt = null;
   });
@@ -96,6 +97,11 @@ try {
     .click();
   const log = app.getByRole("region", { name: "Redacted log reader" });
   await log.getByText(/TS2322/).waitFor();
+  await log.getByRole("button", { name: "Jump to error" }).click();
+  assert.match(
+    await log.locator(".log-record:focus").innerText(),
+    /Type 'string' is not assignable to type 'number'/,
+  );
   await app.getByRole("button", { name: "Workflow at this commit" }).click();
   const button = app.getByRole("button", {
     name: "Create private draft",

@@ -229,6 +229,7 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
   let incomingCapability: unknown;
   let verificationCount = 0;
   let grantAllowed = true;
+  let deliveryGrantChecks = 0;
   let resolveEvent: () => void;
   let resolveRevocationCheck: () => void;
   const delivered = new Promise<void>((resolve) => {
@@ -250,6 +251,7 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
         ? { id: "grant-id", identity: identities }
         : undefined,
     githubIdentityForGrant: async (id) => {
+      deliveryGrantChecks += 1;
       assert.equal(id, "grant-id");
       if (!grantAllowed) resolveRevocationCheck();
       return grantAllowed ? identities : undefined;
@@ -477,6 +479,12 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
     ),
     {},
   );
+  grantAllowed = true;
+  const checksAtUnsubscribe = deliveryGrantChecks;
+  assert.equal(await emitRun(4), 202);
+  await events.close();
+  assert.equal(deliveryGrantChecks, checksAtUnsubscribe);
+  assert.equal(successful.length, 1);
 });
 
 test("callback transport accepts only approved HTTPS origins and rejects non-public addresses", async () => {

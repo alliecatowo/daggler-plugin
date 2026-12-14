@@ -108,6 +108,12 @@ function provider() {
           jobs: [
             {
               id: 8,
+              run_id: route.includes("/runs/100/")
+                ? baseline.runId
+                : changed.runId,
+              head_sha: route.includes("/runs/100/")
+                ? target.baseSha
+                : target.commitSha,
               name: "Test",
               status: "completed",
               conclusion: "success",

@@ -17,6 +17,7 @@ const repoUri = "daggler://github/repositories/Acme/pipeline";
 const runUri = `${repoUri}/runs/147/attempts/2`;
 const run = {
   id: 147,
+  repository: { id: 77 },
   name: "CI",
   status: "completed",
   conclusion: "failure",

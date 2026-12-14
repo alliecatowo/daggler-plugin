@@ -2732,13 +2732,12 @@ try {
     .getByRole("group", { name: "Inspect Lint job" })
     .and(page.locator(":focus"))
     .waitFor();
-  await page
-    .getByRole("button", { name: "Re-run jobs", exact: true })
-    .press("Enter");
-  await page
-    .getByText("Open an eligible GitHub Actions run to re-run jobs.")
-    .waitFor();
-  await page.keyboard.press("Escape");
+  assert.equal(
+    await page
+      .getByRole("button", { name: "Re-run jobs", exact: true })
+      .count(),
+    0,
+  );
   const branchButton = page.getByRole("button", {
     name: "Branch",
     exact: true,
@@ -2918,12 +2917,14 @@ try {
     }),
   );
   assert.equal(
-    await runMenu.getByRole("button", { name: /^Run locally/ }).isDisabled(),
-    true,
+    await runMenu.getByRole("button", { name: /^Run locally/ }).count(),
+    0,
   );
   assert.equal(
-    await runMenu.getByRole("button", { name: /^Run in cloud/ }).isDisabled(),
-    true,
+    await runMenu
+      .getByRole("button", { name: /^Run on GitHub Actions/ })
+      .count(),
+    0,
   );
   await page.keyboard.press("Tab");
   await runMenu

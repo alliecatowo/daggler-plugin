@@ -206,7 +206,7 @@ test("requires linked identity and exposes private YAML and diff only to the wid
       return {
         path: runPath,
         source: WORKFLOW_EXAMPLE,
-        headSha: runOrigin.headSha,
+        origin: runOrigin,
       };
     },
   });

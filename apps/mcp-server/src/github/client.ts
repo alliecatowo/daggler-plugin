@@ -9,6 +9,7 @@ import {
   type PublicationComparisonInput,
   type SandboxPublishPolicy,
   type RunFilters,
+  type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import {
   MAX_WORKFLOW_SOURCE_LENGTH,
@@ -20,9 +21,14 @@ import { associatedPullRequestNumbers } from "./pull-request-associations.ts";
 
 type RepositoryTarget = { owner: string; repo: string };
 type RunTarget = RepositoryTarget & { runId: number; attempt?: number };
-type VerifiedRunTarget = RunTarget & { workflowId?: number; headSha?: string };
+type VerifiedRunTarget = RunTarget & {
+  expectedRepositoryId?: number;
+  workflowId?: number;
+  headSha?: string;
+};
 type Run =
   RestEndpointMethodTypes["actions"]["getWorkflowRun"]["response"]["data"];
+type RunAttempt = Run & { run_attempt: number };
 type Job =
   RestEndpointMethodTypes["actions"]["listJobsForWorkflowRunAttempt"]["response"]["data"]["jobs"][number];
 type Repository =
@@ -78,7 +84,15 @@ function checkPageUrl(
   }
 }
 
-function summarizeRun(target: RepositoryTarget, run: Run) {
+function hasRunAttempt(run: Run): run is RunAttempt {
+  return (
+    typeof run.run_attempt === "number" &&
+    Number.isSafeInteger(run.run_attempt) &&
+    run.run_attempt > 0
+  );
+}
+
+function summarizeRun(target: RepositoryTarget, run: RunAttempt) {
   const path = repositoryWorkflowPath.safeParse(run.path?.split("@", 1)[0]);
   return {
     id: run.id,
@@ -88,13 +102,25 @@ function summarizeRun(target: RepositoryTarget, run: Run) {
     name: run.name?.trim() || "Workflow run",
     status: run.status ?? "unknown",
     conclusion: run.conclusion,
-    attempt: run.run_attempt ?? 1,
+    attempt: run.run_attempt,
     branch: run.head_branch,
     headSha: run.head_sha,
     startedAt: run.run_started_at ?? null,
     updatedAt: run.updated_at,
-    url: `https://github.com/${target.owner}/${target.repo}/actions/runs/${run.id}/attempts/${run.run_attempt ?? 1}`,
+    url: `https://github.com/${target.owner}/${target.repo}/actions/runs/${run.id}/attempts/${run.run_attempt}`,
   };
+}
+
+function assertJobMatchesRun(job: Job, run: RunAttempt) {
+  if (
+    job.run_id !== run.id ||
+    job.head_sha?.toLowerCase() !== run.head_sha.toLowerCase() ||
+    (job.run_attempt !== undefined && job.run_attempt !== run.run_attempt)
+  ) {
+    throw new GitHubRunFilterMismatch(
+      "GitHub returned a job from a different run, attempt or commit.",
+    );
+  }
 }
 
 function summarizeJob(target: RunTarget, job: Job) {
@@ -271,11 +297,6 @@ export class GitHubActions {
     throw new GitHubToolError(
       "This repository is not available to your GitHub App account. Install Daggler for this repository and verify your repository access.",
     );
-  }
-
-  async #authorizeRepo(target: RepositoryTarget) {
-    const { owner, repo } = await this.resolveRepository(target);
-    return { owner, repo };
   }
 
   async resolveRepository(target: RepositoryTarget) {
@@ -927,7 +948,7 @@ export class GitHubActions {
     return {
       repository,
       expectedRepositoryId: repositoryId,
-      runs: runs.map((run) => summarizeRun(target, run)),
+      runs: runs.filter(hasRunAttempt).map((run) => summarizeRun(target, run)),
       total: pullRequestNumber === undefined ? data.total_count : null,
       page,
       hasNextPage:
@@ -937,7 +958,8 @@ export class GitHubActions {
   }
 
   async #getRun(request: VerifiedRunTarget) {
-    const target = await this.#authorizeRepo(request);
+    const { target, repository, repositoryId } =
+      await this.#browseRepository(request);
     const runId = { ...target, run_id: request.runId };
     const { data: run } =
       request.attempt === undefined
@@ -948,10 +970,13 @@ export class GitHubActions {
           });
     if (
       run.id !== request.runId ||
-      (request.attempt !== undefined &&
-        (run.run_attempt ?? 1) !== request.attempt) ||
+      !hasRunAttempt(run) ||
+      (request.attempt !== undefined && run.run_attempt !== request.attempt) ||
+      run.repository?.id !== repositoryId ||
       (request.workflowId !== undefined &&
         run.workflow_id !== request.workflowId) ||
+      typeof run.head_sha !== "string" ||
+      !/^[a-f\d]{40}$/i.test(run.head_sha) ||
       (request.headSha !== undefined &&
         run.head_sha.toLowerCase() !== request.headSha.toLowerCase())
     ) {
@@ -961,7 +986,8 @@ export class GitHubActions {
     }
     return {
       target,
-      repository: { owner: target.owner, name: target.repo },
+      repository,
+      repositoryId,
       run,
       summary: summarizeRun(target, run),
     };
@@ -969,7 +995,7 @@ export class GitHubActions {
 
   async *#jobPages(
     target: RepositoryTarget,
-    run: Pick<Run, "id" | "run_attempt">,
+    run: Pick<RunAttempt, "id" | "run_attempt">,
   ) {
     let pageCount = 0;
     for await (const { data: page } of this.#api.paginate.iterator(
@@ -977,7 +1003,7 @@ export class GitHubActions {
       {
         ...target,
         run_id: run.id,
-        attempt_number: run.run_attempt ?? 1,
+        attempt_number: run.run_attempt,
         per_page: 100,
       },
     )) {
@@ -1023,7 +1049,7 @@ export class GitHubActions {
     return { repository, run: summary, ...(await this.#runJobs(target, run)) };
   }
 
-  async #runJobs(target: RepositoryTarget, run: Run) {
+  async #runJobs(target: RepositoryTarget, run: RunAttempt) {
     const jobs = [];
     let jobsTruncated = false;
     for await (const page of this.#jobPages(target, run)) {
@@ -1032,6 +1058,7 @@ export class GitHubActions {
           jobsTruncated = true;
           break;
         }
+        assertJobMatchesRun(job, run);
         jobs.push(summarizeJob({ ...target, runId: run.id }, job));
       }
       if (jobsTruncated) break;
@@ -1063,15 +1090,13 @@ export class GitHubActions {
       evidence: "github-actions" as const,
       workflowId: workflow.id,
     };
-    const matches = (run: Run, headSha: string) =>
+    const matches = (run: Run, headSha: string): run is RunAttempt =>
       run.head_sha === headSha &&
       run.workflow_id === workflow.id &&
       run.path?.split("@", 1)[0] === path &&
       run.repository?.id === repositoryId &&
       run.head_repository?.id === repositoryId &&
-      typeof run.run_attempt === "number" &&
-      Number.isSafeInteger(run.run_attempt) &&
-      run.run_attempt > 0;
+      hasRunAttempt(run);
 
     if (!baseline || !changed) {
       const list = async (headSha: string) => {
@@ -1082,7 +1107,7 @@ export class GitHubActions {
           per_page: 20,
         });
         return data.workflow_runs
-          .filter((run) => matches(run, headSha))
+          .filter((run): run is RunAttempt => matches(run, headSha))
           .map((run) => summarizeRun(target, run));
       };
       const [baselineRuns, changedRuns] = await Promise.all([
@@ -1120,7 +1145,7 @@ export class GitHubActions {
       fetchAttempt(baseline, baseSha),
       fetchAttempt(changed, commitSha),
     ]);
-    const evidence = async (run: Run) => {
+    const evidence = async (run: RunAttempt) => {
       const [jobs, checks] = await Promise.all([
         this.#runJobs(target, run),
         this.#commitChecks(target, repository, run.head_sha).catch(
@@ -1146,19 +1171,20 @@ export class GitHubActions {
   }
 
   async getFailedJobLog(
-    request: RunTarget & { jobId: number; stepNumber?: number },
+    request: VerifiedRunTarget & { jobId: number; stepNumber?: number },
   ) {
     return this.getJobLog(request, true);
   }
 
   async getJobLog(
-    request: RunTarget & { jobId: number; stepNumber?: number },
+    request: VerifiedRunTarget & { jobId: number; stepNumber?: number },
     failedOnly = false,
   ) {
     const { target, repository, run, summary } = await this.#getRun(request);
     for await (const page of this.#jobPages(target, run)) {
       const job = page.find(({ id }) => id === request.jobId);
       if (!job) continue;
+      assertJobMatchesRun(job, run);
 
       const jobSummary = summarizeJob({ ...target, runId: run.id }, job);
       if (failedOnly && !hasFailureConclusion(job.conclusion)) {
@@ -1183,19 +1209,30 @@ export class GitHubActions {
         );
       }
 
-      const response = step
-        ? await this.#api.request(
-            "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs",
-            {
+      const logUnavailable = new GitHubToolError(
+        step
+          ? "GitHub could not return this step’s log. Open the log for the same job and attempt to investigate."
+          : "GitHub could not return the job log. It may have expired or been deleted.",
+      );
+      const response = await (
+        step
+          ? this.#api.request(
+              "GET /repos/{owner}/{repo}/actions/jobs/{job_id}/steps/{step_number}/logs",
+              {
+                ...target,
+                job_id: job.id,
+                step_number: step.number,
+              },
+            )
+          : this.#api.rest.actions.downloadJobLogsForWorkflowRun({
               ...target,
               job_id: job.id,
-              step_number: step.number,
-            },
-          )
-        : await this.#api.rest.actions.downloadJobLogsForWorkflowRun({
-            ...target,
-            job_id: job.id,
-          });
+            })
+      ).catch((error: unknown) => {
+        const status = githubRequestStatus(error);
+        if (status === 404 || status === 410) throw logUnavailable;
+        throw error;
+      });
       const url =
         response.status === 302 && response.headers.location
           ? checkedLogUrl(response.headers.location)
@@ -1212,9 +1249,7 @@ export class GitHubActions {
       });
       if (!download.ok) {
         await download.body?.cancel();
-        throw new GitHubToolError(
-          "GitHub could not return the job log. It may have expired or been deleted.",
-        );
+        throw logUnavailable;
       }
       const { text, sourceTruncated } = await readLog(download);
       return {
@@ -1325,20 +1360,31 @@ export class GitHubActions {
     return { fileOrigin, source };
   }
 
-  async getWorkflowSource(request: RunTarget) {
-    const { target, repository, run, summary } = await this.#getRun(request);
-    const path = run.path?.split("@", 1)[0];
-    if (
-      !path ||
-      !/^\.github\/workflows\/[\w.-]+\.ya?ml$/i.test(path) ||
-      !/^[\da-f]{40}$/i.test(run.head_sha)
-    ) {
+  async getWorkflowSource(request: VerifiedRunTarget & { path?: string }) {
+    const { target, repository, repositoryId, summary } =
+      await this.#getRun(request);
+    const path = summary.path;
+    if (!path) {
       throw new GitHubToolError(
-        "This run does not identify a workflow file and commit in its repository.",
+        "This run does not identify a workflow file in its repository.",
       );
     }
-    const source = await this.#readWorkflowFile(target, path, run.head_sha);
-    return { repository, run: summary, path, source };
+    if (request.path !== undefined && request.path !== path) {
+      throw new GitHubRunFilterMismatch(
+        "The workflow path changed. Reopen the run’s workflow to review its source.",
+      );
+    }
+    const origin: RunWorkflowOrigin = {
+      ...target,
+      expectedRepositoryId: repositoryId,
+      runId: summary.id,
+      attempt: summary.attempt,
+      workflowId: summary.workflowId,
+      headSha: summary.headSha.toLowerCase(),
+      path,
+    };
+    const source = await this.#readWorkflowFile(target, path, origin.headSha);
+    return { repository, run: summary, path, source, origin };
   }
 
   async #readWorkflowFile(
@@ -1366,6 +1412,13 @@ export class GitHubActions {
     if (bytes.byteLength > MAX_WORKFLOW_SOURCE_LENGTH) {
       throw new GitHubToolError("This workflow is too large to display.");
     }
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    if (bytes.byteLength !== data.size) {
+      throw new GitHubToolError(
+        "GitHub returned incomplete workflow YAML for this commit.",
+      );
+    }
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
   }
 }

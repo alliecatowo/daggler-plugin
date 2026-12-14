@@ -1,9 +1,20 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { runWorkflowOriginSchema } from "@daggler/ci-contracts";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { createDagglerAuth } from "../src/auth/index.ts";
+import { WorkflowDraftStore } from "../src/drafts/store.ts";
+import { createHttpServer } from "../src/http.ts";
 import { GitHubActions } from "../src/github/client.ts";
 import {
   checkedLogUrl,
@@ -58,6 +69,9 @@ test("lists open pull request numbers for the selected repository", async () => 
 });
 const job = {
   id: 999,
+  run_id: target.runId,
+  run_attempt: target.attempt,
+  head_sha: sha,
   name: "Test",
   status: "completed",
   conclusion: "failure",
@@ -74,6 +88,8 @@ const job = {
 };
 const run = {
   id: 147,
+  repository: { id: 77 },
+  workflow_id: 34,
   name: "CI",
   status: "completed",
   conclusion: "failure",
@@ -91,6 +107,7 @@ function setup(
   const requests: string[] = [];
   function providerResponse(url: URL, init?: RequestInit) {
     const headers = new Headers(init?.headers);
+    assert.equal(init?.method ?? "GET", "GET");
     requests.push(url.pathname);
     if (url.hostname === "api.github.com") {
       assert.equal(headers.get("authorization"), `token ${githubToken}`);
@@ -306,6 +323,47 @@ test("matches run details and job outcomes to the requested attempt", async () =
   assert.ok(requests.includes(`${prefix}/actions/runs/147/attempts/2/jobs`));
 });
 
+test("does not invent an attempt or accept jobs from a different attempt", async () => {
+  const missingAttempt = setup((url) => {
+    if (url.pathname.endsWith("/runs/147/attempts/1"))
+      return Response.json({ ...run, run_attempt: undefined });
+    if (url.pathname === prefix + "/actions/runs")
+      return Response.json({
+        total_count: 2,
+        workflow_runs: [run, { ...run, id: 148, run_attempt: undefined }],
+      });
+  });
+  const listed = await missingAttempt.client.listRuns({ ...target, page: 1 });
+  assert.deepEqual(
+    listed.runs.map(({ id, attempt }) => [id, attempt]),
+    [[147, 2]],
+  );
+  await assert.rejects(
+    missingAttempt.client.getRunDetails({ ...target, attempt: 1 }),
+    /did not verify the selected workflow run and attempt/,
+  );
+  assert.ok(!missingAttempt.requests.some((url) => url.endsWith("/jobs")));
+
+  const wrongJob = setup((url) =>
+    url.pathname.endsWith("/runs/147/attempts/2/jobs")
+      ? Response.json({ total_count: 1, jobs: [{ ...job, run_attempt: 1 }] })
+      : undefined,
+  );
+  await assert.rejects(
+    wrongJob.client.getRunDetails(target),
+    /different run, attempt or commit/,
+  );
+  await assert.rejects(
+    wrongJob.client.getFailedJobLog({
+      ...target,
+      jobId: job.id,
+      stepNumber: 2,
+    }),
+    /different run, attempt or commit/,
+  );
+  assert.ok(!wrongJob.requests.some((url) => url.endsWith("/logs")));
+});
+
 test("downloads only failed jobs from the exact attempt and strips sensitive log values", async () => {
   const { client, requests } = setup();
   await assert.rejects(
@@ -343,6 +401,25 @@ test("can request only one verified step", async () => {
   assert.ok(requests.includes(`${prefix}/actions/jobs/999/steps/2/logs`));
 });
 
+test("an unavailable step log keeps the job and step evidence separate", async () => {
+  const request = { ...target, jobId: 999, stepNumber: 2 };
+  for (const missingPath of [
+    `${prefix}/actions/jobs/999/steps/2/logs`,
+    "/workflow/job",
+  ]) {
+    const { client, requests } = setup((url) =>
+      url.pathname === missingPath
+        ? new Response(null, { status: 404 })
+        : undefined,
+    );
+    await assert.rejects(
+      client.getFailedJobLog(request),
+      /same job and attempt/,
+    );
+    assert.ok(!requests.includes(`${prefix}/actions/jobs/999/logs`));
+  }
+});
+
 test("rejects redirect locations outside supported GitHub log storage", async () => {
   const { client, requests } = setup((url) =>
     url.pathname.endsWith("/logs")
@@ -373,6 +450,29 @@ test("loads the workflow YAML at the run’s exact commit", async () => {
   assert.equal(workflow.path, ".github/workflows/ci.yml");
   assert.equal(workflow.source, "name: CI\n");
   assert.equal(workflow.run.headSha, sha);
+});
+
+test("reads the exact workflow bytes and rejects incomplete content", async () => {
+  const path = ".github/workflows/ci.yml";
+  const source = "\uFEFFname: CI\r\n";
+  let size = Buffer.byteLength(source);
+  const { client } = setup((url) =>
+    url.pathname.includes("/contents/")
+      ? Response.json({
+          path,
+          type: "file",
+          encoding: "base64",
+          size,
+          content: Buffer.from(source).toString("base64"),
+        })
+      : undefined,
+  );
+  assert.equal((await client.getWorkflowSource(target)).source, source);
+  size++;
+  await assert.rejects(
+    client.getWorkflowSource(target),
+    /incomplete workflow YAML/,
+  );
 });
 
 test("opens a workflow with no runs by workflow ID and resolved ref", async () => {
@@ -642,4 +742,237 @@ test("completed successful jobs get bounded logs while the failure-only tool kee
     client.getFailedJobLog({ ...target, jobId: 999 }),
     /no completed failure/,
   );
+});
+
+test("HTTP MCP reviews a repaired draft from the exact failed attempt and reads back an applicable patch", async (t) => {
+  const path = ".github/workflows/ci.yml";
+  const original = [
+    "name: CI",
+    "on: push",
+    "jobs:",
+    "  verify:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      # Keep the selected step's comment",
+    "      - name: Run tests",
+    "        run: npm run tset",
+    "      - run: npm run build",
+    "",
+  ].join("\n");
+  const repaired = original.replace("npm run tset", "npm test");
+  const attemptPath = `${prefix}/actions/runs/147/attempts/2`;
+  const contentsPath = `${prefix}/contents/${encodeURIComponent(path)}`;
+  let current = run;
+  const fixture = setup((url) => {
+    if (url.pathname === attemptPath) return Response.json(current);
+    if (url.pathname === "/workflow/job") {
+      return new Response(
+        [
+          ...Array.from({ length: 45 }, () => "log prologue"),
+          "##[error]Missing script: tset",
+          "Authorization: Bearer fixture-secret",
+        ].join("\n") + "\n",
+      );
+    }
+    if (url.pathname !== contentsPath) return;
+    assert.equal(url.searchParams.get("ref"), sha);
+    return Response.json({
+      type: "file",
+      encoding: "base64",
+      size: Buffer.byteLength(original),
+      path,
+      content: Buffer.from(original).toString("base64"),
+    });
+  });
+
+  const localAuth = createDagglerAuth({
+    origin: "https://daggler.example",
+    clientId: "fixture",
+    clientSecret: "fixture-secret",
+    databasePath: ":memory:",
+    encryptionKey: Buffer.alloc(32, 1),
+  });
+  const ownerToken = "a".repeat(43);
+  const otherToken = "b".repeat(43);
+  const drafts = new WorkflowDraftStore(":memory:");
+  const server = createHttpServer({
+    auth: {
+      ...localAuth,
+      verifyAccessToken: async (token) => ({
+        clientId: "fixture",
+        token,
+        scopes: ["ci:read"],
+      }),
+      githubIdentity: async (auth) => {
+        if (auth?.token !== ownerToken && auth?.token !== otherToken) return;
+        return {
+          userId: auth.token === ownerToken ? 11 : 22,
+          login: "fixture",
+          accessToken: githubToken,
+        };
+      },
+    },
+    drafts,
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  const endpoint = new URL(`http://127.0.0.1:${address.port}/mcp`);
+  const fetchLocal = globalThis.fetch;
+  t.mock.method(
+    globalThis,
+    "fetch",
+    (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      return url.origin === endpoint.origin
+        ? fetchLocal(input, init)
+        : fixture.fetch(input, init);
+    },
+  );
+
+  const client = new Client({ name: "daggler-owner", version: "1.0.0" });
+  const other = new Client({ name: "daggler-other", version: "1.0.0" });
+  t.after(async () => {
+    await Promise.all([client.close(), other.close()]);
+    server.close();
+    localAuth.close();
+    drafts.close();
+  });
+  await Promise.all(
+    (
+      [
+        [client, ownerToken],
+        [other, otherToken],
+      ] as const
+    ).map(([client, token]) =>
+      client.connect(
+        new StreamableHTTPClientTransport(endpoint, {
+          requestInit: { headers: { Authorization: `Bearer ${token}` } },
+        }),
+      ),
+    ),
+  );
+  async function call(name: string, args: Record<string, unknown>) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.equal(result.isError, undefined, JSON.stringify(result.content));
+    return result;
+  }
+
+  const runScope = {
+    ...target,
+    headSha: sha,
+    workflowId: 34,
+    expectedRepositoryId: 77,
+  };
+  const details = await call("get_workflow_run", runScope);
+  assert.equal(
+    (details.structuredContent?.run as { attempt: number }).attempt,
+    2,
+  );
+  const readLog = { ...runScope, jobId: job.id, stepNumber: 2 };
+  const evidence = await call("get_failed_job_log", readLog);
+  const log = evidence.structuredContent?.log as {
+    scope: string;
+    stepNumber: number;
+    lines: unknown[];
+    truncated: boolean;
+  };
+  assert.equal(log.scope, "step");
+  assert.equal(log.stepNumber, 2);
+  assert.equal(log.lines.length, 32);
+  assert.equal(log.truncated, true);
+  assert.deepEqual(log.lines.slice(-2), [
+    { number: 46, text: "##[error]Missing script: tset" },
+    { number: 47, text: "Authorization: Bearer [REDACTED]" },
+  ]);
+
+  const opened = await call("open_run_workflow", runScope);
+  const origin = runWorkflowOriginSchema.parse(
+    opened.structuredContent?.origin,
+  );
+  assert.deepEqual(origin, { ...runScope, path });
+  assert.doesNotMatch(JSON.stringify(opened.structuredContent), /npm run tset/);
+
+  for (const changed of [
+    { head_sha: "b".repeat(40) },
+    { path: ".github/workflows/moved.yml" },
+    { workflow_id: 35 },
+    { repository: { id: 78 } },
+  ]) {
+    current = { ...run, ...changed };
+    const rejected = await client.callTool({
+      name: "create_run_workflow_draft",
+      arguments: origin,
+    });
+    assert.equal(rejected.isError, true);
+    assert.equal(rejected._meta?.code, "SOURCE_CHANGED");
+  }
+  assert.equal(
+    fixture.requests.filter((request) => request === contentsPath).length,
+    1,
+  );
+  current = run;
+  const draft = await call("create_run_workflow_draft", origin);
+  assert.equal(draft._meta?.source, original);
+  assert.equal(draft.structuredContent?.revision, 0);
+  const draftId = draft.structuredContent?.draftId;
+  assert.equal(typeof draftId, "string");
+
+  const edit = {
+    draftId,
+    expectedRevision: 0,
+    operationId: randomUUID(),
+    commands: [
+      { type: "step.setRun", jobId: "verify", index: 0, run: "npm test" },
+    ],
+  };
+  const result = await call("apply_workflow_edit", edit);
+  assert.equal(result.structuredContent?.revision, 1);
+  assert.equal(
+    (await call("apply_workflow_edit", edit)).structuredContent?.replayed,
+    true,
+  );
+  const stale = await client.callTool({
+    name: "apply_workflow_edit",
+    arguments: { ...edit, operationId: randomUUID() },
+  });
+  assert.equal(stale._meta?.code, "REVISION_CONFLICT");
+  assert.deepEqual(stale.content, [
+    {
+      type: "text",
+      text: "The selected draft changed. Reopen it and use Edit in ChatGPT to attach the current revision before editing again.",
+    },
+  ]);
+
+  const staleRead = await client.callTool({
+    name: "preview_workflow_diff",
+    arguments: { draftId, expectedRevision: 0 },
+  });
+  assert.equal(staleRead._meta?.code, "REVISION_CONFLICT");
+  const args = { draftId, expectedRevision: 1 };
+  const denied = await other.callTool({
+    name: "preview_workflow_diff",
+    arguments: args,
+  });
+  assert.equal(denied._meta?.code, "NOT_FOUND");
+  assert.equal(denied._meta?.diff, undefined);
+  const preview = await call("preview_workflow_diff", args);
+  assert.equal(preview.structuredContent?.revision, 1);
+  assert.deepEqual(preview.structuredContent?.origin, origin);
+  const patch = preview._meta?.diff;
+  assert.ok(typeof patch === "string" && patch.length > 0);
+  assert.equal(preview.structuredContent?.hasDiff, true);
+  assert.equal(preview.structuredContent?.diff, undefined);
+  assert.equal(preview._meta?.source, repaired);
+
+  const directory = await mkdtemp(join(tmpdir(), "daggler-run-patch-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const filename = join(directory, path);
+  await mkdir(dirname(filename), { recursive: true });
+  await writeFile(filename, original);
+  execFileSync("git", ["apply", "-"], { cwd: directory, input: patch });
+  assert.equal(await readFile(filename, "utf8"), repaired);
+  assert.ok(!fixture.requests.includes(`${prefix}/actions/runs/147`));
+  assert.ok(!fixture.requests.includes(`${prefix}/actions/jobs/999/logs`));
 });
