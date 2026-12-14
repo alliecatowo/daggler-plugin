@@ -423,6 +423,26 @@ const hostHtml = `<!doctype html>
   window.setHostStyles = (variables) => {
     notify("ui/notifications/host-context-changed", {styles: {variables}});
   };
+  window.setComposerRectangle = (rectangle) => {
+    document.getElementById("test-floating-composer")?.remove();
+    if (rectangle) {
+      const cover = document.createElement("div");
+      cover.id = "test-floating-composer";
+      const frameRect = frame.getBoundingClientRect();
+      Object.assign(cover.style, {
+        position: "fixed",
+        left: frameRect.x + rectangle.x + "px",
+        top: frameRect.y + rectangle.y + "px",
+        width: rectangle.width + "px",
+        height: rectangle.height + "px",
+        zIndex: 100,
+      });
+      document.body.append(cover);
+    }
+    notify("ui/notifications/host-context-changed", {
+      "openai/occludingRects": rectangle ? [rectangle] : [],
+    });
+  };
   window.openAppPath = (url) => {
     notify("ui/notifications/host-context-changed", {"openai/deepLink": {url}});
   };
@@ -2729,6 +2749,39 @@ try {
     .getByRole("region", { name: "Published workflow outcomes" })
     .waitFor();
 
+  const builderViewport = page.viewportSize();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.goto(url + "/?mode=fullscreen");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  const builder = app.getByRole("dialog", { name: "New workflow" });
+  await builder.getByLabel("Workflow filename").fill("composer-layout.yml");
+  const frameBox = await page
+    .locator('iframe[title="Daggler widget"]')
+    .boundingBox();
+  const initialDialog = await builder.boundingBox();
+  const cover = { x: 240, y: 110, width: 600, height: 600 };
+  assert.ok(initialDialog.x < frameBox.x + cover.x + cover.width);
+  assert.ok(initialDialog.x + initialDialog.width > frameBox.x + cover.x);
+  await page.evaluate((rect) => window.setComposerRectangle(rect), cover);
+  await app.locator("html[data-composer-dialog-region]").waitFor();
+  assert.ok(
+    (await builder.boundingBox()).x >= frameBox.x + cover.x + cover.width,
+  );
+
+  const movedCover = { x: 400, y: 110, width: 750, height: 600 };
+  await page.evaluate((rect) => window.setComposerRectangle(rect), movedCover);
+  await app.locator('html[style*="--composer-dialog-left: 8px"]').waitFor();
+  const movedDialog = await builder.boundingBox();
+  assert.ok(movedDialog.x + movedDialog.width <= frameBox.x + movedCover.x);
+  await page.evaluate(() => window.setComposerRectangle(null));
+  await app.locator("html:not([data-composer-dialog-region])").waitFor();
+  assert.ok(Math.abs((await builder.boundingBox()).x - initialDialog.x) <= 1);
+  await page.evaluate((rect) => window.setComposerRectangle(rect), movedCover);
+  await app.locator("html[data-composer-dialog-region]").waitFor();
+  await builder.getByRole("button", { name: "Review workflow" }).click();
+  await app.getByRole("heading", { name: "composer-layout.yml" }).waitFor();
+  await page.setViewportSize(builderViewport);
+
   await page.goto(url + "/?mode=fullscreen&remoteLint");
   await app.getByRole("button", { name: "New workflow", exact: true }).click();
   const blankStarter = app.getByRole("dialog", { name: "New workflow" });
@@ -3099,7 +3152,7 @@ try {
 
   assert.deepEqual(errors, []);
   console.log(
-    "Verified native entrypoints, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",
+    "Verified native entrypoints, composer-aware workflow starter, YAML outline and editor, guarded file saves, stale draft review, and sandbox approval and receipt.",
   );
 } finally {
   await browser?.close();

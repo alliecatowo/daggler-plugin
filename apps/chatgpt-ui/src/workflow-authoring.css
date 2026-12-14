@@ -201,3 +201,28 @@
   padding: 0;
   background: transparent;
 }
+
+[data-composer-dialog-region] .author-dialog {
+  position: fixed;
+  inset: var(--composer-dialog-top) var(--composer-dialog-right)
+    var(--composer-dialog-bottom) var(--composer-dialog-left);
+  margin: auto;
+  max-width: min(
+    780px,
+    calc(100% - var(--composer-dialog-left) - var(--composer-dialog-right))
+  );
+  max-height: calc(
+    100dvh - var(--composer-dialog-top) - var(--composer-dialog-bottom)
+  );
+  container-type: inline-size;
+}
+
+@container (max-width: 560px) {
+  [data-composer-dialog-region] .author-dialog .author-columns {
+    grid-template-columns: 1fr;
+  }
+  [data-composer-dialog-region] .author-dialog .author-source {
+    border-inline-start: 0;
+    border-top: 1px solid var(--color-border-subtle);
+  }
+}

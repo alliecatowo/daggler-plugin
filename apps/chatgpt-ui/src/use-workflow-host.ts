@@ -39,6 +39,7 @@ import {
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
 import { validWorkflowPath } from "./chat-follow-up";
+import { positionDialogClearOfComposer } from "./composer-layout";
 import {
   inspectDocument,
   isRepositorySnapshot,
@@ -390,7 +391,19 @@ export function useWorkflowHost() {
       if (pending) savePendingGitHubRead(undefined);
     }
 
+    let composerRectangles: unknown;
+    const positionDialog = () =>
+      positionDialogClearOfComposer(composerRectangles);
+    window.addEventListener("resize", positionDialog);
+
     const applyHostContext = (context?: McpUiHostContext) => {
+      if (context?.displayMode && context.displayMode !== "fullscreen") {
+        composerRectangles = undefined;
+        positionDialog();
+      } else if (context && "openai/occludingRects" in context) {
+        composerRectangles = context["openai/occludingRects"];
+        positionDialog();
+      }
       const variables = context?.styles?.variables;
       if (variables) {
         applyHostStyleVariables(variables);
@@ -652,6 +665,8 @@ export function useWorkflowHost() {
     });
 
     return () => {
+      window.removeEventListener("resize", positionDialog);
+      positionDialogClearOfComposer(undefined);
       disposed = true;
       stopWatching?.();
       activeHost.current = null;
