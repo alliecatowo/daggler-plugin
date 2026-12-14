@@ -164,7 +164,15 @@ function runResult(run: Run): CallToolResult {
       logs: [...run.logs],
       truncated: run.truncated,
     },
-    _meta: { runHandle: run.handle },
+    _meta: {
+      runHandle: run.handle,
+      source: {
+        path: run.target.path,
+        mode: run.target.mode,
+        revision: run.target.revision,
+        sha256: run.target.sha256,
+      },
+    },
   };
 }
 
@@ -177,6 +185,7 @@ export function registerLocalRunTools(
 ) {
   let approval: Approval | undefined;
   let currentRun: Run | undefined;
+  let previousRun: Run | undefined;
   let preparing = false;
 
   function environment(home: string): NodeJS.ProcessEnv {
@@ -520,6 +529,7 @@ export function registerLocalRunTools(
       };
       const { draftBytes } = approval;
       approval = undefined;
+      previousRun = currentRun;
       currentRun = run;
       void execute(run, draftBytes);
       return runResult(run);
@@ -527,9 +537,12 @@ export function registerLocalRunTools(
   );
 
   function findRun(handle: string) {
-    if (!currentRun || currentRun.handle !== handle)
-      throw new LocalRunError("This local run is no longer available.");
-    return currentRun;
+    const run = [currentRun, previousRun].find((run) => run?.handle === handle);
+    if (!run)
+      throw new LocalRunError(
+        "This result expired. The paired runner keeps the latest two results until its session ends.",
+      );
+    return run;
   }
 
   registerAppTool(
