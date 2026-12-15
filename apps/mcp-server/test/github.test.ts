@@ -709,6 +709,7 @@ test("checks use the commit of the requested attempt, including external provide
             id: 51 + i,
             name: "Preview",
             app: { name: "Preview CI" },
+            started_at: i === 0 ? "2026-04-05T12:13:14Z" : null,
             status: "completed",
             conclusion: "success",
             html_url,
@@ -719,6 +720,8 @@ test("checks use the commit of the requested attempt, including external provide
   const result = await client.getCommitChecks(target);
   assert.equal(result.headSha, sha);
   assert.equal(result.checks[0]?.app, "Preview CI");
+  assert.equal(result.checks[0]?.startedAt, "2026-04-05T12:13:14Z");
+  assert.equal(result.checks[1]?.startedAt, null);
   assert.deepEqual(
     result.checks.map((check) => check.url),
     [checkPage, null, null, null, null],

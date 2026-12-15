@@ -31,7 +31,13 @@ const runTimeFormat = new Intl.DateTimeFormat(undefined, {
   timeZoneName: "short",
 });
 
-function RunTime({ label, value }: { label: string; value: string | null }) {
+export function RunTime({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | null;
+}) {
   if (!value) return null;
   const time = Date.parse(value);
   if (!Number.isFinite(time)) return null;
