@@ -3604,11 +3604,18 @@ try {
       .count(),
     0,
   );
+  const importedYaml = page.getByRole("textbox", { name: "Workflow YAML" });
+  await importedYaml.getByText("Release checks").waitFor();
+  await importedYaml.press("ControlOrMeta+a");
+  await page.keyboard.insertText(
+    example.source.replace("BUILD_LABEL: fixture", "BUILD_LABEL: unsaved"),
+  );
+  await page.getByRole("button", { name: "Diff", exact: true }).click();
   await page
-    .getByRole("textbox", { name: "Workflow YAML" })
-    .fill(
-      example.source.replace("BUILD_LABEL: fixture", "BUILD_LABEL: unsaved"),
-    );
+    .getByLabel("Unified workflow diff")
+    .getByText(/BUILD_LABEL: unsaved/)
+    .waitFor();
+  await page.getByRole("button", { name: "YAML", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles({
     name: "too-large.yml",
     mimeType: "text/yaml",
