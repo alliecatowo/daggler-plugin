@@ -42,8 +42,8 @@ const edit = (commands: WorkflowEditCommand[], yaml = source) =>
   );
 
 test("field registry identifies every atlas control without collisions", () => {
-  assert.equal(workflowFields.length, 97);
-  assert.equal(new Set(workflowFields.map((f) => f.id)).size, 97);
+  assert.equal(workflowFields.length, 99);
+  assert.equal(new Set(workflowFields.map((f) => f.id)).size, 99);
 });
 test("typed fields compose against actual jobs and steps without rewriting unrelated source", () => {
   const r = edit([
@@ -186,6 +186,132 @@ test("a reusable workflow output description requires a value for that output", 
   });
   assert.ok(applied.source.includes("# triggers"));
   assert.ok(!applied.source.replaceAll("\r\n", "").includes("\n"));
+});
+
+test("registry credentials keep the two required keys in a single typed edit", () => {
+  const yaml = source.replace(
+    "    steps:\r\n      - run: npm ci",
+    [
+      "    container: {image: node:24} # container",
+      "    services:",
+      "      registry-db: {image: postgres:17} # service",
+      "    steps:",
+      "      - run: npm ci",
+    ].join("\r\n"),
+  );
+  const pair = {
+    username: "user",
+    password: "$" + "{{ secrets.REGISTRY_TOKEN }}",
+  };
+  for (const { key, prefix, target } of [
+    {
+      key: "container",
+      prefix: "jobs.test.container.credentials",
+      target: { jobId: "build" },
+    },
+    {
+      key: "services",
+      prefix: "jobs.test.services.db.credentials",
+      target: { jobId: "build", binding: "registry-db" },
+    },
+  ]) {
+    const applied = edit([field(prefix, "credentials", pair, target)], yaml);
+    assert.ok(applied.ok, applied.ok ? undefined : applied.message);
+    const parsedJob = parse(applied.source).jobs.build;
+    const image =
+      key === "container"
+        ? parsedJob.container
+        : parsedJob.services["registry-db"];
+    assert.deepEqual(image.credentials, pair);
+    assert.ok(applied.source.includes("# container"));
+    assert.ok(applied.source.includes("# service"));
+    assert.ok(applied.source.includes("# preserve"));
+    assert.ok(!applied.source.replaceAll("\r\n", "").includes("\n"));
+    for (const invalid of [
+      { username: "user" },
+      { password: pair.password },
+      { ...pair, password: "FAKE_LITERAL" },
+      { ...pair, password: "$" + "{{ secrets['TOKEN\"] }}" },
+      { ...pair, other: "extra" },
+    ]) {
+      const result = edit(
+        [field(prefix, "credentials", invalid, target)],
+        yaml,
+      );
+      assert.ok(!result.ok);
+      assert.doesNotMatch(result.message, /FAKE_LITERAL/);
+    }
+    const username = field(
+      prefix + ".username",
+      "expression",
+      pair.username,
+      target,
+    );
+    const password = field(
+      prefix + ".password",
+      "expression",
+      pair.password,
+      target,
+    );
+    for (const part of [username, password]) {
+      const incomplete = edit([part], yaml);
+      assert.ok(!incomplete.ok);
+      assert.match(
+        incomplete.message,
+        /Set both registry credential fields together/,
+      );
+    }
+    for (const batch of [
+      [username, password],
+      [password, username],
+    ]) {
+      const legacy = edit(batch, yaml);
+      assert.ok(legacy.ok, legacy.ok ? undefined : legacy.message);
+    }
+  }
+});
+
+test("matrix exclusions require a base matrix variation in the selected job", () => {
+  const exclude = field(
+    "jobs.test.strategy.matrix.exclude",
+    "objects",
+    [{ node: 22 }],
+    { jobId: "build" },
+  );
+  const includeOnly = field(
+    "jobs.test.strategy.matrix.include",
+    "objects",
+    [{ node: 22 }],
+    { jobId: "build" },
+  );
+  const axis = field("jobs.test.strategy.matrix.node", "typedList", [22, 24], {
+    jobId: "build",
+  });
+  const elsewhere = field(
+    "jobs.test.strategy.matrix.node",
+    "typedList",
+    [22, 24],
+    { jobId: "test" },
+  );
+  for (const commands of [
+    [exclude],
+    [includeOnly, exclude],
+    [elsewhere, exclude],
+  ]) {
+    const rejected = edit(commands);
+    assert.ok(!rejected.ok);
+    assert.match(rejected.message, /Add matrix values for this job/);
+  }
+  const reserved = edit([{ ...axis, binding: "exclude" }]);
+  assert.ok(!reserved.ok);
+  assert.match(reserved.message, /other than include or exclude/);
+  const applied = edit([axis, exclude]);
+  assert.ok(applied.ok, applied.ok ? undefined : applied.message);
+  assert.deepEqual(parse(applied.source).jobs.build.strategy.matrix, {
+    node: [22, 24],
+    exclude: [{ node: 22 }],
+  });
+  assert.ok(applied.source.includes("# preserve"));
 });
 
 test("the shell command field keeps multiline scripts exact in block and flow YAML", () => {

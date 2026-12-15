@@ -83,6 +83,15 @@ export function lookupField(id: string) {
   return registry.get(id);
 }
 
+export function isRegistrySecretReference(value: unknown) {
+  return (
+    typeof value === "string" &&
+    /^\s*\$\{\{\s*secrets(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(['"])[A-Za-z_][A-Za-z0-9_]*\1\])\s*\}\}\s*$/.test(
+      value,
+    )
+  );
+}
+
 export function fieldValueError(
   spec: FieldSpec,
   value: FieldValue,
@@ -134,6 +143,22 @@ export function fieldValueError(
         typeof value === "object" &&
         !Array.isArray(value) &&
         Object.values(value).every((v) => v !== null);
+      break;
+    case "credentials":
+      if (
+        !value ||
+        typeof value !== "object" ||
+        Array.isArray(value) ||
+        Object.keys(value).length !== 2 ||
+        typeof value.username !== "string" ||
+        !value.username.trim() ||
+        typeof value.password !== "string" ||
+        !value.password.trim()
+      )
+        return "Enter a registry username and a password secret reference.";
+      if (!isRegistrySecretReference(value.password))
+        return "Use a named GitHub secret reference for the registry password.";
+      valid = true;
       break;
     case "scalar":
       valid = value !== null && typeof value !== "object";
