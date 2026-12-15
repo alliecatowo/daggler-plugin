@@ -597,7 +597,10 @@ const hostHtml = `<!doctype html>
       else send({id, result: {mode: query.has("inlineOnly") ? "inline" : params.mode}});
     }
     if (method === "ui/message") {
-      if (query.has("rejectMessage")) send({id, result: {isError: true}});
+      const target = params._meta?.["openai/message"]?.target;
+      if (query.has("rejectMessage") ||
+          (query.has("rejectActiveMessage") && target === "active"))
+        send({id, result: {isError: true}});
       else send({id, result: {}});
     }
     if (method === "ui/update-model-context") {
@@ -2056,6 +2059,14 @@ try {
         });
         await copy.waitFor();
         assert.match(await copy.inputValue(), new RegExp(draftId));
+        assert.equal(
+          await chatWorkspace
+            .getByRole("button", {
+              name: "Open editable prompt in new chat",
+            })
+            .count(),
+          Number(composer === "rejectMessage"),
+        );
       }
       const hostCalls = await page.evaluate(() => window.requests);
       assert.equal(
@@ -2083,6 +2094,72 @@ try {
     }
   }
   await page.setViewportSize(priorViewport);
+
+  for (const rejectBoth of [false, true]) {
+    const rejection = rejectBoth ? "rejectMessage" : "rejectActiveMessage";
+    await page.goto(`${url}/?mode=fullscreen&chatDraft=blank&${rejection}`);
+    await chatWorkspace
+      .getByRole("button", { name: "Edit in ChatGPT", exact: true })
+      .click();
+    const openNew = chatWorkspace.getByRole("button", {
+      name: "Open editable prompt in new chat",
+    });
+    await openNew.waitFor();
+    const composerMessages = () =>
+      page.evaluate(() =>
+        window.requests
+          .filter(({ method }) => method === "ui/message")
+          .map(({ params }) => params),
+      );
+    const beforeRetry = await composerMessages();
+    assert.equal(beforeRetry.length, 1);
+    await openNew.click();
+    if (rejectBoth) {
+      const copy = chatWorkspace.getByRole("textbox", {
+        name: "Prompt to copy",
+      });
+      await copy.waitFor();
+      assert.equal(await copy.inputValue(), beforeRetry[0].content[0].text);
+      assert.equal(await openNew.count(), 0);
+    } else {
+      await chatWorkspace
+        .getByText("Editable prompt opened in a new chat.")
+        .waitFor();
+    }
+    const [activeMessage, newMessage] = await composerMessages();
+    assert.deepEqual(activeMessage._meta["openai/message"], {
+      target: "active",
+      send: false,
+    });
+    assert.deepEqual(newMessage._meta["openai/message"], {
+      target: "new",
+      send: false,
+    });
+    assert.deepEqual(newMessage.content, activeMessage.content);
+    assert.match(
+      newMessage.content[0].text,
+      new RegExp(`${draftId} at revision 0`),
+    );
+  }
+
+  await page.goto(
+    `${url}/?mode=fullscreen&chatDraft=template&rejectActiveMessage`,
+  );
+  const askSelectedJob = chatWorkspace.getByRole("button", {
+    name: "Ask about this job",
+  });
+  const copiedSelection = chatWorkspace.getByRole("textbox", {
+    name: "Prompt to copy",
+  });
+  await chatWorkspace.getByRole("group", { name: "Inspect Build job" }).click();
+  await askSelectedJob.click();
+  await copiedSelection.waitFor();
+  assert.match(await copiedSelection.inputValue(), /Selected job ID: build/);
+  await chatWorkspace.getByRole("group", { name: "Inspect Test job" }).click();
+  await copiedSelection.waitFor({ state: "hidden" });
+  await askSelectedJob.click();
+  await copiedSelection.waitFor();
+  assert.match(await copiedSelection.inputValue(), /Selected job ID: test/);
 
   await page.goto(`${url}/?mode=fullscreen&chatDraft=blank&selectionContext`);
   await chatWorkspace

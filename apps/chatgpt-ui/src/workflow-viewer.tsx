@@ -24,6 +24,7 @@ import {
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AskChatGPTAction,
+  type AskChatGPT,
   contextualPrompt,
   draftChatContext,
   failureRepairTarget,
@@ -109,7 +110,7 @@ type DocumentViewProps = {
   onDraftStepDirty: (dirty: boolean) => void;
   newerDraftStepRevision?: number;
   onExport?: () => Promise<string>;
-  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
+  onAsk?: AskChatGPT;
   onReview: (
     decision: DraftDecision,
   ) => Promise<{ message: string; stale?: boolean }>;
