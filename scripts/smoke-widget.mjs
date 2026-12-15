@@ -363,9 +363,10 @@ const hostHtml = `<!doctype html>
   const notify = (method, params) => send({method, params});
   const query = new URLSearchParams(location.search);
   if (query.has("scaledComposer")) {
+    const starterPane = query.get("scaledComposer") === "starter";
     Object.assign(frame.style, {
-      width: "836px",
-      height: "1334px",
+      width: starterPane ? "776px" : "836px",
+      height: starterPane ? "1336px" : "1334px",
       transform: "scale(0.5)",
       transformOrigin: "top left",
     });
@@ -3114,6 +3115,49 @@ try {
     await builder.getByRole("button", { name: "Review workflow" }).click();
     await app.getByRole("heading", { name: "narrow-recovery.yml" }).waitFor();
   }
+
+  // The left starter pane can receive an occlusion extending past its right edge.
+  await page.setViewportSize({ width: 404, height: 684 });
+  await page.goto(url + "/?mode=fullscreen&scaledComposer=starter");
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  await builder.getByLabel("Workflow filename").fill("starter-left-pane.yml");
+  const leftPane = await page
+    .locator('iframe[title="Daggler widget"]')
+    .boundingBox();
+  assert.equal(leftPane.width, 388);
+  const leftPaneCover = { x: 117, y: 54, width: 572, height: 596 };
+  const compactCover = { ...leftPaneCover, y: 458, height: 192 };
+  await page.evaluate(
+    (rect) => window.setComposerRectangle(rect),
+    compactCover,
+  );
+  await app.locator("html[data-composer-dialog-region]").waitFor();
+  const compactDialog = await builder.boundingBox();
+  assert.ok(
+    compactDialog.y + compactDialog.height <= leftPane.y + compactCover.y,
+  );
+  await page.evaluate(
+    (rect) => window.setComposerRectangle(rect),
+    leftPaneCover,
+  );
+  const leftPaneHint = builder.getByText("Minimize chat to keep editing.", {
+    exact: true,
+  });
+  await leftPaneHint.waitFor({ timeout: 3500 });
+  const leftPaneHintBounds = await leftPaneHint.boundingBox();
+  assert.ok(
+    leftPaneHintBounds.y + leftPaneHintBounds.height <=
+      leftPane.y + leftPaneCover.y,
+  );
+  await page.evaluate(() => window.setComposerRectangle(null));
+  await leftPaneHint.waitFor({ state: "hidden" });
+  assert.equal(
+    await builder.getByLabel("Workflow filename").inputValue(),
+    "starter-left-pane.yml",
+  );
+  await builder.getByRole("button", { name: "Review workflow" }).click();
+  await app.getByRole("heading", { name: "starter-left-pane.yml" }).waitFor();
+
   await page.setViewportSize(builderViewport);
 
   await page.goto(url + "/?mode=fullscreen&remoteLint");
