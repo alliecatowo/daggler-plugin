@@ -3012,6 +3012,11 @@ try {
     );
     await page.evaluate((rect) => window.setComposerRectangle(rect), covered);
     await app.locator("html[data-composer-dialog-region]").waitFor();
+    assert.equal(
+      await app.locator(".viewer-toolbar .composer-space-hint").isVisible(),
+      false,
+      "An editor with a clear region does not need a minimize hint.",
+    );
     const repositioned = await addJob.boundingBox();
     assert.ok(
       repositioned.x + repositioned.width <= frame.x + covered.x ||

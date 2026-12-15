@@ -21,8 +21,31 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const root = document.documentElement;
   const width = root.clientWidth;
   const height = root.clientHeight;
-  const parsed = rectangle.array().safeParse(rectangles);
-  const occupied = (parsed.data ?? [])
+  const reported = rectangle.array().safeParse(rectangles).data ?? [];
+  // Work can report an expanded composer in pane pixels while its iframe
+  // uses a doubled CSS viewport. When both interpretations fit, leave room
+  // for both and offer recovery only if neither shares a usable region.
+  const expandedComposer = reported.some((rect) => rect.height >= height / 3);
+  const fitsHalfViewport = reported.every(({ x, y, width: w, height: h }) => {
+    const right = x + w;
+    const bottom = y + h;
+    return (
+      right > 0 && bottom > 0 && right <= width / 2 && bottom <= height / 2
+    );
+  });
+  const bounds =
+    expandedComposer && fitsHalfViewport
+      ? [
+          ...reported,
+          ...reported.map(({ x, y, width, height }) => ({
+            x: x * 2,
+            y: y * 2,
+            width: width * 2,
+            height: height * 2,
+          })),
+        ]
+      : reported;
+  const occupied = bounds
     .map(({ x, y, width: w, height: h }) => ({
       left: Math.max(0, x),
       right: Math.min(width, x + w),
@@ -49,31 +72,34 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const area = candidates
     .filter(({ width, height }) => width >= 300 && height >= 220)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
-  // A host can scale the iframe while reporting rectangles in the displayed
-  // pane's pixels. Keep the recovery hint available independently of the
-  // workspace's preferred editor position.
-  const hint = candidates
-    .filter(
-      ({ width, height }) =>
-        (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
-    )
-    .sort((a, b) => b.width - a.width)[0];
+  // When the host leaves no room for the editor, keep its recovery hint
+  // in a clear edge strip without moving or resetting the active form.
+  const hint = area
+    ? undefined
+    : candidates
+        .filter(
+          ({ width, height }) =>
+            (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
+        )
+        .sort((a, b) => b.width - a.width)[0];
   root.toggleAttribute("data-composer-dialog-region", Boolean(area));
   root.toggleAttribute("data-composer-space-hint", Boolean(hint));
-  for (const [name, region] of [
-    ["dialog", area],
-    ["hint", hint],
-  ] as const) {
-    const insets = region && [
-      region.y,
-      width - region.x - region.width,
-      height - region.y - region.height,
-      region.x,
-    ];
-    directions.forEach((side, index) => {
-      const property = "--composer-" + name + "-" + side;
-      if (insets) root.style.setProperty(property, insets[index] + 8 + "px");
-      else root.style.removeProperty(property);
-    });
+  const region = area ?? hint;
+  if (!region) {
+    for (const side of directions)
+      root.style.removeProperty("--composer-dialog-" + side);
+    return;
   }
+  const insets = [
+    region.y,
+    width - region.x - region.width,
+    height - region.y - region.height,
+    region.x,
+  ];
+  directions.forEach((side, index) => {
+    root.style.setProperty(
+      "--composer-dialog-" + side,
+      insets[index] + 8 + "px",
+    );
+  });
 }
