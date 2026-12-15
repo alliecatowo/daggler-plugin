@@ -54,6 +54,7 @@ import { NewWorkflow, AddStepBlock } from "./workflow-authoring";
 import { LintStatus, WorkflowSimulation } from "./workflow-checks";
 import { WorkflowYamlWorkspace } from "./workflow-yaml-workspace";
 import { WorkflowFields } from "./workflow-fields";
+import { ComposerSpaceHint } from "./composer-layout";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
 import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
 import {
@@ -536,6 +537,7 @@ function WorkflowContent({
         className="viewer-toolbar"
         data-blank-layout={blankDraft || undefined}
       >
+        {blankDraft && view === "graph" && <ComposerSpaceHint />}
         <div className="workspace-view-controls">
           <div className="view-switch" role="group" aria-label="Workflow view">
             <Button

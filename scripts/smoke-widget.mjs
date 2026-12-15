@@ -2932,6 +2932,64 @@ try {
     await addJob.click();
     await form.getByRole("textbox", { name: "Job ID" }).waitFor();
   }
+  // The native 860px Work layout can leave only a 418px private pane.
+  await page.setViewportSize({ width: 418, height: 667 });
+  await page.goto(url + "/?mode=fullscreen&chatDraft=blank");
+  const narrowToolbar = app.getByRole("group", { name: "Workflow actions" });
+  await narrowToolbar
+    .getByRole("button", { name: "Add job", exact: true })
+    .click();
+  const narrowInspector = app.getByRole("complementary", {
+    name: "Job details",
+  });
+  const pendingJobId = narrowInspector.getByRole("textbox", { name: "Job ID" });
+  await pendingJobId.fill("narrow-recovery-job");
+  const narrowFrameBounds = await page
+    .locator('iframe[title="Daggler widget"]')
+    .boundingBox();
+  const narrowCover = { x: -272, y: 53, width: 572, height: 596 };
+  const narrowHint = app.locator(".viewer-toolbar .composer-space-hint span");
+  await page.evaluate((rect) => window.setComposerRectangle(rect), narrowCover);
+  await narrowHint.waitFor();
+  assert.equal(await narrowHint.innerText(), "Minimize chat to keep editing.");
+  const hintBounds = await narrowHint.boundingBox();
+  assert.ok(
+    hintBounds.y + hintBounds.height <= narrowFrameBounds.y + narrowCover.y,
+    JSON.stringify({
+      hintBounds,
+      narrowFrameBounds,
+      narrowCover,
+      root: await app.locator("html").getAttribute("style"),
+    }),
+  );
+  assert.equal(await pendingJobId.inputValue(), "narrow-recovery-job");
+  await page.evaluate(() => window.setComposerRectangle(null));
+  await narrowHint.waitFor({ state: "hidden" });
+  assert.equal(await pendingJobId.inputValue(), "narrow-recovery-job");
+  await narrowInspector
+    .getByRole("button", { name: "Cancel", exact: true })
+    .click();
+
+  await app.getByRole("button", { name: "New workflow", exact: true }).click();
+  await builder.getByLabel("Workflow filename").fill("narrow-recovery.yml");
+  await page.evaluate((rect) => window.setComposerRectangle(rect), narrowCover);
+  const builderHint = builder.getByText("Minimize chat to keep editing.", {
+    exact: true,
+  });
+  await builderHint.waitFor();
+  const builderHintBounds = await builderHint.boundingBox();
+  assert.ok(
+    builderHintBounds.y + builderHintBounds.height <=
+      narrowFrameBounds.y + narrowCover.y,
+  );
+  assert.equal(
+    await builder.getByLabel("Workflow filename").inputValue(),
+    "narrow-recovery.yml",
+  );
+  await page.evaluate(() => window.setComposerRectangle(null));
+  await builderHint.waitFor({ state: "hidden" });
+  await builder.getByRole("button", { name: "Review workflow" }).click();
+  await app.getByRole("heading", { name: "narrow-recovery.yml" }).waitFor();
   await page.setViewportSize(builderViewport);
 
   await page.goto(url + "/?mode=fullscreen&remoteLint");

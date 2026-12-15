@@ -18,6 +18,7 @@ import {
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { checkout, nodeCheckSteps } from "@daggler/workflow";
 import "./workflow-authoring.css";
+import { ComposerSpaceHint } from "./composer-layout";
 import { WorkflowSource } from "./workflow-source";
 
 const starters = [
@@ -121,6 +122,7 @@ export function NewWorkflow({
         aria-labelledby={title}
         onClose={() => setOpen(false)}
       >
+        <ComposerSpaceHint />
         {open && (
           <WorkflowForm
             title={title}

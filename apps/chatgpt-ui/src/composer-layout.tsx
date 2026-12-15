@@ -9,6 +9,14 @@ const rectangle = z.object({
 
 const directions = ["top", "right", "bottom", "left"] as const;
 
+export function ComposerSpaceHint() {
+  return (
+    <div className="composer-space-hint" role="status">
+      <span>Minimize chat to keep editing.</span>
+    </div>
+  );
+}
+
 export function positionDialogClearOfComposer(rectangles: unknown) {
   const root = document.documentElement;
   const width = root.clientWidth;
@@ -41,17 +49,29 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const area = candidates
     .filter(({ width, height }) => width >= 300 && height >= 220)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  // When the host leaves no room for the editor, keep its recovery hint
+  // in a clear edge strip without moving or resetting the active form.
+  const hint = area
+    ? undefined
+    : candidates
+        .filter(
+          ({ width, height }) =>
+            (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
+        )
+        .sort((a, b) => b.width - a.width)[0];
   root.toggleAttribute("data-composer-dialog-region", Boolean(area));
-  if (!area) {
+  root.toggleAttribute("data-composer-space-hint", Boolean(hint));
+  const region = area ?? hint;
+  if (!region) {
     for (const side of directions)
       root.style.removeProperty("--composer-dialog-" + side);
     return;
   }
   const insets = [
-    area.y,
-    width - area.x - area.width,
-    height - area.y - area.height,
-    area.x,
+    region.y,
+    width - region.x - region.width,
+    height - region.y - region.height,
+    region.x,
   ];
   directions.forEach((side, index) => {
     root.style.setProperty(

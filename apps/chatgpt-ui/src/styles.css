@@ -1510,3 +1510,34 @@ body {
   margin-inline: max(0px, calc(var(--composer-dialog-left) - 8px))
     max(0px, calc(var(--composer-dialog-right) - 8px));
 }
+
+.composer-space-hint {
+  display: none;
+}
+
+[data-composer-space-hint] .composer-space-hint {
+  position: fixed;
+  inset: var(--composer-dialog-top) var(--composer-dialog-right)
+    var(--composer-dialog-bottom) var(--composer-dialog-left);
+  z-index: 40;
+  display: grid;
+  place-items: start center;
+  pointer-events: none;
+}
+
+.composer-space-hint > span {
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+[data-composer-space-hint]:has(.author-dialog[open])
+  .viewer-toolbar
+  .composer-space-hint {
+  display: none;
+}
