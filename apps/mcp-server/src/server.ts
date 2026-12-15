@@ -83,9 +83,9 @@ export function createMcpServer({
 
   // Hosts cache widget content by URI. Give new hosted artifacts a release
   // identity while keeping the old resource addresses available to prior chats.
-  const versioned = !local && versionHostedWidgets;
-  const widgetUri = (uri: string) =>
-    versioned ? uri.replace(/\.html$/, "-v2.html") : uri;
+  const widgetVersion = !local && versionHostedWidgets ? 3 : 1;
+  const widgetUri = (uri: string, version = widgetVersion) =>
+    version > 1 ? uri.replace(/\.html$/, `-v${version}.html`) : uri;
   const workflowResourceUri = widgetUri(WORKFLOW_RESOURCE_URI);
   const draftWorkspaceResourceUri = widgetUri(DRAFT_WORKSPACE_RESOURCE_URI);
 
@@ -157,26 +157,27 @@ export function createMcpServer({
       },
     );
   }
-  registerWorkflowView("daggler-workflow", workflowResourceUri, "inline");
-  if (versioned)
-    registerWorkflowView(
-      "daggler-workflow-legacy",
-      WORKFLOW_RESOURCE_URI,
-      "inline",
-    );
-  if (auth && drafts) {
-    registerWorkflowView(
+  function registerWidgetVersions(
+    name: string,
+    uri: string,
+    mode: "inline" | "fullscreen",
+  ) {
+    for (let version = widgetVersion; version >= 1; version--) {
+      registerWorkflowView(
+        version === widgetVersion ? name : `${name}-legacy-${version}`,
+        widgetUri(uri, version),
+        mode,
+      );
+    }
+  }
+
+  registerWidgetVersions("daggler-workflow", WORKFLOW_RESOURCE_URI, "inline");
+  if (auth && drafts)
+    registerWidgetVersions(
       "daggler-private-draft",
-      draftWorkspaceResourceUri,
+      DRAFT_WORKSPACE_RESOURCE_URI,
       "fullscreen",
     );
-    if (versioned)
-      registerWorkflowView(
-        "daggler-private-draft-legacy",
-        DRAFT_WORKSPACE_RESOURCE_URI,
-        "fullscreen",
-      );
-  }
 
   const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
   const openWorkspace = async () => ({

@@ -532,7 +532,10 @@ function WorkflowContent({
 
   return (
     <>
-      <div className="viewer-toolbar">
+      <div
+        className="viewer-toolbar"
+        data-blank-layout={blankDraft || undefined}
+      >
         <div className="workspace-view-controls">
           <div className="view-switch" role="group" aria-label="Workflow view">
             <Button
@@ -1023,7 +1026,11 @@ function WorkflowContent({
         </section>
       )}
 
-      <div hidden={view !== "graph"} className="graph-workspace">
+      <div
+        hidden={view !== "graph"}
+        className="graph-workspace"
+        data-blank-layout={blankDraft || undefined}
+      >
         {(jobs.length > 0 || (blankDraft && addingJob)) && (
           <>
             <WorkflowGraph
