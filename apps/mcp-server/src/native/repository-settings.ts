@@ -37,7 +37,7 @@ const presentation = {
       type: "string",
       title: "Default repository",
       description:
-        "Open this GitHub repository when browsing Daggler. Enter owner/repository, or leave it blank to show all connected repositories.",
+        "Open this GitHub repository when browsing Daggler. Enter owner/repository, or leave it blank to browse connected repositories.",
       maxLength: 140,
     },
   },

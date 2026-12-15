@@ -129,10 +129,63 @@ export function GitHubViewer({
   if (view.kind === "github-repositories") {
     return (
       <section className="ci-view" aria-label="Connected repositories">
+        {canChangeScope && (
+          <form
+            className="repository-search"
+            role="search"
+            aria-label="Connected repositories"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const value = new FormData(event.currentTarget).get("query");
+              const query = typeof value === "string" ? value.trim() : "";
+              if (!query && !view.query) return;
+              void openTool("list_repositories", query ? { query } : {}, {
+                retainPrevious: !view.query,
+              });
+            }}
+          >
+            <label>
+              Search repositories
+              <input
+                name="query"
+                type="search"
+                placeholder="Owner or repository"
+                defaultValue={view.query}
+                maxLength={160}
+              />
+            </label>
+            <Button type="submit" color="secondary" variant="outline" size="sm">
+              Search
+            </Button>
+            {view.query && (
+              <Button
+                type="button"
+                color="secondary"
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  void openTool(
+                    "list_repositories",
+                    {},
+                    { retainPrevious: false },
+                  )
+                }
+              >
+                Clear search
+              </Button>
+            )}
+          </form>
+        )}
         {view.repositories.length > 0 && view.defaultRepositoryUnavailable && (
           <p role="status" className="text-sm text-secondary">
             Couldn’t open your default repository. Choose a connected
             repository.
+          </p>
+        )}
+        {view.repositories.length > 0 && view.query && (
+          <p role="status" className="text-sm text-secondary">
+            Showing {view.repositories.length} matching{" "}
+            {view.repositories.length === 1 ? "repository" : "repositories"}
           </p>
         )}
         {view.repositories.length > 0 ? (
@@ -166,6 +219,10 @@ export function GitHubViewer({
               ),
             )}
           </ul>
+        ) : view.query ? (
+          <p role="status">
+            No connected repositories match that search. Try owner/repository.
+          </p>
         ) : (
           <div>
             <p>

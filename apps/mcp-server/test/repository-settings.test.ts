@@ -26,6 +26,7 @@ test("native repository settings stay within the linked connection and installed
   let identity: AuthInfo | undefined;
   let repositoryId: number | null = 72;
   let githubCalls = 0;
+  let pagedDiscovery = false;
   const calls: string[] = [];
   const fetchGitHub: typeof fetch = async (input, options) => {
     githubCalls++;
@@ -47,6 +48,34 @@ test("native repository settings stay within the linked connection and installed
           },
         ],
       });
+    } else if (
+      url.pathname === "/user/installations/7/repositories" &&
+      pagedDiscovery
+    ) {
+      const fixture = (id: number, name: string) => ({
+        id,
+        owner: { login: "Acme" },
+        name,
+        private: true,
+        default_branch: "main",
+      });
+      const page = Number(url.searchParams.get("page") ?? 1);
+      const next = new URL(url);
+      next.searchParams.set("page", "2");
+      response = Response.json(
+        {
+          total_count: 21,
+          repositories:
+            page === 1
+              ? Array.from({ length: 20 }, (_, index) =>
+                  fixture(index + 200, "fixture-" + index),
+                )
+              : [fixture(900, "archived-fixture")],
+        },
+        page === 1
+          ? { headers: { Link: `<${next.href}>; rel="next"` } }
+          : undefined,
+      );
     } else if (url.pathname === "/user/installations/7/repositories") {
       response = Response.json({
         total_count: repositoryId === null ? 0 : 1,
@@ -230,4 +259,52 @@ test("native repository settings stay within the linked connection and installed
   assert.equal(store.setRepositoryPreference(firstConnection, null), false);
   store.set("connection", firstConnection, account, now() + 300);
   assert.equal(store.getRepositoryPreference(firstConnection), undefined);
+
+  await update("Acme/pipeline");
+  pagedDiscovery = true;
+  const search = (query: string) =>
+    client.callTool({
+      name: "list_repositories",
+      arguments: { query, includeDefault: true },
+    });
+  const firstPage = await picker();
+  const initialIds = (
+    firstPage.structuredContent?.repositories as { id: number }[]
+  ).map(({ id }) => id);
+  assert.equal(initialIds.length, 20);
+  assert.ok(!initialIds.includes(900));
+
+  for (const query of ["  Archived-Fixture  ", "ACME/ARCHIVED-FIXTURE"]) {
+    const result = await search(query);
+    assert.equal(result.isError, undefined);
+    assert.equal(result.structuredContent?.query, query.trim());
+    assert.equal(result.structuredContent?.defaultRepository, undefined);
+    assert.equal(
+      result.structuredContent?.defaultRepositoryUnavailable,
+      undefined,
+    );
+    assert.deepEqual(result.structuredContent?.repositories, [
+      {
+        owner: "Acme",
+        name: "archived-fixture",
+        id: 900,
+        private: true,
+        defaultBranch: "main",
+        url: "https://github.com/Acme/archived-fixture",
+      },
+    ]);
+  }
+
+  const unrelatedSearch = await search("Other/archived-fixture");
+  assert.deepEqual(unrelatedSearch.structuredContent?.repositories, []);
+  assert.match(
+    unrelatedSearch.content?.[0]?.type === "text"
+      ? unrelatedSearch.content[0].text
+      : "",
+    /No connected repositories match/,
+  );
+  const beforeDenied = githubCalls;
+  identity = undefined;
+  assert.equal((await search("Acme/archived-fixture")).isError, true);
+  assert.equal(githubCalls, beforeDenied);
 });

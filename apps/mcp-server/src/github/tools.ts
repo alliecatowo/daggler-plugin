@@ -157,7 +157,7 @@ export function registerGitHubTools(
     {
       title: "List connected repositories",
       description:
-        "Find GitHub repositories that are accessible to your user account and the Daggler GitHub App installation.",
+        "List or search repositories that are accessible to your GitHub account and the Daggler GitHub App installation. Use an owner/name query to search that owner's installation.",
       inputSchema: repositoryListInputSchema.extend({
         limit: repositoryListInputSchema.shape.limit.default(20),
       }),
@@ -165,27 +165,34 @@ export function registerGitHubTools(
       annotations: readOnly,
       _meta: cardMetadata,
     },
-    ({ limit, includeDefault }, { authInfo }) =>
+    ({ limit, includeDefault, query }, { authInfo }) =>
       withGitHub(authInfo, async (github) => {
-        const repositories = await github.listRepositories(limit);
-        const defaultRepository = includeDefault
-          ? await options
-              .defaultRepository?.(authInfo, github)
-              .catch(() => undefined)
-          : undefined;
-        return message(
-          repositories.length
-            ? `Found ${repositories.length} accessible GitHub repositories.`
-            : "No accessible repositories. Install the GitHub App for a repository you can access.",
-          {
-            kind: "github-repositories",
-            repositories,
-            defaultRepository: defaultRepository ?? undefined,
-            ...(defaultRepository === null && {
-              defaultRepositoryUnavailable: true,
-            }),
-          },
+        const search = query?.toLowerCase();
+        const owner = search?.match(/^([^/\s]+)\/[^/\s]+$/)?.[1];
+        const repositories = await github.listRepositories(
+          limit,
+          search ? { query: search, owner } : undefined,
         );
+        const defaultRepository =
+          includeDefault && !query
+            ? await options
+                .defaultRepository?.(authInfo, github)
+                .catch(() => undefined)
+            : undefined;
+        let summary = `Found ${repositories.length} accessible GitHub repositories.`;
+        if (!repositories.length)
+          summary = query
+            ? "No connected repositories match that search."
+            : "No accessible repositories. Install the GitHub App for a repository you can access.";
+        return message(summary, {
+          kind: "github-repositories",
+          repositories,
+          query,
+          defaultRepository: defaultRepository ?? undefined,
+          ...(defaultRepository === null && {
+            defaultRepositoryUnavailable: true,
+          }),
+        });
       }),
   );
 
