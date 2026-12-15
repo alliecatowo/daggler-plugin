@@ -77,6 +77,27 @@ const templateDraft = {
     creationOperationId: "2d703f26-2f28-43b2-af6a-0d9ac0454ae9",
   },
 };
+const expressionDraft = {
+  ...draftResults[1],
+  _meta: {
+    source: `name: Expression selection
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare inputs
+        id: prepare
+        run: echo prepared
+      - name: Verify inputs
+        if: steps.legacy.outcome == 'success'
+        run: echo verified
+`,
+    diff: "",
+  },
+};
 const addJobCommand = {
   type: "job.add",
   jobId: "pending_job",
@@ -382,7 +403,8 @@ const hostHtml = `<!doctype html>
   const templateDraft = ${JSON.stringify(templateDraft)};
   let currentDraft = openScalarDraft ? ${JSON.stringify(scalarDraftInitial)} :
     chatDraft === "blank" ? blankDraft :
-    chatDraft === "template" ? templateDraft : draftResults[0];
+    chatDraft === "template" ? templateDraft :
+    chatDraft === "expression" ? ${JSON.stringify(expressionDraft)} : draftResults[0];
   window.applyChatDraftEdit = () => { currentDraft = draftResults[2]; };
   window.deliverChatResult = (result) => notify("ui/notifications/tool-result", result);
   window.setChatDraft = (draft) => { currentDraft = draft; };
@@ -522,7 +544,8 @@ const hostHtml = `<!doctype html>
         else confirmSave();
       }
     }
-    if (method === "tools/call" && openDraft) {
+    if (method === "tools/call" && openDraft &&
+        ["get_workflow_draft", "apply_workflow_edit", "review_workflow_draft"].includes(params.name)) {
       const args = params.arguments;
       if (args.draftId !== currentDraft.structuredContent.draftId) return;
       if (params.name === "get_workflow_draft") send({id, result: currentDraft});
@@ -641,6 +664,9 @@ const hostHtml = `<!doctype html>
       const diagnostics = source.includes("concurrncy") ? [{
         code: "actionlint/syntax-check", severity: "error", line: 12, column: 3,
         message: 'unexpected key "concurrncy" near fixture-private-source'
+      }] : source.includes("steps.legacy.outcome") ? [{
+        code: "actionlint/expression", severity: "error", line: 13, column: 13,
+        message: 'property "legacy" is not defined'
       }] : [];
       send({id, result: {content: [], structuredContent: {revision, version: "1.7.12", diagnostics}}});
     }
@@ -1866,6 +1892,61 @@ try {
     newChatDiagnostic.content[0].text,
     /actionlint\/syntax-check at line 12, column 3/,
   );
+
+  await page.goto(
+    `${url}/?mode=fullscreen&chatDraft=expression&remoteLint&selectionContext&rejectActiveMessage`,
+  );
+  await lint.press("Enter");
+  await app.getByRole("button", { name: "Run actionlint" }).click();
+  await app.getByText("Checked revision 1 · 1 finding").waitFor();
+  await app
+    .getByRole("button", { name: "Go to first actionlint issue" })
+    .click();
+  await page.waitForFunction(() =>
+    window.contextAttachment[0]?._meta["openai/title"]?.endsWith("L13:13"),
+  );
+  let [expressionSelection] = await readSelection();
+  assert.match(
+    expressionSelection.text,
+    /actionlint\/expression at line 13, column 13/,
+    "The selected hosted error shares an anchor with a built-in warning.",
+  );
+
+  for (const code of ["EXPR_UNKNOWN_STEP", "actionlint/expression"]) {
+    await lint.press("Enter");
+    const expressionTray = app.locator('details[aria-label="Diagnostics"]');
+    if ((await expressionTray.getAttribute("open")) === null) {
+      await expressionTray.locator("summary").click();
+    }
+    await expressionTray
+      .getByRole("button", { name: new RegExp(code) })
+      .click();
+    await page.waitForFunction(
+      (selectedCode) =>
+        window.contextAttachment[0]?.text.includes(selectedCode),
+      code,
+    );
+    [expressionSelection] = await readSelection();
+    assert.match(
+      expressionSelection.text,
+      new RegExp(`${draftId} at revision 1`),
+    );
+    assert.match(expressionSelection.text, /at line 13, column 13/);
+  }
+  await askDiagnostic.click();
+  await recoverDiagnostic.click();
+  await app.getByText("Editable prompt opened in a new chat.").waitFor();
+  const [activeExpression, newChatExpression] = await diagnosticRequests();
+  assert.deepEqual(newChatExpression.content, activeExpression.content);
+  assert.deepEqual(newChatExpression._meta["openai/message"], {
+    target: "new",
+    send: false,
+  });
+  assert.match(
+    newChatExpression.content[0].text,
+    /actionlint\/expression at line 13, column 13/,
+  );
+  assert.doesNotMatch(newChatExpression.content[0].text, /EXPR_UNKNOWN_STEP/);
 
   // Lint the open host file's unsaved buffer. A quick fix is a single undoable
   // editor change and enters the same revision-guarded save path as typing.

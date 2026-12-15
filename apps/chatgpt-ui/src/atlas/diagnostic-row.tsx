@@ -1,15 +1,14 @@
 import type { WorkflowDiagnostic } from "@daggler/workflow";
 import type { ReactNode } from "react";
-import type { SourceAnchor } from "../workflow-source-anchor";
 import "./atlas.css";
 
 export function DiagnosticRow({
   diagnostic,
-  onSourceLine,
+  onSelectDiagnostic,
   children,
 }: {
   diagnostic: WorkflowDiagnostic;
-  onSourceLine: (anchor: SourceAnchor) => void;
+  onSelectDiagnostic: (diagnostic: WorkflowDiagnostic) => void;
   children?: ReactNode;
 }) {
   const { line, column, severity, message, code } = diagnostic;
@@ -28,7 +27,7 @@ export function DiagnosticRow({
         <button
           type="button"
           className="diagnostic-row-source"
-          onClick={() => onSourceLine({ line, column })}
+          onClick={() => onSelectDiagnostic(diagnostic)}
         >
           {copy}
           <span className="diagnostic-source-link">

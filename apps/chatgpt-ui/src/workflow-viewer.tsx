@@ -6,6 +6,7 @@ import {
   readWorkflowStep,
   valueAtPath,
   workflowSelectedJobSourceRanges,
+  type WorkflowDiagnostic,
   type WorkflowEditCommand,
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
@@ -179,9 +180,11 @@ function WorkflowContent({
   const [sourceTarget, setSourceTarget] = useState<{
     revision: number;
     anchor: SourceAnchor;
+    diagnostic?: WorkflowDiagnostic;
   }>();
-  const anchor =
-    sourceTarget?.revision === document.revision ? sourceTarget.anchor : null;
+  const currentSourceTarget =
+    sourceTarget?.revision === document.revision ? sourceTarget : undefined;
+  const anchor = currentSourceTarget?.anchor ?? null;
   const yamlActions = useRef<YamlEditorActions>(null);
   const [yamlSelection, setYamlSelection] = useState<YamlTextSelection | null>(
     null,
@@ -241,10 +244,14 @@ function WorkflowContent({
         : undefined,
     [document.source, selectedJobId, view],
   );
-  function openSourceAt(anchor: SourceAnchor) {
+  function openSourceAt(anchor: SourceAnchor, diagnostic?: WorkflowDiagnostic) {
     setLintOpen(false);
-    setSourceTarget({ revision: document.revision, anchor });
+    setSourceTarget({ revision: document.revision, anchor, diagnostic });
     setView("source");
+  }
+  function openDiagnostic(diagnostic: WorkflowDiagnostic) {
+    const { line, column } = diagnostic;
+    if (line !== undefined) openSourceAt({ line, column }, diagnostic);
   }
   const showActionSteps =
     view === "graph" && selectedJob?.steps.some(({ kind }) => kind === "uses");
@@ -320,7 +327,11 @@ function WorkflowContent({
       : null;
   const diagnosticContext =
     view === "source" || lintOpen
-      ? workflowDiagnosticContext(diagnosed, anchor)
+      ? workflowDiagnosticContext(
+          diagnosed,
+          anchor,
+          currentSourceTarget?.diagnostic,
+        )
       : undefined;
   const highlighted =
     view === "source" && yamlSelection
@@ -505,15 +516,12 @@ function WorkflowContent({
     ({ line }) => line !== undefined,
   );
   const actionlintCount = lint.report?.result?.diagnostics.length;
-  const actionlintAnchor = firstActionlintIssue?.line
-    ? { line: firstActionlintIssue.line, column: firstActionlintIssue.column }
-    : undefined;
   const diagnosticPanel = diagnostics.length > 0 && (
     <WorkflowDiagnostics
       document={diagnosed}
       reveal
       lintPending={lint.pending}
-      onSourceLine={openSourceAt}
+      onSelectDiagnostic={openDiagnostic}
       apply={async (repair) => {
         if (snapshot) return;
         if (document.revision !== repair.revision) {
@@ -630,12 +638,12 @@ function WorkflowContent({
                     Run actionlint
                   </Button>
                 )}
-                {actionlintAnchor && (
+                {firstActionlintIssue && (
                   <Button
                     size="sm"
                     color="secondary"
                     variant="outline"
-                    onClick={() => openSourceAt(actionlintAnchor)}
+                    onClick={() => openDiagnostic(firstActionlintIssue)}
                   >
                     Go to first actionlint issue
                   </Button>

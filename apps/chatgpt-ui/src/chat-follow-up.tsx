@@ -3,6 +3,7 @@ import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Chat, Sparkles } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
 import { useRef, useState } from "react";
+import type { WorkflowDiagnostic } from "@daggler/workflow";
 import type { WorkflowDocument } from "./workflow-document";
 import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
@@ -146,6 +147,7 @@ export function workflowContextLabel(
 export function workflowDiagnosticContext(
   document: WorkflowDocument,
   anchor?: SourceAnchor | null,
+  explicitFinding?: WorkflowDiagnostic,
 ) {
   const draft = draftChatContext(document);
   const location = localContextPath(document) ?? localContextFilename(document);
@@ -156,10 +158,17 @@ export function workflowDiagnosticContext(
   const selected =
     anchor &&
     diagnostics.find(
-      ({ line, column }) => anchor.line === line && anchor.column === column,
+      ({ line, column, code, severity, message }) =>
+        anchor.line === line &&
+        anchor.column === column &&
+        (!explicitFinding ||
+          (explicitFinding.code === code &&
+            explicitFinding.severity === severity &&
+            explicitFinding.message === message)),
     );
-  // Returning to a draft without a selected finding restores the whole draft.
-  if (draft && !selected) return;
+  // An explicitly chosen finding can disappear when the source or lint changes.
+  // Sharing another finding from the same position would misstate the selection.
+  if ((draft || explicitFinding) && !selected) return;
   const diagnostic =
     selected ??
     diagnostics.find(({ severity }) => severity === "error") ??
