@@ -197,7 +197,7 @@ function triggerDecision(
 
 function jobCondition(
   value: unknown,
-): "default" | "always" | "false" | "unknown" {
+): "default" | "always" | "false" | "implicit-success" | "unknown" {
   if (value === undefined || value === true) return "default";
   if (value === false) return "false";
   if (typeof value !== "string") return "unknown";
@@ -205,9 +205,17 @@ function jobCondition(
     .trim()
     .replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/, "$1")
     .trim();
-  if (expr === "always()") return "always";
-  if (expr === "true" || expr === "success()") return "default";
-  return expr === "false" ? "false" : "unknown";
+  if (/^always\s*\(\s*\)$/i.test(expr)) return "always";
+  if (expr === "true" || /^success\s*\(\s*\)$/i.test(expr)) return "default";
+  if (expr === "false") return "false";
+  // GitHub adds success() unless the expression calls a status function.
+  // Ignore single-quoted literals, including escaped pairs of quotes.
+  const withoutStrings = expr.replace(/'(?:[^']|'')*'/g, " ");
+  return /(?:^|[^\w.-])(?:success|failure|cancelled|always)\s*\(/i.test(
+    withoutStrings,
+  )
+    ? "unknown"
+    : "implicit-success";
 }
 
 /** A local event and eligibility model. Source and inspection refer to the same revision. */
@@ -261,6 +269,10 @@ export function createWorkflowSimulation(
         stage.map(({ id, name }) => {
           const job = definitions.get(id)!;
           const condition = jobCondition(job.get("if"));
+          const requiresSuccess =
+            condition === "default" || condition === "implicit-success";
+          const requiresRuntime =
+            condition === "unknown" || condition === "implicit-success";
           const needs = dependencies.get(id)!;
           const blocked = needs.find((need) =>
             ["skipped", "failure"].includes(byId.get(need)!.state),
@@ -278,19 +290,19 @@ export function createWorkflowSimulation(
               trigger.state === "excluded"
                 ? "Event excluded."
                 : "The job condition is false.";
-          } else if (condition === "default" && blocked) {
+          } else if (requiresSuccess && blocked) {
             state = "skipped";
             reason = `Prerequisite ${blocked} did not succeed.`;
           } else if (
             trigger.state === "unknown" ||
-            condition === "unknown" ||
-            (condition !== "always" && unresolved)
+            requiresRuntime ||
+            (requiresSuccess && unresolved)
           ) {
             state = "conditional";
             reason =
               trigger.state === "unknown"
                 ? "Event match is unresolved."
-                : condition === "unknown"
+                : requiresRuntime
                   ? "The job condition needs runtime evaluation."
                   : `Depends on conditional job ${unresolved}.`;
           } else if (id === fixture.failedJob) {
