@@ -145,6 +145,7 @@ export function createHttpServer({
 
     const mcp = createMcpServer({
       uiFile,
+      versionHostedWidgets: Boolean(commit),
       auth,
       drafts,
       runActions,
