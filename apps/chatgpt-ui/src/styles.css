@@ -1499,3 +1499,14 @@ body {
 .yaml-sticky-scope button:nth-child(3) {
   text-indent: 1em;
 }
+
+/* Keep the first job controls and its inspector within the free workspace. */
+[data-composer-dialog-region] .viewer-toolbar[data-blank-layout] {
+  padding-inline: max(18px, var(--composer-dialog-left))
+    max(18px, var(--composer-dialog-right));
+}
+
+[data-composer-dialog-region] .graph-workspace[data-blank-layout] {
+  margin-inline: max(0px, calc(var(--composer-dialog-left) - 8px))
+    max(0px, calc(var(--composer-dialog-right) - 8px));
+}

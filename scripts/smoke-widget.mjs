@@ -2889,6 +2889,49 @@ try {
   await app.locator("html[data-composer-dialog-region]").waitFor();
   await builder.getByRole("button", { name: "Review workflow" }).click();
   await app.getByRole("heading", { name: "composer-layout.yml" }).waitFor();
+  for (const width of [1280, 760]) {
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto(url + "/?mode=fullscreen&chatDraft=blank");
+    const toolbar = app.getByRole("group", { name: "Workflow actions" });
+    const addJob = toolbar.getByRole("button", {
+      name: "Add job",
+      exact: true,
+    });
+    await addJob.waitFor();
+    const frame = await page
+      .locator('iframe[title="Daggler widget"]')
+      .boundingBox();
+    const initial = await addJob.boundingBox();
+    const center = initial.x - frame.x + initial.width / 2;
+    const covered = {
+      x: center < frame.width / 2 ? 0 : 320,
+      y: 48,
+      width: frame.width - 320,
+      height: 650,
+    };
+    assert.ok(
+      center > covered.x && center < covered.x + covered.width,
+      "The host overlay would intercept the original button.",
+    );
+    await page.evaluate((rect) => window.setComposerRectangle(rect), covered);
+    await app.locator("html[data-composer-dialog-region]").waitFor();
+    const repositioned = await addJob.boundingBox();
+    assert.ok(
+      repositioned.x + repositioned.width <= frame.x + covered.x ||
+        repositioned.x >= frame.x + covered.x + covered.width,
+      "The Add job button's full width must clear the overlay.",
+    );
+    await addJob.click();
+    const form = app.getByRole("complementary", { name: "Job details" });
+    await form.getByRole("textbox", { name: "Job ID" }).fill("fixture-job");
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await addJob.press("Enter");
+    await form.getByRole("textbox", { name: "Job ID" }).waitFor();
+    await form.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.evaluate(() => window.setComposerRectangle(null));
+    await addJob.click();
+    await form.getByRole("textbox", { name: "Job ID" }).waitFor();
+  }
   await page.setViewportSize(builderViewport);
 
   await page.goto(url + "/?mode=fullscreen&remoteLint");
