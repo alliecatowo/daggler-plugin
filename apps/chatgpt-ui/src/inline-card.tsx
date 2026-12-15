@@ -19,6 +19,7 @@ import {
 import { useState } from "react";
 import {
   AskChatGPTAction,
+  type AskChatGPT,
   contextualPrompt,
   failureRepairTarget,
 } from "./chat-follow-up";
@@ -381,7 +382,7 @@ type InlineCardProps = {
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
   onOpen: () => Promise<void>;
-  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
+  onAsk?: AskChatGPT;
 };
 
 export function InlineCard({

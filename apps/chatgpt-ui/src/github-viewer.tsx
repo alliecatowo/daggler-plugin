@@ -7,7 +7,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { LinkExternalWebsite } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
-import { AskChatGPTAction, failureRepairTarget } from "./chat-follow-up";
+import {
+  AskChatGPTAction,
+  failureRepairTarget,
+  type AskChatGPT,
+} from "./chat-follow-up";
 
 import { RunRow, RunMeta, RunStatus } from "./atlas/run-row";
 import {
@@ -38,7 +42,7 @@ type GitHubProps = RunMonitorHost & {
     options?: { restoreRuns?: boolean; retainPrevious?: boolean },
   ) => Promise<void>;
   openLink: (url: string) => void;
-  onAsk?: (prompt: string, send?: boolean) => Promise<string>;
+  onAsk?: AskChatGPT;
 };
 
 const runFilters = [

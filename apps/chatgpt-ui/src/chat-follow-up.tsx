@@ -338,6 +338,15 @@ export function failureRepairTarget(github?: GitHubView | null) {
   return { prompt, job, step };
 }
 
+export type AskChatGPT = (
+  prompt: string,
+  send?: boolean,
+  target?: "active" | "new",
+) => Promise<
+  | { kind: "accepted"; text: string }
+  | { kind: "rejected"; canOpenNewChat: boolean }
+>;
+
 export function AskChatGPTAction({
   prompt,
   onAsk,
@@ -348,7 +357,7 @@ export function AskChatGPTAction({
   preserveSelection = false,
 }: {
   prompt: string;
-  onAsk: (prompt: string, send?: boolean) => Promise<string>;
+  onAsk: AskChatGPT;
   label?: string;
   iconOnly?: boolean;
   disabled?: boolean;
@@ -356,21 +365,34 @@ export function AskChatGPTAction({
   preserveSelection?: boolean;
 }) {
   const [pending, setPending] = useState(false);
-  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>();
+  const [receipt, setReceipt] = useState<{
+    prompt: string;
+    text: string;
+    canOpenNewChat?: boolean;
+    error?: boolean;
+  }>();
+  const feedback = receipt?.prompt === prompt ? receipt : undefined;
 
-  async function ask() {
+  async function ask(target: "active" | "new" = "active") {
     if (pending || disabled) return;
     setPending(true);
-    setFeedback(undefined);
+    setReceipt(undefined);
     try {
-      setFeedback({ text: await onAsk(prompt, sendImmediately) });
-    } catch {
-      setFeedback({
-        text: sendImmediately
-          ? "Couldn’t confirm that the follow-up was sent."
-          : "Couldn’t add text to the composer. Copy the prompt below to chat.",
-        error: true,
-      });
+      const result = await onAsk(prompt, sendImmediately, target);
+      if (result.kind === "accepted") {
+        setReceipt({ prompt, text: result.text });
+      } else {
+        setReceipt({
+          prompt,
+          text: sendImmediately
+            ? "Couldn’t confirm that the follow-up was sent."
+            : result.canOpenNewChat
+              ? "Couldn’t add text to the current composer."
+              : "Couldn’t add text to the composer. Copy the prompt below to chat.",
+          canOpenNewChat: result.canOpenNewChat,
+          error: true,
+        });
+      }
     } finally {
       setPending(false);
     }
@@ -417,10 +439,21 @@ export function AskChatGPTAction({
           }
         >
           <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>
+          {feedback.canOpenNewChat && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => void ask("new")}
+            >
+              Open editable prompt in new chat
+            </Button>
+          )}
           {feedback.error && !sendImmediately && (
             <textarea
               aria-label="Prompt to copy"
-              defaultValue={prompt}
+              readOnly
+              value={feedback.prompt}
               rows={3}
               onFocus={(event) => event.currentTarget.select()}
             />

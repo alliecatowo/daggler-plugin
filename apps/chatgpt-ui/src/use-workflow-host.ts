@@ -38,7 +38,7 @@ import {
 } from "./workflow-lint";
 import type { PublishView } from "./publish-approval";
 import type { RunActionView } from "./run-approval";
-import { validWorkflowPath } from "./chat-follow-up";
+import { validWorkflowPath, type AskChatGPT } from "./chat-follow-up";
 import { positionDialogClearOfComposer } from "./composer-layout";
 import {
   inspectDocument,
@@ -704,27 +704,44 @@ export function useWorkflowHost() {
     }
   }
 
-  async function askChatGPT(text: string, send = false) {
+  const askChatGPT: AskChatGPT = async (
+    text,
+    send = false,
+    target = "active",
+  ) => {
     const host = activeHost.current;
-    if (!host || !canAsk) throw new Error("Host messaging unavailable");
+    const draft = host?.extensions.message;
+    const rejected = {
+      kind: "rejected" as const,
+      canOpenNewChat: Boolean(draft) && !send && target === "active",
+    };
+    if (!host || !canAsk || (target === "new" && (send || !draft)))
+      return rejected;
+    if (!draft && (!send || !host.app.getHostCapabilities()?.message?.text))
+      return rejected;
+
     const message = {
       role: "user" as const,
       content: [{ type: "text" as const, text }],
     };
-    const draft = host.extensions.message;
-    if (!draft && (!send || !host.app.getHostCapabilities()?.message?.text))
-      throw new Error("Requested host messaging mode is unavailable");
-    const result = draft
-      ? await draft.send({
-          ...message,
-          _meta: { "openai/message": { target: "active", send } },
-        })
-      : await host.app.sendMessage(message);
-    if (result.isError) throw new Error("Host rejected the message");
-    return draft && !send
-      ? "Follow-up added to your composer."
-      : "Follow-up sent to chat.";
-  }
+    try {
+      const result = draft
+        ? await draft.send({
+            ...message,
+            _meta: { "openai/message": { target, send } },
+          })
+        : await host.app.sendMessage(message);
+      if (result.isError) return rejected;
+      const receipt = send
+        ? "Follow-up sent to chat."
+        : target === "new"
+          ? "Editable prompt opened in a new chat."
+          : "Follow-up added to your composer.";
+      return { kind: "accepted", text: receipt };
+    } catch {
+      return rejected;
+    }
+  };
 
   async function openLocalFile(file: File) {
     const id = requestId.current;
