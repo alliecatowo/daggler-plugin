@@ -49,34 +49,31 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const area = candidates
     .filter(({ width, height }) => width >= 300 && height >= 220)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
-  // When the host leaves no room for the editor, keep its recovery hint
-  // in a clear edge strip without moving or resetting the active form.
-  const hint = area
-    ? undefined
-    : candidates
-        .filter(
-          ({ width, height }) =>
-            (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
-        )
-        .sort((a, b) => b.width - a.width)[0];
+  // A host can scale the iframe while reporting rectangles in the displayed
+  // pane's pixels. Keep the recovery hint available independently of the
+  // workspace's preferred editor position.
+  const hint = candidates
+    .filter(
+      ({ width, height }) =>
+        (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
+    )
+    .sort((a, b) => b.width - a.width)[0];
   root.toggleAttribute("data-composer-dialog-region", Boolean(area));
   root.toggleAttribute("data-composer-space-hint", Boolean(hint));
-  const region = area ?? hint;
-  if (!region) {
-    for (const side of directions)
-      root.style.removeProperty("--composer-dialog-" + side);
-    return;
+  for (const [name, region] of [
+    ["dialog", area],
+    ["hint", hint],
+  ] as const) {
+    const insets = region && [
+      region.y,
+      width - region.x - region.width,
+      height - region.y - region.height,
+      region.x,
+    ];
+    directions.forEach((side, index) => {
+      const property = "--composer-" + name + "-" + side;
+      if (insets) root.style.setProperty(property, insets[index] + 8 + "px");
+      else root.style.removeProperty(property);
+    });
   }
-  const insets = [
-    region.y,
-    width - region.x - region.width,
-    height - region.y - region.height,
-    region.x,
-  ];
-  directions.forEach((side, index) => {
-    root.style.setProperty(
-      "--composer-dialog-" + side,
-      insets[index] + 8 + "px",
-    );
-  });
 }

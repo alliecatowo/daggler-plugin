@@ -1517,8 +1517,8 @@ body {
 
 [data-composer-space-hint] .composer-space-hint {
   position: fixed;
-  inset: var(--composer-dialog-top) var(--composer-dialog-right)
-    var(--composer-dialog-bottom) var(--composer-dialog-left);
+  inset: var(--composer-hint-top) var(--composer-hint-right)
+    var(--composer-hint-bottom) var(--composer-hint-left);
   z-index: 40;
   display: grid;
   place-items: start center;
