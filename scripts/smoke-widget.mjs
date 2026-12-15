@@ -1689,23 +1689,22 @@ try {
     `${url}/?mode=fullscreen&file&selectionContext&diagnosticContext`,
   );
   await raw.waitFor();
-  await raw.fill(
-    [
-      "name: Selection smoke",
-      "on: push",
-      "jobs:",
-      "  test:",
-      "    runs-on: ubuntu-latest",
-      "    steps:",
-      "      - run: echo private-other-line",
-      "",
-      "",
-      "",
-      "",
-      "concurrncy: fixture-private-source",
-      "",
-    ].join("\n"),
-  );
+  const diagnosticSource = [
+    "name: Selection smoke",
+    "on: push",
+    "jobs:",
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - run: echo private-other-line",
+    "",
+    "",
+    "",
+    "",
+    "concurrncy: fixture-private-source",
+    "",
+  ].join("\n");
+  await raw.fill(diagnosticSource);
   await page.waitForFunction(() =>
     window.requests.some(
       ({ method, params }) =>
@@ -1817,6 +1816,56 @@ try {
   );
   await lint.press("Escape");
   await noSelection();
+
+  await page.goto(
+    `${url}/?mode=fullscreen&file&selectionContext&diagnosticContext&rejectActiveMessage`,
+  );
+  await raw.waitFor();
+  await raw.fill(diagnosticSource);
+  const askDiagnostic = app.getByRole("button", {
+    name: "Ask about diagnostics",
+  });
+  await askDiagnostic.press("Enter");
+  const recoverDiagnostic = app.getByRole("button", {
+    name: "Open editable prompt in new chat",
+  });
+  await recoverDiagnostic.waitFor();
+  assert.equal(
+    await askDiagnostic.count(),
+    0,
+    "After host refusal the focused diagnostic action becomes the recovery action.",
+  );
+  assert.equal(
+    await recoverDiagnostic.evaluate(
+      (button) => button === document.activeElement,
+    ),
+    true,
+  );
+  const diagnosticRequests = () =>
+    page.evaluate(() =>
+      window.requests
+        .filter(({ method }) => method === "ui/message")
+        .map(({ params }) => params),
+    );
+  const [rejectedDiagnostic] = await diagnosticRequests();
+  assert.equal((await diagnosticRequests()).length, 1);
+  await page.keyboard.press("Enter");
+  await app.getByText("Editable prompt opened in a new chat.").waitFor();
+  const [activeDiagnostic, newChatDiagnostic] = await diagnosticRequests();
+  assert.deepEqual(activeDiagnostic, rejectedDiagnostic);
+  assert.deepEqual(activeDiagnostic._meta["openai/message"], {
+    target: "active",
+    send: false,
+  });
+  assert.deepEqual(newChatDiagnostic._meta["openai/message"], {
+    target: "new",
+    send: false,
+  });
+  assert.deepEqual(newChatDiagnostic.content, activeDiagnostic.content);
+  assert.match(
+    newChatDiagnostic.content[0].text,
+    /actionlint\/syntax-check at line 12, column 3/,
+  );
 
   // Lint the open host file's unsaved buffer. A quick fix is a single undoable
   // editor change and enters the same revision-guarded save path as typing.
@@ -2204,9 +2253,11 @@ try {
       const copy = chatWorkspace.getByRole("textbox", {
         name: "Prompt to copy",
       });
-      await copy.waitFor();
+      await chatWorkspace
+        .getByText("ChatGPT couldn’t open a new chat. Copy the prompt below.")
+        .waitFor();
       assert.equal(await copy.inputValue(), beforeRetry[0].content[0].text);
-      assert.equal(await openNew.count(), 0);
+      await openNew.waitFor({ state: "hidden" });
     } else {
       await chatWorkspace
         .getByText("Editable prompt opened in a new chat.")
