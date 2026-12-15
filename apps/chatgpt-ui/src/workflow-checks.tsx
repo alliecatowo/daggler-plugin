@@ -321,8 +321,9 @@ export function WorkflowSimulation({
             ))}
           </ol>
           <p className="check-note">
-            Assumes eligible jobs succeed. Matrix expansion, step output, and
-            runtime conditions need a runner.
+            Simulation does not execute workflow steps. It assumes eligible jobs
+            succeed. Matrix expansion, step output, and runtime conditions need
+            a runner.
           </p>
         </>
       ) : (

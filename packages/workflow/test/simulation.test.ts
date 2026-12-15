@@ -128,3 +128,64 @@ test("evaluates changed paths, including exclusions and nested files", () => {
     "excluded",
   );
 });
+
+test("applies implicit success to runtime conditions without suppressing explicit status checks", () => {
+  const body = `jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps: [{run: echo prepare}]
+  guarded:
+    needs: prepare
+    if: github.event.pull_request.draft == false
+    strategy:
+      matrix: {runtime: [22, 24]}
+    runs-on: ubuntu-latest
+    steps: [{run: echo test}]
+  quoted:
+    needs: prepare
+    if: contains(github.actor, 'it''s always()')
+    runs-on: ubuntu-latest
+    steps: [{run: echo check}]
+  recovery:
+    needs: prepare
+    if: \${{ FAILURE () && github.event.pull_request.draft == false }}
+    runs-on: ubuntu-latest
+    steps: [{run: echo recovery}]
+  cleanup:
+    needs: prepare
+    if: Always ( )
+    runs-on: ubuntu-latest
+    steps: [{run: echo cleanup}]
+  explicit-success:
+    needs: prepare
+    if: success ( )
+    runs-on: ubuntu-latest
+    steps: [{run: echo check}]
+  negated-success:
+    needs: prepare
+    if: \${{ !success() }}
+    runs-on: ubuntu-latest
+    steps: [{run: echo check}]`;
+  const simulate = (failedJob?: string) =>
+    plan("pull_request", { event: "pull_request", failedJob }, body)
+      ?.stages.flat()
+      .map(({ id, state }) => [id, state]);
+  assert.deepEqual(simulate("prepare"), [
+    ["prepare", "failure"],
+    ["guarded", "skipped"],
+    ["quoted", "skipped"],
+    ["recovery", "conditional"],
+    ["cleanup", "eligible"],
+    ["explicit-success", "skipped"],
+    ["negated-success", "conditional"],
+  ]);
+  assert.deepEqual(simulate(), [
+    ["prepare", "eligible"],
+    ["guarded", "conditional"],
+    ["quoted", "conditional"],
+    ["recovery", "conditional"],
+    ["cleanup", "eligible"],
+    ["explicit-success", "eligible"],
+    ["negated-success", "conditional"],
+  ]);
+});
