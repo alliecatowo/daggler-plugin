@@ -7,7 +7,6 @@ import {
 } from "@daggler/workflow";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { useEffect, useId, useRef, useState } from "react";
-import type { SourceAnchor } from "./workflow-source-anchor";
 import type { WorkflowDocument } from "./workflow-document";
 
 export { WorkflowDiff };
@@ -111,7 +110,7 @@ function RepairDisclosure({
 export function WorkflowDiagnostics({
   document,
   apply,
-  onSourceLine,
+  onSelectDiagnostic,
   reveal,
   engineStatus,
   runRemote,
@@ -119,7 +118,7 @@ export function WorkflowDiagnostics({
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
-  onSourceLine: (anchor: SourceAnchor) => void;
+  onSelectDiagnostic: (diagnostic: WorkflowDiagnostic) => void;
   reveal: boolean;
   engineStatus?: string;
   runRemote?: () => void;
@@ -167,7 +166,7 @@ export function WorkflowDiagnostics({
               <DiagnosticRow
                 key={document.revision + ":" + index}
                 diagnostic={diagnostic}
-                onSourceLine={onSourceLine}
+                onSelectDiagnostic={onSelectDiagnostic}
               >
                 {diagnostic.repair &&
                   !isRepositorySnapshot(document) &&
