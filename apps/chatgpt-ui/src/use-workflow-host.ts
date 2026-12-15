@@ -77,6 +77,14 @@ const hostColorAliases = {
 type Theme = "light" | "dark";
 export type JobLogSelection = { jobId: number; stepNumber?: number };
 
+type GitHubRunList = Extract<GitHubView, { kind: "github-runs" }>;
+
+export type GitHubToolOptions = {
+  retainPrevious?: boolean;
+  restoreRuns?: boolean;
+  runHistory?: GitHubRunList;
+};
+
 function initialTheme(): Theme {
   try {
     if (!embedded && localStorage.getItem(themePreferenceKey) === "light")
@@ -96,10 +104,20 @@ type ViewerState =
       pendingWorkflow?: WorkflowDocument;
     }
   | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView; logReturn?: JobLogSelection }
+  | {
+      kind: "github";
+      view: GitHubView;
+      logReturn?: JobLogSelection;
+      runHistory?: GitHubRunList;
+    }
   | { kind: "run-action"; view: RunActionView }
   | { kind: "publish"; view: PublishView }
-  | { kind: "error"; message: string; retry?: GitHubReadRequest };
+  | {
+      kind: "error";
+      message: string;
+      retry?: GitHubReadRequest;
+      runHistory?: GitHubRunList;
+    };
 
 function updateVisibleDraft(
   current: ViewerState,
@@ -819,7 +837,8 @@ export function useWorkflowHost() {
     {
       retainPrevious = true,
       restoreRuns = false,
-    }: { retainPrevious?: boolean; restoreRuns?: boolean } = {},
+      runHistory,
+    }: GitHubToolOptions = {},
   ) {
     const host = activeHost.current;
     if (!host) return;
@@ -827,19 +846,35 @@ export function useWorkflowHost() {
     const parsed = githubReadRequestSchema.safeParse(tool);
     const retry = parsed.success ? parsed.data : undefined;
     const id = ++requestId.current;
-    if (restoreRuns && name === "list_workflow_runs") {
-      for (let index = history.current.length - 1; index >= 0; index--) {
-        const prior = history.current[index];
+    if (
+      restoreRuns &&
+      name === "list_workflow_runs" &&
+      state.kind === "github" &&
+      state.runHistory
+    ) {
+      const runs = state.runHistory;
+      const index = history.current
+        .map((prior) => (prior.kind === "github" ? prior.view : undefined))
+        .lastIndexOf(runs);
+      if (index >= 0) history.current.splice(index);
+      else if (retainPrevious) history.current.push(state);
+      setState({ kind: "github", view: runs });
+      return;
+    }
+    let originRuns = runHistory;
+    if (name === "get_workflow_run" && !originRuns) {
+      if (state.kind === "github") {
+        if (state.view.kind === "github-runs") originRuns = state.view;
         if (
-          prior.kind === "github" &&
-          prior.view.kind === "github-runs" &&
-          prior.view.repository.owner === args.owner &&
-          prior.view.repository.name === args.repo
-        ) {
-          history.current.splice(index);
-          setState(prior);
-          return;
-        }
+          state.view.kind === "github-run" &&
+          state.view.run.id === args.runId
+        )
+          originRuns = state.runHistory;
+      } else if (
+        state.kind === "error" &&
+        state.retry?.name === "get_workflow_run"
+      ) {
+        originRuns = state.runHistory;
       }
     }
     if (retainPrevious) {
@@ -882,6 +917,24 @@ export function useWorkflowHost() {
         setPrivateDraftsAvailable(true);
       let next = toolView(result, retry);
       if (
+        originRuns &&
+        next.kind === "github" &&
+        next.view.kind === "github-run"
+      ) {
+        const { repository, run } = next.view;
+        if (
+          originRuns.repository.owner.toLowerCase() ===
+            repository.owner.toLowerCase() &&
+          originRuns.repository.name.toLowerCase() ===
+            repository.name.toLowerCase() &&
+          originRuns.runs.some(({ id }) => id === run.id)
+        ) {
+          next = { ...next, runHistory: originRuns };
+        }
+      } else if (originRuns && next.kind === "error") {
+        next = { ...next, runHistory: originRuns };
+      }
+      if (
         tool.name === "list_repositories" &&
         tool.arguments.includeDefault === true &&
         next.kind === "github" &&
@@ -913,6 +966,7 @@ export function useWorkflowHost() {
           kind: "error",
           message: "The GitHub request could not be completed.",
           retry,
+          runHistory: originRuns,
         });
       }
     }

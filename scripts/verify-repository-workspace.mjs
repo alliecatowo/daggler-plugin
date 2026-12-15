@@ -92,8 +92,36 @@ try {
   await selectors
     .getByRole("button", { name: "Workflow: nightly.yml" })
     .waitFor();
+  await page.goto(url + "/live/?scene=history");
+  await app.getByRole("button", { name: "Explore runs" }).click();
+  await selectors
+    .getByRole("button", { name: "Branch: Default branch" })
+    .click();
+  await selectors
+    .getByRole("region", { name: "Switch branches or tags" })
+    .getByRole("button", { name: /^main/ })
+    .click();
+  await selectors.getByRole("button", { name: "Run: Runs" }).click();
+  await selectors.getByRole("button", { name: /Run #12 · Attempt 2/ }).click();
+  await app.getByRole("region", { name: "Run details" }).waitFor();
+  await app.getByRole("button", { name: "Run history" }).click();
+  await app.getByRole("region", { name: "Workflow runs" }).waitFor();
+  await selectors.getByRole("button", { name: "Branch: main" }).waitFor({
+    timeout: 3500,
+  });
+
+  // A directly opened run has no previous list, so use its verified scope.
+  await page.goto(url + "/live/?scene=passed");
+  await app.getByRole("button", { name: "Inspect attempt" }).click();
+  await app.getByRole("region", { name: "Run details" }).waitFor();
+  await app.getByRole("button", { name: "Run history" }).click();
+  await app
+    .getByRole("region", { name: "Workflow runs" })
+    .getByText("Workflow #34 · main", { exact: true })
+    .waitFor();
+
   console.log(
-    "Verified remote workflow, branch and run selectors, provider run number, opening a no-runs workflow by commit, and private draft provenance without a run.",
+    "Verified remote workflow, branch and run selectors, scoped run history, provider run number, opening a no-runs workflow by commit, and private draft provenance without a run.",
   );
 } finally {
   await browser.close();
