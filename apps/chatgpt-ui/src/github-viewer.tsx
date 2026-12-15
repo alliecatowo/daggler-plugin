@@ -24,7 +24,7 @@ import "./workflow-browser.css";
 import { SandboxRunControls } from "./sandbox-controls";
 import { CheckList } from "./check-list";
 import { LogReader } from "./log-reader";
-import type { JobLogSelection } from "./use-workflow-host";
+import type { GitHubToolOptions, JobLogSelection } from "./use-workflow-host";
 import "./investigation.css";
 import {
   RunMonitor,
@@ -39,7 +39,7 @@ type GitHubProps = RunMonitorHost & {
   openTool: (
     name: string,
     args: Record<string, unknown>,
-    options?: { restoreRuns?: boolean; retainPrevious?: boolean },
+    options?: GitHubToolOptions,
   ) => Promise<void>;
   openLink: (url: string) => void;
   onAsk?: AskChatGPT;
@@ -434,9 +434,15 @@ export function GitHubViewer({
                 variant="ghost"
                 size="sm"
                 onClick={() =>
-                  void openTool("list_workflow_runs", repository, {
-                    restoreRuns: true,
-                  })
+                  void openTool(
+                    "list_workflow_runs",
+                    {
+                      ...repository,
+                      workflowId: run.workflowId,
+                      branch: run.branch ?? undefined,
+                    },
+                    { restoreRuns: true },
+                  )
                 }
               >
                 Run history

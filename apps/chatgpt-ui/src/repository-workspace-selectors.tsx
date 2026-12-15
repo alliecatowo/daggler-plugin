@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { BrowsePages } from "./workflow-browser";
 import { BranchPicker, type RefKind } from "./branch-picker";
 import type { WorkflowTool } from "./workflow-lint";
+import type { GitHubToolOptions } from "./use-workflow-host";
 import "./repository-workspace-selectors.css";
 
 export type RepositoryWorkspaceContext = {
@@ -40,7 +41,11 @@ type Catalog =
 type Props = {
   context: RepositoryWorkspaceContext;
   readTool: WorkflowTool;
-  openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
+  openTool: (
+    name: string,
+    args: Record<string, unknown>,
+    options?: GitHubToolOptions,
+  ) => Promise<void>;
 };
 
 const labels = {
@@ -193,15 +198,22 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
   }
   function openRun(id: number, attempt: number, headSha: string) {
     setMenu(undefined);
-    void openTool("get_workflow_run", {
-      owner,
-      repo,
-      runId: id,
-      attempt,
-      workflowId,
-      pullRequestNumber,
-      headSha,
-    });
+    const runs = catalog?.kind === "run" ? catalog.data : undefined;
+    void openTool(
+      "get_workflow_run",
+      {
+        owner,
+        repo,
+        runId: id,
+        attempt,
+        expectedRepositoryId:
+          runs?.expectedRepositoryId ?? expectedRepositoryId,
+        workflowId,
+        pullRequestNumber,
+        headSha,
+      },
+      { runHistory: runs },
+    );
   }
   function openPullRequest(number: number | undefined) {
     setMenu(undefined);
