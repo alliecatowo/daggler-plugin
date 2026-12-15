@@ -242,6 +242,11 @@
 .check-result {
   margin-inline-start: auto;
 }
+.check-list .check-reference {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+}
 .check-glyph {
   border-radius: 50%;
   display: grid;

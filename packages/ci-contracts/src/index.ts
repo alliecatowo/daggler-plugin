@@ -377,6 +377,7 @@ export const commitChecksSchema = z.object({
       id: githubId,
       name: z.string(),
       app: z.string().nullable(),
+      startedAt: z.string().nullable().optional(),
       url: z
         .url({ protocol: /^https$/, hostname: /^github\.com$/ })
         .nullable()

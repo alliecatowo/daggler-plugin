@@ -307,13 +307,22 @@ const comparisonResult = {
         name: comparisonTarget.repo,
       },
       headSha: comparisonPublished.headSha,
-      total: 1,
+      total: 2,
       checks: [
         {
           id: 5,
           name: "Provider checks",
           app: "GitHub Actions",
-          url: null,
+          url: "https://github.com/sample/sandbox/runs/5",
+          status: "completed",
+          conclusion: "success",
+          startedAt: "2026-12-14T23:31:25Z",
+        },
+        {
+          id: 6,
+          name: "Provider checks",
+          app: "GitHub Actions",
+          url: "https://github.com/sample/sandbox/runs/6",
           status: "completed",
           conclusion: "success",
         },
@@ -2866,10 +2875,22 @@ try {
     .getByRole("region", { name: "Baseline attempt" })
     .getByText("Baseline lint · failure")
     .waitFor();
-  await comparison
-    .getByRole("region", { name: "Published-commit attempt" })
-    .getByText("Provider checks")
-    .waitFor();
+  const publishedAttempt = comparison.getByRole("region", {
+    name: "Published-commit attempt",
+  });
+  const firstCheck = publishedAttempt.getByRole("button", {
+    name: /Provider checks.*Check #5/,
+  });
+  const secondCheck = publishedAttempt.getByRole("button", {
+    name: /Provider checks.*Check #6/,
+  });
+  await firstCheck.waitFor();
+  await secondCheck.waitFor();
+  assert.equal(
+    await firstCheck.locator("time").getAttribute("datetime"),
+    "2026-12-14T23:31:25Z",
+  );
+  assert.equal(await secondCheck.locator("time").count(), 0);
   assert.deepEqual((await toolCalls()).at(-1), {
     name: "compare_published_workflow_runs",
     arguments: {

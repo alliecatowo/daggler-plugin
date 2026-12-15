@@ -1040,6 +1040,7 @@ export class GitHubActions {
         id: check.id,
         name: check.name,
         app: check.app?.name ?? null,
+        startedAt: check.started_at ?? null,
         url: checkPageUrl(target, check.html_url),
         status: check.status,
         conclusion: check.conclusion,
