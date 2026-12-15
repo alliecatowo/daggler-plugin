@@ -57,6 +57,7 @@ const readOnly = {
 
 export function createMcpServer({
   uiFile = defaultUi,
+  versionHostedWidgets = false,
   local = false,
   auth,
   drafts,
@@ -64,6 +65,7 @@ export function createMcpServer({
   publisher,
 }: {
   uiFile?: URL;
+  versionHostedWidgets?: boolean;
   local?: boolean;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
@@ -79,6 +81,14 @@ export function createMcpServer({
     },
   );
 
+  // Hosts cache widget content by URI. Give new hosted artifacts a release
+  // identity while keeping the old resource addresses available to prior chats.
+  const versioned = !local && versionHostedWidgets;
+  const widgetUri = (uri: string) =>
+    versioned ? uri.replace(/\.html$/, "-v2.html") : uri;
+  const workflowResourceUri = widgetUri(WORKFLOW_RESOURCE_URI);
+  const draftWorkspaceResourceUri = widgetUri(DRAFT_WORKSPACE_RESOURCE_URI);
+
   const workspaceRoot = local ? process.env.DAGGLER_LOCAL_WORKSPACE : undefined;
   if (workspaceRoot) {
     registerCreateWorkflowFile(server, workspaceRoot);
@@ -89,7 +99,7 @@ export function createMcpServer({
       image: process.env.DAGGLER_ACT_IMAGE,
     });
   }
-  registerWorkflowBuilder(server, WORKFLOW_RESOURCE_URI, Boolean(drafts));
+  registerWorkflowBuilder(server, workflowResourceUri, Boolean(drafts));
   registerWorkflowEnvironment(
     server,
     local,
@@ -147,13 +157,26 @@ export function createMcpServer({
       },
     );
   }
-  registerWorkflowView("daggler-workflow", WORKFLOW_RESOURCE_URI, "inline");
-  if (auth && drafts)
+  registerWorkflowView("daggler-workflow", workflowResourceUri, "inline");
+  if (versioned)
+    registerWorkflowView(
+      "daggler-workflow-legacy",
+      WORKFLOW_RESOURCE_URI,
+      "inline",
+    );
+  if (auth && drafts) {
     registerWorkflowView(
       "daggler-private-draft",
-      DRAFT_WORKSPACE_RESOURCE_URI,
+      draftWorkspaceResourceUri,
       "fullscreen",
     );
+    if (versioned)
+      registerWorkflowView(
+        "daggler-private-draft-legacy",
+        DRAFT_WORKSPACE_RESOURCE_URI,
+        "fullscreen",
+      );
+  }
 
   const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
   const openWorkspace = async () => ({
@@ -176,7 +199,7 @@ export function createMcpServer({
       outputSchema: workspaceHomeSchema,
       annotations: readOnly,
       _meta: {
-        ui: { resourceUri: WORKFLOW_RESOURCE_URI },
+        ui: { resourceUri: workflowResourceUri },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
           preferredModelDisplayMode: "fullscreen",
           entrypoints: [
@@ -200,7 +223,7 @@ export function createMcpServer({
       outputSchema: workspaceHomeSchema,
       annotations: readOnly,
       _meta: {
-        ui: { resourceUri: WORKFLOW_RESOURCE_URI, visibility: ["app"] },
+        ui: { resourceUri: workflowResourceUri, visibility: ["app"] },
       },
     },
     openWorkspace,
@@ -216,7 +239,7 @@ export function createMcpServer({
       inputSchema: OpenAIFileEntrypointInputSchema,
       annotations: readOnly,
       _meta: {
-        ui: { resourceUri: WORKFLOW_RESOURCE_URI, visibility: ["app"] },
+        ui: { resourceUri: workflowResourceUri, visibility: ["app"] },
         "openai/ui": OpenAIUiToolMetadataSchema.parse({
           entrypoints: [{ type: "file", extensions: [".yaml", ".yml"] }],
         }),
@@ -247,7 +270,7 @@ export function createMcpServer({
       }),
       outputSchema: workflowInspectionSchema,
       annotations: readOnly,
-      _meta: { ui: { resourceUri: WORKFLOW_RESOURCE_URI } },
+      _meta: { ui: { resourceUri: workflowResourceUri } },
     },
     async ({ source }) => {
       const inspection = inspectWorkflow(source);
@@ -279,7 +302,7 @@ export function createMcpServer({
       authorize: async (authInfo) =>
         (await auth.githubIdentity(authInfo))?.accessToken,
       resourceMetadataUrl: auth.resourceMetadataUrl,
-      workflowResourceUri: WORKFLOW_RESOURCE_URI,
+      workflowResourceUri,
       privateDrafts: Boolean(drafts),
       sandboxControls: async (authInfo, target, run) => {
         if (
@@ -314,8 +337,8 @@ export function createMcpServer({
         authorize: async (authInfo) =>
           (await auth.githubIdentity(authInfo))?.userId,
         resourceMetadataUrl: auth.resourceMetadataUrl,
-        workflowResourceUri: WORKFLOW_RESOURCE_URI,
-        draftWorkspaceResourceUri: DRAFT_WORKSPACE_RESOURCE_URI,
+        workflowResourceUri,
+        draftWorkspaceResourceUri,
         store: drafts,
         githubRunSource: async (authInfo, origin) => {
           const token = await github.authorize(authInfo);
@@ -333,7 +356,7 @@ export function createMcpServer({
         actions: runActions,
         authorize: auth.githubRunIdentity,
         resourceMetadataUrl: auth.resourceMetadataUrl,
-        workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        workflowResourceUri,
       });
     if (publisher)
       registerSandboxPublishTools(server, {
@@ -342,7 +365,7 @@ export function createMcpServer({
           runActions?.publishedDispatchControls.bind(runActions),
         authorize: auth.githubPublishGrant,
         resourceMetadataUrl: auth.resourceMetadataUrl,
-        workflowResourceUri: WORKFLOW_RESOURCE_URI,
+        workflowResourceUri,
       });
   }
 

@@ -260,7 +260,12 @@ test("protected event methods challenge over HTTP and preserve public discovery"
     revokeGitHubUser() {},
   });
   const drafts = new WorkflowDraftStore(":memory:");
-  const { server, baseUrl } = await serve({ auth, events, drafts });
+  const { server, baseUrl } = await serve({
+    auth,
+    events,
+    drafts,
+    buildRevision: "a".repeat(40),
+  });
   t.after(async () => {
     server.close();
     await events.close();
@@ -283,8 +288,30 @@ test("protected event methods challenge over HTTP and preserve public discovery"
   const reopenDraft = tools.find(({ name }) => name === "get_workflow_draft");
   const uri = (createDraft?._meta?.ui as { resourceUri?: string } | undefined)
     ?.resourceUri;
-  assert.ok(uri && uri !== WORKFLOW_RESOURCE_URI);
+  assert.equal(uri, "ui://daggler/private-draft-v2.html");
   assert.deepEqual(reopenDraft?._meta?.ui, { resourceUri: uri });
+  const workflowUri = "ui://daggler/workflow-v2.html";
+  const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
+  const previewDiff = tools.find(
+    ({ name }) => name === "preview_workflow_diff",
+  );
+  assert.deepEqual(workspace?._meta?.ui, { resourceUri: workflowUri });
+  assert.deepEqual(previewDiff?._meta?.ui, { resourceUri: workflowUri });
+  for (const [currentUri, legacyUri] of [
+    [workflowUri, WORKFLOW_RESOURCE_URI],
+    [uri, "ui://daggler/private-draft.html"],
+  ]) {
+    const [current, legacy] = await Promise.all([
+      client.readResource({ uri: currentUri }),
+      client.readResource({ uri: legacyUri }),
+    ]);
+    assert.equal(current.contents[0]?.mimeType, RESOURCE_MIME_TYPE);
+    assert.equal(legacy.contents[0]?.uri, legacyUri);
+    assert.deepEqual(current.contents[0], {
+      ...legacy.contents[0],
+      uri: currentUri,
+    });
+  }
   const {
     contents: [draftView],
   } = await client.readResource({ uri });
