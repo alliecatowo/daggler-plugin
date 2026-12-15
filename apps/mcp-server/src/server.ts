@@ -83,7 +83,7 @@ export function createMcpServer({
 
   // Hosts cache widget content by URI. Give new hosted artifacts a release
   // identity while keeping the old resource addresses available to prior chats.
-  const widgetVersion = !local && versionHostedWidgets ? 10 : 1;
+  const widgetVersion = !local && versionHostedWidgets ? 11 : 1;
   const widgetUri = (uri: string, version = widgetVersion) =>
     version > 1 ? uri.replace(/\.html$/, `-v${version}.html`) : uri;
   const workflowResourceUri = widgetUri(WORKFLOW_RESOURCE_URI);

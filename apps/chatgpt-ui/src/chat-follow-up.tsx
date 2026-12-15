@@ -2,7 +2,7 @@ import { hasFailureConclusion, type GitHubView } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Chat, Sparkles } from "@openai/apps-sdk-ui/components/Icon";
 import { Tooltip } from "@openai/apps-sdk-ui/components/Tooltip";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { WorkflowDocument } from "./workflow-document";
 import type { SourceAnchor, YamlTextSelection } from "./workflow-source-anchor";
 
@@ -365,6 +365,7 @@ export function AskChatGPTAction({
   preserveSelection?: boolean;
 }) {
   const [pending, setPending] = useState(false);
+  const requestPending = useRef(false);
   const [receipt, setReceipt] = useState<{
     prompt: string;
     text: string;
@@ -372,11 +373,15 @@ export function AskChatGPTAction({
     error?: boolean;
   }>();
   const feedback = receipt?.prompt === prompt ? receipt : undefined;
+  const canRecover = feedback?.canOpenNewChat && !sendImmediately;
+  const recoverInPlace = canRecover && !iconOnly;
+  const newChatLabel = "Open editable prompt in new chat";
+  const actionLabel = recoverInPlace ? newChatLabel : label;
 
-  async function ask(target: "active" | "new" = "active") {
-    if (pending || disabled) return;
+  async function ask(target: "active" | "new") {
+    if (requestPending.current || disabled) return;
+    requestPending.current = true;
     setPending(true);
-    setReceipt(undefined);
     try {
       const result = await onAsk(prompt, sendImmediately, target);
       if (result.kind === "accepted") {
@@ -386,14 +391,17 @@ export function AskChatGPTAction({
           prompt,
           text: sendImmediately
             ? "Couldn’t confirm that the follow-up was sent."
-            : result.canOpenNewChat
-              ? "Couldn’t add text to the current composer."
-              : "Couldn’t add text to the composer. Copy the prompt below to chat.",
+            : target === "new"
+              ? "ChatGPT couldn’t open a new chat. Copy the prompt below."
+              : result.canOpenNewChat
+                ? "ChatGPT couldn’t fill this composer. Review the unsent prompt in a new chat."
+                : "Couldn’t add text to the composer. Copy the prompt below to chat.",
           canOpenNewChat: result.canOpenNewChat,
           error: true,
         });
       }
     } finally {
+      requestPending.current = false;
       setPending(false);
     }
   }
@@ -401,10 +409,10 @@ export function AskChatGPTAction({
   const button = (
     <Button
       color={sendImmediately ? "primary" : "secondary"}
-      variant={sendImmediately ? "solid" : "ghost"}
+      variant={sendImmediately ? "solid" : recoverInPlace ? "outline" : "ghost"}
       size="sm"
       uniform={iconOnly}
-      aria-label={label}
+      aria-label={actionLabel}
       loading={pending}
       inert={false}
       disabled={disabled}
@@ -413,14 +421,14 @@ export function AskChatGPTAction({
       onMouseDown={
         preserveSelection ? (event) => event.preventDefault() : undefined
       }
-      onClick={() => void ask()}
+      onClick={() => void ask(recoverInPlace ? "new" : "active")}
     >
       {sendImmediately ? (
         <Sparkles aria-hidden="true" />
       ) : (
         <Chat aria-hidden="true" />
       )}
-      {!iconOnly && label}
+      {!iconOnly && actionLabel}
     </Button>
   );
   return (
@@ -439,14 +447,15 @@ export function AskChatGPTAction({
           }
         >
           <p role={feedback.error ? "alert" : "status"}>{feedback.text}</p>
-          {feedback.canOpenNewChat && (
+          {canRecover && iconOnly && (
             <Button
               color="secondary"
               variant="outline"
               size="sm"
+              aria-disabled={pending}
               onClick={() => void ask("new")}
             >
-              Open editable prompt in new chat
+              {newChatLabel}
             </Button>
           )}
           {feedback.error && !sendImmediately && (
