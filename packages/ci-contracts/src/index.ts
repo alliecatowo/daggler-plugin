@@ -163,9 +163,12 @@ export const runListFiltersSchema = z.object({
   status: z.enum(["failure", "in_progress", "completed"]).optional(),
 });
 
+const repositorySearchQuery = z.string().trim().min(1).max(160).optional();
+
 export const repositoryListInputSchema = z.object({
   limit: githubId.max(50).optional(),
   includeDefault: z.boolean().optional(),
+  query: repositorySearchQuery,
 });
 
 export const workflowListInputSchema = repositoryInput.extend({
@@ -350,6 +353,7 @@ export const jobLogSchema = z.object({
 
 export const repositoryListSchema = z.object({
   kind: z.literal("github-repositories"),
+  query: repositorySearchQuery,
   defaultRepositoryUnavailable: z.literal(true).optional(),
   defaultRepository: repositoryInput
     .extend({ repositoryId: githubId })

@@ -265,7 +265,10 @@ export class GitHubActions {
   ) {
     const repositories = [];
     for await (const repository of this.#repositories(search?.owner, {
-      pageLimit: search?.query ? maxRepositorySearchPages : maxRepoPages,
+      pageLimit:
+        search?.query && !search.owner
+          ? maxRepositorySearchPages
+          : maxRepoPages,
     })) {
       if (
         search?.query &&

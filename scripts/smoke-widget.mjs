@@ -399,6 +399,7 @@ const hostHtml = `<!doctype html>
   let emptyDiscovery = query.has("emptyDiscovery");
   let delayRefresh = false;
   let failDiscovery = query.has("failDiscovery");
+  let failPickerSearch = query.has("pickerSearch");
   const fileUri = "host-resource://workflow-fixture";
   const fixture = ${JSON.stringify(example)};
   if (query.has("inlineDiagnostics")) {
@@ -645,17 +646,30 @@ const hostHtml = `<!doctype html>
         }});
         return;
       }
-      const repositories = ["pipeline", "other"].map((name, index) => ({
+      const search = params.arguments.query;
+      if (failPickerSearch && search === "Acme/archived-fixture") {
+        failPickerSearch = false;
+        send({id, result: {
+          isError: true, content: [{type: "text", text: "Could not finish the repository search."}]
+        }});
+        return;
+      }
+      const names = search ? ["pipeline", "other", "archived-fixture"] : ["pipeline", "other"];
+      const repositories = names.map((name, index) => ({
         id: 70 + index, owner: "Acme", name, private: true, defaultBranch: "main",
         url: "https://github.com/Acme/" + name
-      })).filter(({name}) => !lostDefault || name !== "pipeline");
-      const defaultRepository = params.arguments.includeDefault && !lostDefault
+      })).filter(({name}) => (
+        (!lostDefault || name !== "pipeline") &&
+        (!search || ("Acme/" + name).toLowerCase().includes(search.toLowerCase()))
+      ));
+      const defaultRepository = params.arguments.includeDefault && !lostDefault && !search
         ? {owner: "Acme", repo: "pipeline", repositoryId: 70}
         : undefined;
       send({id, result: {
         content: [], structuredContent: {
           kind: "github-repositories",
           repositories,
+          query: search,
           defaultRepository,
           ...(params.arguments.includeDefault && lostDefault && {defaultRepositoryUnavailable: true})
         }
@@ -1123,6 +1137,60 @@ try {
   await chooseOther.click();
   await otherRuns.waitFor();
   assert.deepEqual(await githubToolCalls(), [requestDefault, openOther]);
+
+  await page.goto(`${url}/?mode=fullscreen&github&lostDefault&pickerSearch`);
+  await browseGitHub.click();
+  const searchRepository = app.getByRole("searchbox", {
+    name: "Search repositories",
+  });
+  const archiveRepo = app.getByRole("button", {
+    name: "View runs for Acme/archived-fixture",
+  });
+  await searchRepository.waitFor();
+  assert.equal(await archiveRepo.count(), 0);
+  await searchRepository.fill("unlisted-name");
+  await searchRepository.press("Enter");
+  await app
+    .getByRole("status")
+    .filter({ hasText: "No connected repositories match that search" })
+    .waitFor();
+  assert.equal(await searchRepository.inputValue(), "unlisted-name");
+  await app.getByRole("button", { name: "Clear search" }).click();
+  await searchRepository.waitFor();
+  assert.equal(await searchRepository.inputValue(), "");
+  await searchRepository.fill("Acme/archived-fixture");
+  await app.getByRole("button", { name: "Search", exact: true }).click();
+  await app
+    .getByRole("alert")
+    .filter({ hasText: "Could not finish the repository search." })
+    .waitFor();
+  await app.getByRole("button", { name: "Retry GitHub read" }).click();
+  await archiveRepo.waitFor();
+  assert.equal(await searchRepository.inputValue(), "Acme/archived-fixture");
+  assert.equal(await chooseOther.count(), 0);
+  await archiveRepo.click();
+  await app.getByRole("heading", { name: "Acme/archived-fixture" }).waitFor();
+  await app.getByRole("button", { name: "Back", exact: true }).click();
+  await archiveRepo.waitFor();
+  const archiveSearch = {
+    name: "list_repositories",
+    arguments: { query: "Acme/archived-fixture" },
+  };
+  assert.deepEqual(await githubToolCalls(), [
+    requestDefault,
+    { name: "list_repositories", arguments: { query: "unlisted-name" } },
+    { name: "list_repositories", arguments: {} },
+    archiveSearch,
+    archiveSearch,
+    {
+      name: "list_workflow_runs",
+      arguments: {
+        owner: "Acme",
+        repo: "archived-fixture",
+        expectedRepositoryId: 72,
+      },
+    },
+  ]);
 
   const exactRead = {
     name: "get_workflow_run",
