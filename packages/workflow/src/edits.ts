@@ -4,6 +4,7 @@ import { BLANK_WORKFLOW } from "./blank.ts";
 import {
   fieldValueError,
   lookupField,
+  readFieldValues,
   resolveFieldPath,
   workflowFieldCommandSchema,
   valueAtPath,
@@ -671,6 +672,32 @@ function fieldContext(
       ].includes(String(path[2]))
     )
       return fieldProblem("This property requires a runner job.");
+    if (
+      spec.scope === "Matrix" &&
+      spec.type === "typedList" &&
+      ["include", "exclude"].includes(String(path[4]))
+    )
+      return fieldProblem("Choose a matrix key other than include or exclude.");
+    if (spec.path.endsWith(".matrix.exclude")) {
+      const matrix = valueAtPath(model, path.slice(0, 4));
+      if (typeof matrix === "string")
+        return fieldProblem("Define exclusions in the generated matrix.");
+      if (
+        !matrix ||
+        typeof matrix !== "object" ||
+        !Object.entries(matrix).some(
+          ([key, axis]) =>
+            key !== "include" &&
+            key !== "exclude" &&
+            (Array.isArray(axis)
+              ? axis.length > 0
+              : typeof axis === "string" && /^\s*\$\{\{/.test(axis)),
+        )
+      )
+        return fieldProblem(
+          "Add matrix values for this job before excluding combinations.",
+        );
+    }
     if (spec.scope === "Step") {
       const step = valueAtPath(model, path.slice(0, 4));
       if (!step || typeof step !== "object" || Array.isArray(step))
@@ -1409,6 +1436,32 @@ function validateDependency(jobs: YAMLMap, jobId: string, need: string) {
   }
 }
 
+function hasIncompleteCredentialEdit(
+  source: string,
+  commands: WorkflowEditCommand[],
+) {
+  const targets = commands.flatMap((command) => {
+    if (command.type !== "field.set") return [];
+    const spec = lookupField(command.field);
+    if (!spec || !/\.credentials\.(username|password)$/.test(spec.path))
+      return [];
+    return [resolveFieldPath(spec, command).slice(0, -1)];
+  });
+  if (targets.length === 0) return false;
+  const model = readFieldValues(source);
+  return targets.some((path) => {
+    if (valueAtPath(model, path) === undefined) return false;
+    const username = valueAtPath(model, [...path, "username"]);
+    const password = valueAtPath(model, [...path, "password"]);
+    return (
+      typeof username !== "string" ||
+      !username.trim() ||
+      typeof password !== "string" ||
+      !password.trim()
+    );
+  });
+}
+
 function firstNewError(
   before: WorkflowInspection,
   after: WorkflowInspection,
@@ -1535,6 +1588,13 @@ export function applyWorkflowEdit(
       ok: false,
       code: "VALIDATION_FAILED",
       message: "The workflow revision cannot be incremented.",
+    };
+  }
+  if (changed && hasIncompleteCredentialEdit(source, parsed.data)) {
+    return {
+      ok: false,
+      code: "VALIDATION_FAILED",
+      message: "Set both registry credential fields together.",
     };
   }
   const inspection = changed ? inspectWorkflow(source) : before;

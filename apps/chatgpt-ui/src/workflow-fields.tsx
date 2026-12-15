@@ -8,6 +8,7 @@ import {
   fieldFragment,
   fieldScopes,
   fieldValueError,
+  isRegistrySecretReference,
   readFieldValues,
   resolveFieldPath,
   valueAtPath,
@@ -92,15 +93,12 @@ function displayScalar(value: FieldScalar) {
 }
 
 function registryPasswordIsLiteral(value: unknown) {
-  return (
-    value !== undefined &&
-    !(
-      typeof value === "string" &&
-      /^\s*\$\{\{\s*secrets(?:\.[A-Za-z_][A-Za-z0-9_]*|\[['"][A-Za-z_][A-Za-z0-9_]*['"]\])\s*\}\}\s*$/.test(
-        value,
-      )
-    )
-  );
+  return value !== undefined && !isRegistrySecretReference(value);
+}
+
+function fieldRegistryPassword(spec: FieldSpec, value: unknown) {
+  if (spec.type === "credentials") return valueAtPath(value, ["password"]);
+  if (spec.path.endsWith(".credentials.password")) return value;
 }
 
 function hasLiteralRegistryPassword(model: Record<string, unknown>) {
@@ -121,6 +119,8 @@ function hasLiteralRegistryPassword(model: Record<string, unknown>) {
 }
 
 function editableFormValue(spec: FieldSpec, value: FieldValue): FieldValue {
+  if (spec.type === "credentials" && isMapValue(value))
+    return { username: value.username ?? "", password: value.password ?? "" };
   if (
     typeof value === "string" &&
     (spec.path === "on" || spec.path.endsWith(".needs"))
@@ -131,11 +131,19 @@ function editableFormValue(spec: FieldSpec, value: FieldValue): FieldValue {
 
 function existingFieldIssue(spec: FieldSpec, existing: unknown) {
   if (existing === undefined) return;
-  if (
-    spec.path.endsWith(".credentials.password") &&
-    registryPasswordIsLiteral(existing)
-  )
+  if (registryPasswordIsLiteral(fieldRegistryPassword(spec, existing)))
     return "Replace the registry password with a GitHub secret reference in YAML.";
+  if (spec.type === "credentials") {
+    if (
+      isMapValue(existing) &&
+      Object.entries(existing).every(
+        ([key, value]) =>
+          ["username", "password"].includes(key) && typeof value === "string",
+      )
+    )
+      return;
+    return "Edit this YAML value in the source editor.";
+  }
   const parsed = workflowFieldValue.safeParse(existing);
   if (
     !parsed.success ||
@@ -301,6 +309,32 @@ function FieldControl({
       );
     case "marker":
       return <code>{spec.path.split(".").at(-1)}:</code>;
+    case "credentials": {
+      const values = isMapValue(value) ? value : {};
+      return (
+        <>
+          <label className="atlas-field-control">
+            <span>Registry username</span>
+            <input
+              value={String(values.username ?? "")}
+              onChange={(event) =>
+                change({ ...values, username: event.currentTarget.value })
+              }
+            />
+          </label>
+          <label className="atlas-field-control">
+            <span>Password secret reference</span>
+            <input
+              value={String(values.password ?? "")}
+              autoComplete="off"
+              onChange={(event) =>
+                change({ ...values, password: event.currentTarget.value })
+              }
+            />
+          </label>
+        </>
+      );
+    }
     case "map":
     case "permissions":
       return (
@@ -478,12 +512,20 @@ function FieldDraft({
     ...target,
     value,
   };
+  const passwordInput = fieldRegistryPassword(spec, value);
   const literalInput =
-    spec.path.endsWith(".credentials.password") &&
-    registryPasswordIsLiteral(value);
+    passwordInput !== "" && registryPasswordIsLiteral(passwordInput);
+  const otherCredential = spec.path.endsWith(".credentials.username")
+    ? "password"
+    : spec.path.endsWith(".credentials.password")
+      ? "username"
+      : undefined;
+  const needsCredentialPair =
+    otherCredential !== undefined &&
+    !valueAtPath(model, [...path.slice(0, -1), otherCredential]);
   const preview = useMemo(
     () =>
-      existingIssue || literalInput
+      existingIssue || literalInput || needsCredentialPair
         ? undefined
         : applyWorkflowEdit(
             {
@@ -509,12 +551,15 @@ function FieldDraft({
       value,
       existingIssue,
       literalInput,
+      needsCredentialPair,
     ],
   );
   const issue =
     existingIssue ||
     (literalInput &&
       "Use a GitHub secret reference for the registry password.") ||
+    (needsCredentialPair &&
+      "Use Registry credentials to set both fields together.") ||
     error ||
     (stale
       ? "The workflow changed while this field was open."
@@ -622,7 +667,7 @@ function FieldDraft({
             )}
           </fieldset>
         )}
-        {!existingIssue && !literalInput && (
+        {!existingIssue && !literalInput && !needsCredentialPair && (
           <YamlFragment source={fieldFragment(path, value)} />
         )}
         {issue && (

@@ -193,6 +193,75 @@ jobs:
   assert.equal(balanced.match(/cancel-in-progress: true/g)?.length, 2);
   assert.match(balanced, /description: Name of the generated bundle/);
   assert.match(balanced, /# preserve/);
+
+  await editor.fill(
+    [
+      "name: Registry and matrix fixture",
+      "on: push",
+      "jobs:",
+      "  test:",
+      "    runs-on: ubuntu-latest",
+      "    container: {image: node:24} # preserve container",
+      "    services:",
+      "      db: {image: postgres:17} # preserve service",
+      "    steps:",
+      "      - run: echo fixture",
+    ].join("\n"),
+  );
+  await app.getByRole("button", { name: "Fields", exact: true }).click();
+  for (const path of [
+    "jobs.test.container.credentials",
+    "jobs.test.services.db.credentials",
+  ]) {
+    await chooseField(path + ".username");
+    await shelf
+      .getByText("Use Registry credentials to set both fields together.")
+      .waitFor();
+    assert.equal(await addField.isEnabled(), false);
+    await chooseField(path);
+    await shelf
+      .getByRole("textbox", { name: "Registry username", exact: true })
+      .fill("fixture-user");
+    const password = shelf.getByRole("textbox", {
+      name: "Password secret reference",
+    });
+    await password.fill("FAKE_REJECTED_LITERAL");
+    await shelf.getByText(/Use a GitHub secret reference/).waitFor();
+    assert.equal(await addField.isEnabled(), false);
+    assert.equal(await shelf.getByLabel("YAML fragment").count(), 0);
+    assert.equal(await shelf.getByText("Review diff").count(), 0);
+    await password.fill("$" + "{{ secrets.REGISTRY_TOKEN }}");
+    await addField.click();
+    await shelf
+      .getByText("Applied to the workflow.", { exact: true })
+      .waitFor();
+  }
+  const exclusion = "jobs.test.strategy.matrix.exclude";
+  await chooseField(exclusion);
+  await shelf
+    .getByText("Add matrix values for this job before excluding combinations.")
+    .waitFor();
+  assert.equal(await addField.isEnabled(), false);
+  await chooseField("jobs.test.strategy.matrix.node");
+  await addField.click();
+  await shelf.getByText("Applied to the workflow.", { exact: true }).waitFor();
+  await chooseField(exclusion);
+  await shelf
+    .getByRole("textbox", { name: "Exclude combinations" })
+    .fill('[{"node":22}]');
+  await addField.click();
+  await shelf.getByText("Applied to the workflow.", { exact: true }).waitFor();
+  await shelf.getByRole("button", { name: "Open YAML", exact: true }).click();
+  const assembled = await editor.innerText();
+  assert.equal(assembled.match(/username: fixture-user/g)?.length, 2);
+  assert.equal(
+    assembled.match(/password:.*secrets.REGISTRY_TOKEN/g)?.length,
+    2,
+  );
+  assert.doesNotMatch(assembled, /FAKE_REJECTED_LITERAL/);
+  assert.match(assembled, /# preserve container/);
+  assert.match(assembled, /# preserve service/);
+  assert.match(assembled, /exclude:\s*-\s*node:\s*22/);
   assert.deepEqual(errors, []);
   console.log(
     "Verified matrix chips, typed fields on the selected job, two YAML edits, simulation, narrow layout, and source fallback for incompatible forms and literal registry passwords.",

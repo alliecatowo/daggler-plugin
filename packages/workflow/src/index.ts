@@ -405,6 +405,7 @@ export {
   fieldBinding,
   fieldFragment,
   fieldValueError,
+  isRegistrySecretReference,
   readFieldValues,
   resolveFieldPath,
   valueAtPath,

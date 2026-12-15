@@ -11,6 +11,7 @@ export type FieldControl =
   | "toggle"
   | "map"
   | "permissions"
+  | "credentials"
   | "objects"
   | "expression"
   | "script"
@@ -575,6 +576,13 @@ for (const scope of ["Container", "Services"]) {
     "reference",
     scope === "Container" ? "node:24" : "postgres:17",
     "Containerized jobs and services require a Linux runner.",
+  );
+  f(
+    "credentials",
+    "Registry credentials",
+    "credentials",
+    { username: "", password: "" },
+    "Set the registry username and a GitHub secret reference together.",
   );
   f(
     "credentials.username",
