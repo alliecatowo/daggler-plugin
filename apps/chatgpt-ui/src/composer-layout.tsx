@@ -22,19 +22,33 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const width = root.clientWidth;
   const height = root.clientHeight;
   const reported = rectangle.array().safeParse(rectangles).data ?? [];
-  // Work can report an expanded composer in pane pixels while its iframe
-  // uses a doubled CSS viewport. When both interpretations fit, leave room
-  // for both and offer recovery only if neither shares a usable region.
+  // Work can report pane pixels while its iframe uses a doubled CSS viewport.
+  // In a split pane, the reported chat can extend beyond its right edge while
+  // staying anchored near its physical bottom. Reserve both interpretations.
+  const halfWidth = width / 2;
+  const halfHeight = height / 2;
   const expandedComposer = reported.some((rect) => rect.height >= height / 3);
+  const clippedComposer = reported.some(({ x, y, width: w, height: h }) => {
+    const bottomInset = halfHeight - y - h;
+    return (
+      x < halfWidth &&
+      x + w > halfWidth &&
+      bottomInset >= 0 &&
+      bottomInset <= 24
+    );
+  });
   const fitsHalfViewport = reported.every(({ x, y, width: w, height: h }) => {
     const right = x + w;
     const bottom = y + h;
     return (
-      right > 0 && bottom > 0 && right <= width / 2 && bottom <= height / 2
+      right > 0 &&
+      (right <= halfWidth || (clippedComposer && x < halfWidth)) &&
+      bottom > 0 &&
+      bottom <= halfHeight
     );
   });
   const bounds =
-    expandedComposer && fitsHalfViewport
+    (expandedComposer || clippedComposer) && fitsHalfViewport
       ? [
           ...reported,
           ...reported.map(({ x, y, width, height }) => ({
