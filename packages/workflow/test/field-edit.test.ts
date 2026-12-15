@@ -104,6 +104,90 @@ test("fields refuse conflicting forms, attached comments, a missing job and inva
   );
 });
 
+test("cancel in progress requires a concurrency group in the same scope", () => {
+  const workflowGroup = field("concurrency.group", "expression", "ci");
+  const workflowCancel = field(
+    "concurrency.cancel-in-progress",
+    "toggle",
+    true,
+  );
+  const jobTarget = { jobId: "test" };
+  const jobGroup = field(
+    "jobs.test.concurrency.group",
+    "expression",
+    "test",
+    jobTarget,
+  );
+  const jobCancel = field(
+    "jobs.test.concurrency.cancel-in-progress",
+    "toggle",
+    false,
+    jobTarget,
+  );
+  for (const commands of [[workflowCancel], [workflowGroup, jobCancel]]) {
+    const rejected = edit(commands);
+    assert.ok(!rejected.ok);
+    assert.match(rejected.message, /Set Concurrency group first/);
+  }
+
+  const scalar = edit(
+    [workflowCancel],
+    source.replace("jobs:", "concurrency: existing-group # keep\r\njobs:"),
+  );
+  assert.ok(!scalar.ok);
+  assert.match(scalar.message, /Expand the concurrency group in YAML/);
+
+  const applied = edit([workflowGroup, workflowCancel, jobGroup, jobCancel]);
+  assert.ok(applied.ok, applied.ok ? undefined : applied.message);
+  assert.deepEqual(parse(applied.source).concurrency, {
+    group: "ci",
+    "cancel-in-progress": true,
+  });
+  assert.deepEqual(parse(applied.source).jobs.test.concurrency, {
+    group: "test",
+    "cancel-in-progress": false,
+  });
+  assert.ok(applied.source.includes("# preserve"));
+  assert.ok(!applied.source.replaceAll("\r\n", "").includes("\n"));
+});
+
+test("a reusable workflow output description requires a value for that output", () => {
+  const outputValue = "$" + "{{ jobs.build.outputs.report }}";
+  const published = field(
+    "on.workflow_call.outputs.bundle.value",
+    "expression",
+    outputValue,
+    { binding: "report" },
+  );
+  const description = field(
+    "on.workflow_call.outputs.bundle.description",
+    "text",
+    "Build report",
+    { binding: "report" },
+  );
+  const rejected = edit([description]);
+  assert.ok(!rejected.ok);
+  assert.match(rejected.message, /Set Published output first/);
+
+  const differentOutput = field(
+    "on.workflow_call.outputs.bundle.value",
+    "expression",
+    outputValue,
+    { binding: "other" },
+  );
+  const rejectedDifferentOutput = edit([differentOutput, description]);
+  assert.ok(!rejectedDifferentOutput.ok);
+  assert.match(rejectedDifferentOutput.message, /Set Published output first/);
+
+  const applied = edit([published, description]);
+  assert.ok(applied.ok, applied.ok ? undefined : applied.message);
+  assert.deepEqual(parse(applied.source).on.workflow_call.outputs, {
+    report: { value: outputValue, description: "Build report" },
+  });
+  assert.ok(applied.source.includes("# triggers"));
+  assert.ok(!applied.source.replaceAll("\r\n", "").includes("\n"));
+});
+
 test("the shell command field keeps multiline scripts exact in block and flow YAML", () => {
   const script = "echo one\necho two\n";
   for (const jobId of ["build", "package"]) {

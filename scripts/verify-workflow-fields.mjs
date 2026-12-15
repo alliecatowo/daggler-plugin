@@ -131,6 +131,68 @@ jobs:
   assert.equal(await shelf.getByText("Review diff").count(), 0);
   await shelf.getByRole("button", { name: "Open YAML", exact: true }).click();
   assert.match(await editor.innerText(), /FAKE_REGISTRY_PASSWORD/);
+
+  await editor.fill(
+    [
+      "name: Field prerequisites",
+      "on: [push, workflow_call]",
+      "jobs:",
+      "  build:",
+      "    runs-on: ubuntu-latest",
+      "    outputs:",
+      "      bundle: fixture",
+      "    steps:",
+      "      - run: echo fixture # preserve",
+    ].join("\n"),
+  );
+  await app.getByRole("button", { name: "Fields", exact: true }).click();
+  const chooseField = async (path) => {
+    await finder.fill(path);
+    await shelf
+      .getByRole("navigation", { name: "Fields", exact: true })
+      .getByText(path, { exact: true })
+      .click();
+  };
+  const addField = shelf.getByRole("button", {
+    name: "Add field",
+    exact: true,
+  });
+  for (const { field, prerequisite, guidance } of [
+    {
+      field: "concurrency.cancel-in-progress",
+      prerequisite: "concurrency.group",
+      guidance: "Set Concurrency group first.",
+    },
+    {
+      field: "jobs.test.concurrency.cancel-in-progress",
+      prerequisite: "jobs.test.concurrency.group",
+      guidance: "Set Concurrency group first.",
+    },
+    {
+      field: "on.workflow_call.outputs.bundle.description",
+      prerequisite: "on.workflow_call.outputs.bundle.value",
+      guidance: "Set Published output first for this output name.",
+    },
+  ]) {
+    await chooseField(field);
+    await shelf.getByRole("status").getByText(guidance).waitFor();
+    assert.equal(await addField.isEnabled(), false);
+    await chooseField(prerequisite);
+    await addField.click();
+    await shelf
+      .getByText("Applied to the workflow.", { exact: true })
+      .waitFor();
+    await chooseField(field);
+    await addField.click();
+    await shelf
+      .getByText("Applied to the workflow.", { exact: true })
+      .waitFor();
+  }
+  await shelf.getByRole("button", { name: "Open YAML", exact: true }).click();
+  const balanced = await editor.innerText();
+  assert.equal(balanced.match(/cancel-in-progress: true/g)?.length, 2);
+  assert.match(balanced, /description: Name of the generated bundle/);
+  assert.match(balanced, /# preserve/);
   assert.deepEqual(errors, []);
   console.log(
     "Verified matrix chips, typed fields on the selected job, two YAML edits, simulation, narrow layout, and source fallback for incompatible forms and literal registry passwords.",

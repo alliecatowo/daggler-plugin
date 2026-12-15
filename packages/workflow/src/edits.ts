@@ -703,8 +703,27 @@ function fieldContext(
     )
       return fieldProblem("Add the job container image first.");
   }
+  const leaf = String(path.at(-1));
+  if (path.at(-2) === "concurrency" && leaf === "cancel-in-progress") {
+    const concurrencyPath = path.slice(0, -1);
+    const group = valueAtPath(model, [...concurrencyPath, "group"]);
+    if (typeof group !== "string" || !group.trim())
+      return fieldProblem(
+        typeof valueAtPath(model, concurrencyPath) === "string"
+          ? "Expand the concurrency group in YAML to a mapping with a group key first."
+          : "Set Concurrency group first.",
+      );
+  }
   if (path[0] === "on" && path.length >= 3) {
-    const leaf = String(path.at(-1));
+    if (
+      path[1] === "workflow_call" &&
+      path[2] === "outputs" &&
+      leaf === "description"
+    ) {
+      const outputValue = valueAtPath(model, [...path.slice(0, -1), "value"]);
+      if (typeof outputValue !== "string" || !outputValue.trim())
+        return fieldProblem("Set Published output first for this output name.");
+    }
     if (/^(branches|paths|tags)(-ignore)?$/.test(leaf)) {
       const other = leaf.endsWith("-ignore")
         ? leaf.slice(0, -7)
