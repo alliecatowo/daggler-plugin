@@ -288,9 +288,9 @@ test("protected event methods challenge over HTTP and preserve public discovery"
   const reopenDraft = tools.find(({ name }) => name === "get_workflow_draft");
   const uri = (createDraft?._meta?.ui as { resourceUri?: string } | undefined)
     ?.resourceUri;
-  assert.equal(uri, "ui://daggler/private-draft-v7.html");
+  assert.equal(uri, "ui://daggler/private-draft-v8.html");
   assert.deepEqual(reopenDraft?._meta?.ui, { resourceUri: uri });
-  const workflowUri = "ui://daggler/workflow-v7.html";
+  const workflowUri = "ui://daggler/workflow-v8.html";
   const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
   const previewDiff = tools.find(
     ({ name }) => name === "preview_workflow_diff",
@@ -304,12 +304,14 @@ test("protected event methods challenge over HTTP and preserve public discovery"
     [workflowUri, "ui://daggler/workflow-v4.html"],
     [workflowUri, "ui://daggler/workflow-v5.html"],
     [workflowUri, "ui://daggler/workflow-v6.html"],
+    [workflowUri, "ui://daggler/workflow-v7.html"],
     [uri, "ui://daggler/private-draft.html"],
     [uri, "ui://daggler/private-draft-v2.html"],
     [uri, "ui://daggler/private-draft-v3.html"],
     [uri, "ui://daggler/private-draft-v4.html"],
     [uri, "ui://daggler/private-draft-v5.html"],
     [uri, "ui://daggler/private-draft-v6.html"],
+    [uri, "ui://daggler/private-draft-v7.html"],
   ]) {
     const [current, legacy] = await Promise.all([
       client.readResource({ uri: currentUri }),
