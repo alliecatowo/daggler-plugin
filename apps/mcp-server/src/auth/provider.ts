@@ -332,6 +332,26 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     if (flow.clientState !== undefined)
       url.searchParams.set("state", flow.clientState);
     url.searchParams.set("iss", this.issuer.href);
+    // Chromium applies the consent form's form-action to the entire redirect
+    // chain. Start a fresh navigation to the validated client callback so a
+    // connector can relay back to the marketplace without widening that policy.
+    if (
+      parameters.code &&
+      res.req.method === "POST" &&
+      res.req.accepts("json", "html") === "html"
+    ) {
+      res
+        .set(
+          "Content-Security-Policy",
+          "default-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'",
+        )
+        .set("Refresh", "0; url=" + url.href)
+        .type("html")
+        .send(
+          "<!doctype html><title>Daggler</title><p>Returning to the plugin…</p>",
+        );
+      return;
+    }
     res.redirect(303, url.href);
   }
 

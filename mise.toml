@@ -81,9 +81,9 @@ description = "Install the pinned headless Chromium used by the widget smoke tes
 run = "pnpm exec playwright-core install --only-shell chromium"
 
 [tasks."browser:smoke"]
-description = "Exercise the widget in Chromium against a simulated MCP Apps host"
+description = "Exercise the reviewer callback and widget in Chromium against simulated hosts"
 depends = ["build"]
-run = "node scripts/smoke-widget.mjs"
+run = ["node scripts/smoke-reviewer.mjs", "node scripts/smoke-widget.mjs"]
 
 [tasks.ci]
 description = "Run the full GitHub Actions check with a single shared build"
