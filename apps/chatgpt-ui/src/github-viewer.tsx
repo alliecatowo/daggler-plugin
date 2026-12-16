@@ -412,7 +412,7 @@ export function GitHubViewer({
               <>
                 <AskChatGPTAction
                   key={repair.prompt}
-                  label="Fix with GPT"
+                  label="Draft fix in ChatGPT"
                   prompt={repair.prompt}
                   onAsk={onAsk}
                   sendImmediately
