@@ -131,7 +131,7 @@ try {
   });
   assert.equal(entrypoint.isError, undefined);
   const homeResult = await client.callTool({
-    name: "open_daggler_workspace",
+    name: "open_github_actions_workflow_home",
     arguments: {},
   });
   assert.equal(homeResult.structuredContent.kind, "workspace-home");

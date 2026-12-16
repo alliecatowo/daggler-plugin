@@ -19,9 +19,11 @@ try {
   const options = { timeout: 10_000 };
   await client.connect(transport, options);
   const { tools } = await client.listTools({}, options);
-  const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
+  const workspace = tools.find(
+    ({ name }) => name === "open_github_actions_workflow_home",
+  );
   assert.ok(workspace, "Workspace tool was not registered");
-  assert.equal(workspace.title, "Daggler");
+  assert.equal(workspace.title, "Open GitHub Actions workflow home");
   const compatibility = tools.find(
     ({ name }) => name === "open_example_workflow",
   );

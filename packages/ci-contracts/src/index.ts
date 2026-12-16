@@ -401,6 +401,7 @@ export const githubViewSchema = z.discriminatedUnion("kind", [
 export type GitHubView = z.infer<typeof githubViewSchema>;
 export type LiveRun = z.infer<typeof liveRunSchema>;
 
+export const workflowHomeToolName = "open_github_actions_workflow_home";
 export const draftReviewTraceKey = "daggler/reviewTrace";
 
 const dispatchInputs = z

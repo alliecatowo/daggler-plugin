@@ -81,7 +81,7 @@ To test the HTTP endpoint independently before using a host, run:
 mise exec -- pnpm dlx @modelcontextprotocol/inspector@2.18.0
 ```
 
-Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_daggler_workspace`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
+Choose **Streamable HTTP**, connect to `http://127.0.0.1:8787/mcp`, and call `open_github_actions_workflow_home`. Use `validate_workflow` for YAML supplied explicitly to the tool. Remote ChatGPT requires an accessible HTTPS deployment. A loopback URL is for local development.
 
 ## Inspect a local workflow
 

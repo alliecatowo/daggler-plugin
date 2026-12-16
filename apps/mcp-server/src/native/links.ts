@@ -1,4 +1,5 @@
 import {
+  workflowHomeToolName,
   githubId,
   repositoryInput,
   parseGitHubAppPath,
@@ -105,7 +106,7 @@ export function parseReference(uri: URL): ReferenceTarget | undefined {
 
 export function hostedApplication(
   pluginId?: string,
-  entrypointTool = "open_daggler_workspace",
+  entrypointTool = workflowHomeToolName,
 ) {
   if (pluginId === undefined) return undefined;
   return z

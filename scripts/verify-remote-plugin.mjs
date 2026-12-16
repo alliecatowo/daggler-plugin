@@ -203,10 +203,19 @@ export async function verifyRemotePlugin({ origin, anonymous, events }) {
     await client.connect(transport, options);
     const { tools } = await client.listTools({}, options);
     const workspace = tools.find(
-      ({ name }) => name === "open_daggler_workspace",
+      ({ name }) => name === "open_github_actions_workflow_home",
     );
     assert.ok(workspace, "The public workspace tool is missing");
     assert.equal(workspace.annotations?.readOnlyHint, true);
+    assert.ok(!tools.some(({ name }) => name === "open_daggler_workspace"));
+    if (!anonymous) {
+      const edit = tools.find(({ name }) => name === "apply_workflow_edit");
+      assert.equal(
+        edit?.annotations?.destructiveHint,
+        true,
+        "Private draft edits must advertise destructiveHint: true",
+      );
+    }
     const uri = workspace._meta?.ui?.resourceUri;
     assert.equal(typeof uri, "string", "The workspace tool has no UI resource");
 
