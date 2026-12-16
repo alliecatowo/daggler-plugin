@@ -9,7 +9,7 @@ import { makeReference, parseReference } from "../src/native/links.ts";
 
 const app = {
   pluginId: "plugin_daggler_test",
-  entrypointTool: "open_daggler_workspace",
+  entrypointTool: "open_github_actions_workflow_home",
 };
 const repo = { owner: "Acme", repo: "pipeline" };
 const target = { ...repo, runId: 147, attempt: 2 };
@@ -36,7 +36,7 @@ test("native links put an exact verified target in one encoded app-path paramete
   assert.equal(web.origin, "https://chatgpt.com");
   assert.equal(
     web.pathname,
-    "/plugins/plugin_daggler_test/app/open_daggler_workspace",
+    "/plugins/plugin_daggler_test/app/open_github_actions_workflow_home",
   );
   assert.equal(web.searchParams.get("path"), expectedPath);
   assert.equal(new URL(reference.desktopUrl!).protocol, "codex:");
@@ -92,7 +92,6 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
     resourceMetadataUrl:
       "https://daggler.test/.well-known/oauth-protected-resource/mcp",
     hostedPluginId: app.pluginId,
-    hostedEntrypointTool: app.entrypointTool,
     fetch: async (url, options) => {
       const { pathname, href, searchParams } = new URL(String(url));
       calls.push(pathname);
@@ -251,7 +250,7 @@ test("MCP advertises app-only mention search and rechecks auth on mentions, read
   );
   assert.match(
     JSON.stringify(link),
-    /https:\/\/chatgpt.com\/plugins\/plugin_daggler_test/,
+    /https:\/\/chatgpt\.com\/plugins\/plugin_daggler_test\/app\/open_github_actions_workflow_home\?/,
   );
   const scoped = await client.callTool({
     name: "get_github_link",

@@ -34,8 +34,10 @@ test("the sidebar shortcut and native form both create reviewable local drafts",
     await server.close();
   });
   const tools = await client.listTools();
-  const home = tools.tools.find((t) => t.name === "open_daggler_workspace");
-  assert.equal(home?.title, "Daggler");
+  const home = tools.tools.find(
+    (t) => t.name === "open_github_actions_workflow_home",
+  );
+  assert.equal(home?.title, "Open GitHub Actions workflow home");
   const metadata = home?._meta?.["openai/ui"] as {
     preferredModelDisplayMode?: string;
     entrypoints: {
@@ -54,7 +56,9 @@ test("the sidebar shortcut and native form both create reviewable local drafts",
   assert.equal(action?.title, "New workflow");
   const name = action?.target.name;
   assert.equal(name, "open_workflow_builder");
-  const workspace = await client.callTool({ name: "open_daggler_workspace" });
+  const workspace = await client.callTool({
+    name: "open_github_actions_workflow_home",
+  });
   assert.equal(workspace.structuredContent?.kind, "workspace-home");
   const open = await client.callTool({ name, arguments: {} });
   assert.equal(

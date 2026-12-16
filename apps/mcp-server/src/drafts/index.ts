@@ -99,7 +99,11 @@ const annotateRead = {
   destructiveHint: false,
   idempotentHint: true,
 };
-const annotateUpdate = { ...annotateRead, readOnlyHint: false };
+const annotateUpdate = {
+  ...annotateRead,
+  readOnlyHint: false,
+  destructiveHint: true,
+};
 const annotateCreate = {
   ...annotateRead,
   readOnlyHint: false,
@@ -462,7 +466,7 @@ export function registerDraftTools(
         decision: z.enum(["accept", "discard"]),
       }),
       outputSchema: output,
-      annotations: { ...annotateUpdate, destructiveHint: true },
+      annotations: annotateUpdate,
       _meta: {
         ..._meta,
         ui: { resourceUri: options.workflowResourceUri, visibility: ["app"] },
@@ -504,7 +508,7 @@ export function registerDraftTools(
     {
       title: "Apply targeted edits to a workflow draft",
       description:
-        "Apply typed edits using the exact draftId and expectedRevision from the user's current Daggler context or explicitly named draft. If chat contains no current target, competing targets, or an unsaved buffer, ask the user to use Edit in ChatGPT in the intended draft. Never infer the active draft from earlier messages or bump the expected revision after a conflict. Reuse the operation ID for retries of the same edit. The result opens the updated private work; it never writes a repository or local file.",
+        "Edit a private draft and show the result. Edits can remove jobs or steps and replace YAML. No repository or local file is written. Use the exact draftId and expectedRevision from the user's current Daggler context or explicitly named draft. For missing or competing targets or an unsaved buffer, ask the user to use Edit in ChatGPT in the intended draft. Never infer a target from earlier messages or bump the revision after a conflict. Reuse the operation ID for retries of the same edit.",
       inputSchema: inputId.extend({
         expectedRevision: revision,
         operationId: z

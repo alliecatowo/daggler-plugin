@@ -138,8 +138,16 @@ test("reviewer PKCE sessions only see the synthetic run and their own expiring p
       .isError,
     true,
   );
+  const { tools } = await demo.listTools();
+  const home = tools.find(
+    ({ name }) => name === "open_github_actions_workflow_home",
+  );
+  const edit = tools.find(({ name }) => name === "apply_workflow_edit");
+  assert.ok(home && edit);
+  assert.equal(home.annotations?.readOnlyHint, true);
+  assert.equal(edit.annotations?.destructiveHint, true);
   assert.equal(
-    (await call("open_daggler_workspace")).structuredContent?.kind,
+    (await call(home.name)).structuredContent?.kind,
     "workspace-home",
   );
   assert.match(
@@ -188,7 +196,7 @@ test("reviewer PKCE sessions only see the synthetic run and their own expiring p
   assert.equal(typeof draftId, "string");
   assert.equal(
     (
-      await call("apply_workflow_edit", {
+      await call(edit.name, {
         draftId,
         expectedRevision: 0,
         operationId: randomUUID(),
@@ -239,7 +247,7 @@ test("reviewer PKCE sessions only see the synthetic run and their own expiring p
     )._meta?.code,
     "NOT_FOUND",
   );
-  const names = (await demo.listTools()).tools.map((tool) => tool.name);
+  const names = tools.map((tool) => tool.name);
   assert.ok(
     !names.some((name) =>
       /^publish|prepare_run_action|dispatch|rerun|hotel/.test(name),

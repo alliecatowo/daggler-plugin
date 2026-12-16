@@ -1,4 +1,5 @@
 import {
+  workflowHomeToolName,
   draftReviewTraceKey,
   githubViewSchema,
   previewSchema,
@@ -464,7 +465,7 @@ export function useWorkflowHost() {
       history.current = [];
       const linkedRead = home ? undefined : deepLinkTool(link);
       const tool = home
-        ? { name: "open_daggler_workspace", arguments: {} }
+        ? { name: workflowHomeToolName, arguments: {} }
         : linkedRead;
       if (!tool) {
         setState({ kind: "error", message: "This Daggler link is invalid." });
@@ -820,11 +821,7 @@ export function useWorkflowHost() {
 
   function openWorkspaceHome() {
     if (activeHost.current) {
-      void openGitHubTool(
-        "open_daggler_workspace",
-        {},
-        { retainPrevious: false },
-      );
+      void openGitHubTool(workflowHomeToolName, {}, { retainPrevious: false });
       return;
     }
     ++requestId.current;

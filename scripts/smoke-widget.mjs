@@ -631,7 +631,7 @@ const hostHtml = `<!doctype html>
         actionlint: query.has("remoteLint") ? {available: true, version: "1.7.12"} : {available: false}
       }}});
     }
-    if (method === "tools/call" && params.name === "open_daggler_workspace") {
+    if (method === "tools/call" && params.name === "open_github_actions_workflow_home") {
       send({id, result: workspaceHome});
     }
     if (method === "ui/request-display-mode") {
@@ -1344,7 +1344,7 @@ try {
     name: "Daggler",
     exact: true,
   });
-  const openHome = { name: "open_daggler_workspace", arguments: {} };
+  const openHome = { name: "open_github_actions_workflow_home", arguments: {} };
   await homeHeading.waitFor();
   assert.deepEqual(await githubToolCalls(), []);
   await page.reload();

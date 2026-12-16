@@ -36,10 +36,10 @@ test("MCP opens the workspace and exposes file handling and static validation", 
 
   const { tools } = await client.listTools();
   const workspace = tools.find(
-    (tool) => tool.name === "open_daggler_workspace",
+    (tool) => tool.name === "open_github_actions_workflow_home",
   );
   assert(workspace);
-  assert.equal(workspace.title, "Daggler");
+  assert.equal(workspace.title, "Open GitHub Actions workflow home");
   const compatibility = tools.find(
     (tool) => tool.name === "open_example_workflow",
   );
@@ -49,7 +49,12 @@ test("MCP opens the workspace and exposes file handling and static validation", 
     visibility: ["app"],
   });
   assert.equal(compatibility._meta?.["openai/ui"], undefined);
-  assert.equal(workspace.annotations?.readOnlyHint, true);
+  assert.deepEqual(workspace.annotations, {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
   assert.deepEqual(workspace._meta?.ui, { resourceUri: WORKFLOW_RESOURCE_URI });
   assert.deepEqual(workspace._meta?.["openai/ui"], {
     preferredModelDisplayMode: "fullscreen",
@@ -288,10 +293,20 @@ test("protected event methods challenge over HTTP and preserve public discovery"
   const reopenDraft = tools.find(({ name }) => name === "get_workflow_draft");
   const uri = (createDraft?._meta?.ui as { resourceUri?: string } | undefined)
     ?.resourceUri;
-  assert.equal(uri, "ui://daggler/private-draft-v14.html");
+  assert.equal(uri, "ui://daggler/private-draft-v15.html");
   assert.deepEqual(reopenDraft?._meta?.ui, { resourceUri: uri });
-  const workflowUri = "ui://daggler/workflow-v14.html";
-  const workspace = tools.find(({ name }) => name === "open_daggler_workspace");
+  const workflowUri = "ui://daggler/workflow-v15.html";
+  assert.ok(!tools.some(({ name }) => name === "open_daggler_workspace"));
+  const edit = tools.find(({ name }) => name === "apply_workflow_edit");
+  assert.deepEqual(edit?.annotations, {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false,
+  });
+  const workspace = tools.find(
+    ({ name }) => name === "open_github_actions_workflow_home",
+  );
   const previewDiff = tools.find(
     ({ name }) => name === "preview_workflow_diff",
   );
@@ -311,6 +326,7 @@ test("protected event methods challenge over HTTP and preserve public discovery"
     [workflowUri, "ui://daggler/workflow-v11.html"],
     [workflowUri, "ui://daggler/workflow-v12.html"],
     [workflowUri, "ui://daggler/workflow-v13.html"],
+    [workflowUri, "ui://daggler/workflow-v14.html"],
     [uri, "ui://daggler/private-draft.html"],
     [uri, "ui://daggler/private-draft-v2.html"],
     [uri, "ui://daggler/private-draft-v3.html"],
@@ -324,6 +340,7 @@ test("protected event methods challenge over HTTP and preserve public discovery"
     [uri, "ui://daggler/private-draft-v11.html"],
     [uri, "ui://daggler/private-draft-v12.html"],
     [uri, "ui://daggler/private-draft-v13.html"],
+    [uri, "ui://daggler/private-draft-v14.html"],
   ]) {
     const [current, legacy] = await Promise.all([
       client.readResource({ uri: currentUri }),

@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { workflowHomeToolName } from "@daggler/ci-contracts";
 import {
   inspectWorkflow,
   MAX_WORKFLOW_SOURCE_LENGTH,
@@ -87,7 +88,7 @@ export function createMcpServer({
 
   // Hosts cache widget content by URI. Give new hosted artifacts a release
   // identity while keeping the old resource addresses available to prior chats.
-  const widgetVersion = !local && versionHostedWidgets ? 14 : 1;
+  const widgetVersion = !local && versionHostedWidgets ? 15 : 1;
   const widgetUri = (uri: string, version = widgetVersion) =>
     version > 1 ? uri.replace(/\.html$/, `-v${version}.html`) : uri;
   const workflowResourceUri = widgetUri(WORKFLOW_RESOURCE_URI);
@@ -185,7 +186,12 @@ export function createMcpServer({
 
   const workspaceHomeSchema = z.object({ kind: z.literal("workspace-home") });
   const openWorkspace = async () => ({
-    content: [{ type: "text" as const, text: "Opened Daggler." }],
+    content: [
+      {
+        type: "text" as const,
+        text: "Opened the GitHub Actions workflow home screen.",
+      },
+    ],
     structuredContent: { kind: "workspace-home" },
     _meta: {
       githubAvailable: Boolean(auth || reviewer),
@@ -195,11 +201,11 @@ export function createMcpServer({
 
   registerAppTool(
     server,
-    "open_daggler_workspace",
+    workflowHomeToolName,
     {
-      title: "Daggler",
+      title: "Open GitHub Actions workflow home",
       description:
-        "Open Daggler to browse an authorized GitHub repository, work with local workflow files, or create a workflow.",
+        "Open Daggler’s GitHub Actions workflow home screen. Depending on the host and connection, you can browse repositories and runs, open local YAML, or start a new workflow.",
       inputSchema: z.object({}),
       outputSchema: workspaceHomeSchema,
       annotations: readOnly,
