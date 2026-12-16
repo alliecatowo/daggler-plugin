@@ -588,9 +588,20 @@ test("the MCP confirmation tool is widget-only and read scopes never issue appro
   context.after(() => client.close());
   context.after(() => mcp.close());
   const { tools } = await client.listTools();
-  const prepareSchema = tools.find(
-    ({ name }) => name === "prepare_run_action",
-  )?.inputSchema;
+  const prepareTool = tools.find(({ name }) => name === "prepare_run_action");
+  assert.ok(prepareTool);
+  assert.match(prepareTool.description ?? "", /rerun or manual dispatch/);
+  assert.match(prepareTool.description ?? "", /does not start a run/);
+  assert.deepEqual(prepareTool.annotations, {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: false,
+    openWorldHint: true,
+  });
+  assert.deepEqual(prepareTool._meta?.securitySchemes, [
+    { type: "oauth2", scopes: ["ci:run"] },
+  ]);
+  const prepareSchema = prepareTool.inputSchema;
   assert.equal(prepareSchema?.type, "object");
   assert.ok(prepareSchema.properties?.action);
   assert.ok(prepareSchema.properties?.runId);
@@ -602,11 +613,26 @@ test("the MCP confirmation tool is widget-only and read scopes never issue appro
     visibility: ["app"],
   });
 
-  const prepare = { name: "prepare_run_action", arguments: rerun };
+  const prepare = { name: prepareTool.name, arguments: rerun };
   assert.equal((await client.callTool(prepare)).isError, true);
   assert.deepEqual(calls, []);
   scopes = ["ci:run"];
+  const dispatchReview = await client.callTool({
+    name: prepareTool.name,
+    arguments: dispatch,
+  });
+  assert.equal(
+    dispatchReview.structuredContent?.kind,
+    "github-run-action-preview",
+  );
+  assert.deepEqual(dispatchReview.structuredContent?.target, {
+    ...dispatch,
+    owner: "acme",
+    repositoryId: policy.repositoryId,
+    headSha: sha,
+  });
   const review = await client.callTool(prepare);
+  assert.equal(review.structuredContent?.kind, "github-run-action-preview");
   const approvalToken = review._meta?.approvalToken;
   assert.equal(typeof approvalToken, "string");
   assert.ok(
