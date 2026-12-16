@@ -283,7 +283,10 @@ export function createDagglerAuthFromEnv(
     clientSecret,
     databasePath,
     encryptionKey: Buffer.from(key, "base64url"),
-    redirectUris: env.DAGGLER_OAUTH_REDIRECT_URIS?.split(",")
+    redirectUris: [
+      ...(env.DAGGLER_OAUTH_REDIRECT_URIS?.split(",") ?? []),
+      env.DAGGLER_MARKETPLACE_REDIRECT_URI ?? "",
+    ]
       .map((redirect) => redirect.trim())
       .filter(Boolean),
     reviewerPasswordHash: env.DAGGLER_REVIEWER_PASSWORD_SHA256,
