@@ -106,3 +106,7 @@ Follow [AGENTS.md](AGENTS.md) for issue state, worktree ownership, and verificat
 - `plugin.json`, `mcp.json` and `skills/setup` define local plugin packaging and onboarding.
 
 The hosted path supports GitHub App user OAuth and signed CI events. The local package supports creating and opening local YAML without a GitHub account. Workflow changes remain drafts until a user saves through a compatible file host or copies the YAML. GitHub Actions results are tracked separately from static validation. Rerun and manual-dispatch controls require an Actions-write GitHub App installation, repository push access and an MCP client that requests `ci:run`; each action has a separate review and confirmation. The deployed app remains read-only unless its owner explicitly approves that permission.
+
+## License
+
+Original Daggler code is source-available under the [PolyForm Small Business License 1.0.0](LICENSE). Third-party components retain their respective licenses and notices.
