@@ -125,7 +125,27 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
       headers: { "content-type": "application/json" },
     });
   }
-  assert.equal((await register("https://local.example/callback")).status, 400);
+  const otherRedirect = await register("https://local.example/callback");
+  assert.equal(otherRedirect.status, 400);
+  assert.equal(
+    (await otherRedirect.json()).error_description,
+    "DCR_REDIRECT_NOT_ALLOWED",
+  );
+  for (const [method, reason] of [
+    [undefined, "DCR_METHOD_MISSING"],
+    ["unrecognized", "DCR_METHOD_UNSUPPORTED"],
+  ] as const) {
+    const rejected = await fetch(metadata.registration_endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        redirect_uris: [secureRedirect],
+        token_endpoint_auth_method: method,
+      }),
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).error_description, reason);
+  }
   assert.equal((await register(secureRedirect, "ci:run")).status, 201);
   assert.equal((await register(secureRedirect, "ci:publish")).status, 400);
   const registered = await register(secureRedirect);
