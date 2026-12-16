@@ -57,7 +57,7 @@ try {
     });
   });
   const fix = details.getByRole("button", {
-    name: "Fix with GPT",
+    name: "Draft fix in ChatGPT",
     exact: true,
   });
   await fix.click();
@@ -86,7 +86,9 @@ try {
   await page.evaluate(() => {
     window.repairPrompt = null;
   });
-  await app.getByRole("button", { name: "Fix with GPT", exact: true }).click();
+  await app
+    .getByRole("button", { name: "Draft fix in ChatGPT", exact: true })
+    .click();
   await page.waitForFunction(() => window.repairPrompt !== null);
   const repairFromSuccessfulStep = await page.evaluate(
     () => window.repairPrompt.content[0].text,

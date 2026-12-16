@@ -455,7 +455,7 @@ export function InlineCard({
                       ? "Open draft"
                       : "Explore workflow";
   const askLabel = repair
-    ? "Fix with GPT"
+    ? "Draft fix in ChatGPT"
     : result.kind === "ready" && result.document.sourceKind === "draft"
       ? "Edit in ChatGPT"
       : github
