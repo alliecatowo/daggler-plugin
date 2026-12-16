@@ -150,25 +150,26 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         "client_id" | "client_id_issued_at"
       >,
     ) => {
+      if (request.token_endpoint_auth_method !== "none")
+        throw new InvalidClientMetadataError(
+          request.token_endpoint_auth_method === undefined
+            ? "DCR_METHOD_MISSING"
+            : "DCR_METHOD_UNSUPPORTED",
+        );
       if (
-        request.token_endpoint_auth_method !== "none" ||
         request.redirect_uris.length === 0 ||
         request.redirect_uris.length > 5 ||
         request.redirect_uris.some(
           (redirect) => !this.validRedirects.has(redirect),
         )
       ) {
-        throw new InvalidClientMetadataError(
-          "Register a public PKCE client with an approved redirect URI.",
-        );
+        throw new InvalidClientMetadataError("DCR_REDIRECT_NOT_ALLOWED");
       }
       const scopes = [
         ...new Set(request.scope?.split(" ") ?? [DAGGLER_CI_READ_SCOPE]),
       ];
       if (!scopes.every((scope) => this.scopesSupported.includes(scope))) {
-        throw new InvalidClientMetadataError(
-          "Register only for the Daggler scopes advertised by this server.",
-        );
+        throw new InvalidClientMetadataError("DCR_SCOPE_UNSUPPORTED");
       }
       const client = {
         client_id: randomUUID(),

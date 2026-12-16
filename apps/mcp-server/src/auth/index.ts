@@ -163,6 +163,29 @@ export function createDagglerAuth({
     next();
   });
   app.use(mcpAuthMetadataRouter({ ...options, oauthMetadata: metadata }));
+  // The SDK can reject metadata before invoking clientsStore. Keep diagnostics to
+  // fixed categories; SDK validation messages may contain caller-supplied text.
+  app.post("/register", (_req, res, next) => {
+    const sendJson = res.json.bind(res);
+    res.json = (body) => {
+      if (res.statusCode === 400) {
+        const detail: unknown = body?.error_description;
+        const known = [
+          "DCR_METHOD_MISSING",
+          "DCR_METHOD_UNSUPPORTED",
+          "DCR_REDIRECT_NOT_ALLOWED",
+          "DCR_SCOPE_UNSUPPORTED",
+        ];
+        const reason =
+          typeof detail === "string" && known.includes(detail)
+            ? detail
+            : "DCR_INVALID_METADATA";
+        console.warn("Daggler OAuth registration rejected", reason);
+      }
+      return sendJson(body);
+    };
+    next();
+  });
   app.use(mcpAuthRouter(options));
 
   const routes = new Set([
@@ -260,7 +283,10 @@ export function createDagglerAuthFromEnv(
     clientSecret,
     databasePath,
     encryptionKey: Buffer.from(key, "base64url"),
-    redirectUris: env.DAGGLER_OAUTH_REDIRECT_URIS?.split(",")
+    redirectUris: [
+      ...(env.DAGGLER_OAUTH_REDIRECT_URIS?.split(",") ?? []),
+      env.DAGGLER_MARKETPLACE_REDIRECT_URI ?? "",
+    ]
       .map((redirect) => redirect.trim())
       .filter(Boolean),
     reviewerPasswordHash: env.DAGGLER_REVIEWER_PASSWORD_SHA256,

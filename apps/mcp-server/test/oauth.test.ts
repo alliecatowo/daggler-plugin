@@ -5,7 +5,10 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createDagglerAuth } from "../src/auth/index.ts";
+import {
+  createDagglerAuth,
+  createDagglerAuthFromEnv,
+} from "../src/auth/index.ts";
 import type { SandboxRunPolicy } from "../src/run-actions/policy.ts";
 import { AuthStore, now, opaque } from "../src/auth/storage.ts";
 
@@ -125,7 +128,27 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
       headers: { "content-type": "application/json" },
     });
   }
-  assert.equal((await register("https://local.example/callback")).status, 400);
+  const otherRedirect = await register("https://local.example/callback");
+  assert.equal(otherRedirect.status, 400);
+  assert.equal(
+    (await otherRedirect.json()).error_description,
+    "DCR_REDIRECT_NOT_ALLOWED",
+  );
+  for (const [method, reason] of [
+    [undefined, "DCR_METHOD_MISSING"],
+    ["unrecognized", "DCR_METHOD_UNSUPPORTED"],
+  ] as const) {
+    const rejected = await fetch(metadata.registration_endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        redirect_uris: [secureRedirect],
+        token_endpoint_auth_method: method,
+      }),
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).error_description, reason);
+  }
   assert.equal((await register(secureRedirect, "ci:run")).status, 201);
   assert.equal((await register(secureRedirect, "ci:publish")).status, 400);
   const registered = await register(secureRedirect);
@@ -511,3 +534,49 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
 function challenge(verifier: string) {
   return createHash("sha256").update(verifier).digest("base64url");
 }
+
+test("the configured marketplace callback adds one exact URI alongside existing clients", async () => {
+  const stable = "https://chatgpt.com/connector_platform_oauth_redirect";
+  const market = "https://chatgpt.com/connector/oauth/test-listing";
+  const other = "https://client.example/callback";
+  const auth = createDagglerAuthFromEnv({
+    DAGGLER_PUBLIC_URL: "https://daggler.example",
+    DAGGLER_AUTH_KEY: randomBytes(32).toString("base64url"),
+    DAGGLER_AUTH_DB: ":memory:",
+    DAGGLER_GITHUB_CLIENT_ID: "test",
+    DAGGLER_GITHUB_CLIENT_SECRET: "test",
+    DAGGLER_OAUTH_REDIRECT_URIS: other,
+    DAGGLER_MARKETPLACE_REDIRECT_URI: market,
+  });
+  assert.ok(auth);
+  const server = createServer((req, res) => {
+    if (!auth.handle(req, res)) res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    for (const [uri, status] of [
+      [market, 201],
+      [stable, 201],
+      [other, 201],
+      [market + "-different", 400],
+    ] as const) {
+      const reply = await fetch(
+        "http://127.0.0.1:" + address.port + "/register",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            redirect_uris: [uri],
+            token_endpoint_auth_method: "none",
+          }),
+        },
+      );
+      assert.equal(reply.status, status);
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    auth.close();
+  }
+});
