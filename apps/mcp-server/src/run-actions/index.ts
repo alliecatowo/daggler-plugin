@@ -671,7 +671,7 @@ export function registerSandboxRunTools(
     {
       title: "Review a GitHub Actions run",
       description:
-        "Show the exact GitHub Actions target. The user confirms the action separately in Daggler.",
+        "Prepare a GitHub Actions rerun or manual dispatch for review. Provide owner, repo and action. For rerun, supply runId and the latest completed attempt. Optionally use jobId for a failed job and its dependents. For dispatch, supply workflowId, a branch or tag ref and any required inputs. Use sourcePath to check the workflow path and publicationApprovalId for Daggler publication branches. This tool verifies the target and saves an expiring preview. It does not start a run. The user must confirm separately in Daggler.",
       inputSchema: prepareToolInput,
       outputSchema: previewSchema,
       annotations,
