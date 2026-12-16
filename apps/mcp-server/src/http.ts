@@ -14,6 +14,7 @@ import {
   createSandboxRunActions,
   parseSandboxRunAllowlist,
 } from "./run-actions/index.ts";
+import { ReviewerSessions } from "./reviewer.ts";
 import { createMcpServer } from "./server.ts";
 
 const inspectPort = 6274;
@@ -60,6 +61,7 @@ export function createHttpServer({
   const acceptedHosts = new Set(
     auth ? [...allowedHosts, auth.host] : allowedHosts,
   );
+  const reviewerSessions = new ReviewerSessions();
   const server = createServer(async (request, response) => {
     const host = request.headers.host?.toLowerCase();
     const origin = request.headers.origin;
@@ -143,24 +145,7 @@ export function createHttpServer({
       return;
     }
 
-    const mcp = createMcpServer({
-      uiFile,
-      versionHostedWidgets: Boolean(commit),
-      auth,
-      drafts,
-      runActions,
-      publisher,
-    });
-    const transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    response.once("close", () => {
-      void mcp.close();
-    });
-
     try {
-      events?.register(mcp);
       const authenticatedRequest: IncomingMessage & { auth?: AuthInfo } =
         request;
       const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(
@@ -173,8 +158,28 @@ export function createHttpServer({
           if (!(error instanceof InvalidTokenError)) throw error;
         }
       }
+      const session = authenticatedRequest.auth?.extra?.reviewerSession;
+      const reviewer =
+        typeof session === "string" && auth
+          ? { session, resourceMetadataUrl: auth.resourceMetadataUrl }
+          : undefined;
+      const mcp = createMcpServer({
+        uiFile,
+        versionHostedWidgets: Boolean(commit),
+        ...(reviewer
+          ? { reviewer, drafts: reviewerSessions.get(reviewer.session) }
+          : { auth, drafts, runActions, publisher }),
+      });
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      response.once("close", () => {
+        void mcp.close();
+      });
+      if (!reviewer) events?.register(mcp);
       const eventRequest =
-        events && auth
+        !reviewer && events && auth
           ? await authenticateEventRequest(
               authenticatedRequest,
               response,
@@ -198,6 +203,7 @@ export function createHttpServer({
     }
   });
 
+  server.once("close", () => reviewerSessions.close());
   return server;
 }
 

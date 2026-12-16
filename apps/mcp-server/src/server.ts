@@ -9,6 +9,7 @@ import {
   registerAppTool,
   RESOURCE_MIME_TYPE,
 } from "@modelcontextprotocol/ext-apps/server";
+import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 import {
@@ -31,6 +32,7 @@ import {
 } from "./actionlint.ts";
 import type { DagglerAuth } from "./auth/index.ts";
 import { registerDraftTools, type WorkflowDraftStore } from "./drafts/index.ts";
+import { reviewerFetch } from "./reviewer.ts";
 import { GitHubActions } from "./github/client.ts";
 import { registerGitHubTools } from "./github/tools.ts";
 import { registerGitHubNativeExtensions } from "./native/index.ts";
@@ -58,6 +60,7 @@ const readOnly = {
 export function createMcpServer({
   uiFile = defaultUi,
   versionHostedWidgets = false,
+  reviewer,
   local = false,
   auth,
   drafts,
@@ -66,6 +69,7 @@ export function createMcpServer({
 }: {
   uiFile?: URL;
   versionHostedWidgets?: boolean;
+  reviewer?: { session: string; resourceMetadataUrl: string };
   local?: boolean;
   auth?: DagglerAuth;
   drafts?: WorkflowDraftStore;
@@ -104,7 +108,7 @@ export function createMcpServer({
     server,
     local,
     Boolean(workspaceRoot),
-    Boolean(auth),
+    Boolean(auth || reviewer),
   );
 
   function registerWorkflowView(
@@ -133,7 +137,7 @@ export function createMcpServer({
         const environment = await workflowEnvironment(
           local,
           Boolean(workspaceRoot),
-          Boolean(auth),
+          Boolean(auth || reviewer),
         );
         const tag = `<meta name="daggler-environment" content='${JSON.stringify(environment)}'>`;
         return {
@@ -172,7 +176,7 @@ export function createMcpServer({
   }
 
   registerWidgetVersions("daggler-workflow", WORKFLOW_RESOURCE_URI, "inline");
-  if (auth && drafts)
+  if ((auth || reviewer) && drafts)
     registerWidgetVersions(
       "daggler-private-draft",
       DRAFT_WORKSPACE_RESOURCE_URI,
@@ -184,7 +188,7 @@ export function createMcpServer({
     content: [{ type: "text" as const, text: "Opened Daggler." }],
     structuredContent: { kind: "workspace-home" },
     _meta: {
-      githubAvailable: Boolean(auth),
+      githubAvailable: Boolean(auth || reviewer),
       privateDraftsAvailable: Boolean(drafts),
     },
   });
@@ -292,7 +296,34 @@ export function createMcpServer({
     },
   );
 
-  if (auth) {
+  if (reviewer && drafts) {
+    const { session, resourceMetadataUrl } = reviewer;
+    const authorize = async (info: AuthInfo | undefined) =>
+      info?.extra?.reviewerSession === session &&
+      info.scopes.includes("ci:read")
+        ? "fixture-only"
+        : undefined;
+    registerGitHubTools(server, {
+      authorize,
+      resourceMetadataUrl,
+      workflowResourceUri,
+      privateDrafts: true,
+      fetch: reviewerFetch,
+    });
+    registerDraftTools(server, {
+      authorize,
+      resourceMetadataUrl,
+      workflowResourceUri,
+      draftWorkspaceResourceUri,
+      store: drafts,
+      githubRunSource: async (info, origin) =>
+        (await authorize(info))
+          ? new GitHubActions("fixture-only", {
+              fetch: reviewerFetch,
+            }).getWorkflowSource(origin)
+          : undefined,
+    });
+  } else if (auth) {
     const defaultRepository = registerRepositorySettings(server, {
       authorize: auth.githubSubscriptionGrant,
       get: auth.getRepositoryPreference,
