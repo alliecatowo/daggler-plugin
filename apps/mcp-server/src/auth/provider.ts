@@ -40,7 +40,7 @@ const pendingLifetime = 10 * 60;
 const base64url32 = /^[A-Za-z0-9_-]{43}$/;
 const formSchema = z.object({
   state: z.string().regex(base64url32),
-  action: z.enum(["connect", "cancel"]),
+  action: z.enum(["connect", "cancel", "reviewer"]),
 });
 
 export type GitHubIdentity = Pick<
@@ -55,7 +55,11 @@ const runConsent = `<section aria-labelledby="run-heading">
   separate confirmation before sending a run request to GitHub.</p>
 </section>`;
 
-const consentPage = (state: string, scopes: string[]) => `<!doctype html>
+const consentPage = (
+  state: string,
+  scopes: string[],
+  reviewer: boolean,
+) => `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -77,6 +81,16 @@ ${scopes.includes(DAGGLER_CI_PUBLISH_SCOPE) ? "<p>Allow Daggler to publish a sep
 <button name="action" value="connect" type="submit">Continue to GitHub</button>
 <button name="action" value="cancel" type="submit">Cancel</button>
 </form>
+${
+  reviewer
+    ? `<form method="post" action="/oauth/consent">
+<h2>Reviewer demo</h2><p>Explore synthetic CI data. Private demo drafts expire after one hour.</p>
+<input name="state" type="hidden" value="${state}">
+<label>Username <input name="username" autocomplete="username" required></label>
+<label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+<button name="action" value="reviewer">Sign in to demo</button></form>`
+    : ""
+}
 </main>
 </html>`;
 
@@ -93,6 +107,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   private readonly validRedirects: ReadonlySet<string>;
   private readonly runPolicyFingerprint: string;
   private readonly publishPolicyFingerprint: string | undefined;
+  private readonly reviewerPasswordHash?: string;
   readonly scopesSupported: readonly string[];
 
   constructor(
@@ -103,7 +118,11 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     validRedirects: ReadonlySet<string>,
     sandboxRunAllowlist: readonly SandboxRunPolicy[],
     publishPolicy?: SandboxPublishPolicy,
+    reviewerPasswordHash?: string,
   ) {
+    if (reviewerPasswordHash && !base64url32.test(reviewerPasswordHash))
+      throw new Error("Invalid reviewer password digest.");
+    this.reviewerPasswordHash = reviewerPasswordHash;
     this.store = store;
     this.github = github;
     this.issuer = issuer;
@@ -290,7 +309,15 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       )
       .set("Referrer-Policy", "no-referrer")
       .type("html")
-      .send(consentPage(state, scopes));
+      .send(
+        consentPage(
+          state,
+          scopes,
+          Boolean(
+            this.reviewerPasswordHash && scopes.includes(DAGGLER_CI_READ_SCOPE),
+          ),
+        ),
+      );
   }
 
   private returnToClient(
@@ -326,6 +353,51 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         .send(
           "This consent request is no longer valid. Start again from the plugin.",
         );
+      return;
+    }
+    if (action === "reviewer") {
+      this.store.delete("pending", state);
+      res.clearCookie(this.cookieName(state), this.cookieOptions());
+      if (
+        !this.reviewerPasswordHash ||
+        !pending.scopes?.includes(DAGGLER_CI_READ_SCOPE) ||
+        request.body.username !== "daggler-reviewer" ||
+        typeof request.body.password !== "string" ||
+        !timingSafeEqual(
+          Buffer.from(digest(request.body.password)),
+          Buffer.from(this.reviewerPasswordHash),
+        )
+      ) {
+        res
+          .status(403)
+          .send(
+            "Demo sign-in failed. Reopen the plugin connection to try again.",
+          );
+        return;
+      }
+      const connectionId = opaque();
+      const code = opaque();
+      this.store.transact(() => {
+        this.store.set(
+          "connection",
+          connectionId,
+          { reviewer: true, userId: null },
+          now() + 3600,
+        );
+        this.store.set(
+          "code",
+          code,
+          {
+            clientId: pending.clientId,
+            redirectUri: pending.redirectUri,
+            codeChallenge: pending.codeChallenge,
+            connectionId,
+            scopes: [DAGGLER_CI_READ_SCOPE],
+          },
+          now() + 60,
+        );
+      });
+      this.returnToClient(res, pending, { code });
       return;
     }
     const newState = opaque();
@@ -532,16 +604,16 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       ? this.store.get("access", token)
       : undefined;
     const scopes = grant ? this.effectiveScopes(grant) : [];
-    if (
-      !grant ||
-      !scopes.length ||
-      !this.store.get("connection", grant.connectionId)
-    ) {
+    const account = grant && this.store.get("connection", grant.connectionId);
+    if (!grant || !scopes.length || !account) {
       throw new InvalidTokenError(
         "The Daggler access token is invalid or expired.",
       );
     }
     return {
+      ...("reviewer" in account && {
+        extra: { reviewerSession: grant.connectionId },
+      }),
       token,
       clientId: grant.clientId,
       scopes,
@@ -606,7 +678,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   ): Promise<GitHubIdentity | undefined> {
     if (!base64url32.test(id)) return;
     const account = this.store.get("connection", id);
-    if (!account) return;
+    if (!account || "reviewer" in account) return;
     let current: LinkedAccount | undefined = account;
     if (account.accessExpiresAt && account.accessExpiresAt <= now() + 60) {
       let refresh = this.refreshing.get(id);

@@ -73,6 +73,7 @@ export function createDagglerAuth({
   redirectUris = [],
   sandboxRunAllowlist = [],
   publishPolicy,
+  reviewerPasswordHash,
   proxyHops = 0,
   request,
 }: {
@@ -84,6 +85,7 @@ export function createDagglerAuth({
   redirectUris?: readonly string[];
   sandboxRunAllowlist?: readonly SandboxRunPolicy[];
   publishPolicy?: SandboxPublishPolicy;
+  reviewerPasswordHash?: string;
   proxyHops?: number;
   request?: typeof fetch;
 }) {
@@ -116,6 +118,7 @@ export function createDagglerAuth({
     new Set([defaultRedirect, ...redirectUris.map(validateRedirect)]),
     sandboxRunAllowlist,
     publishPolicy,
+    reviewerPasswordHash,
   );
   const options = {
     provider,
@@ -260,6 +263,7 @@ export function createDagglerAuthFromEnv(
     redirectUris: env.DAGGLER_OAUTH_REDIRECT_URIS?.split(",")
       .map((redirect) => redirect.trim())
       .filter(Boolean),
+    reviewerPasswordHash: env.DAGGLER_REVIEWER_PASSWORD_SHA256,
     proxyHops: Number(env.DAGGLER_TRUST_PROXY_HOPS ?? "0"),
     sandboxRunAllowlist: parseSandboxRunAllowlist(
       env.DAGGLER_SANDBOX_RUN_ACTIONS,

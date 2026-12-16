@@ -54,7 +54,7 @@ type Records = {
   access: GrantReference;
   refresh: GrantReference;
   usedRefresh: GrantReference;
-  connection: LinkedAccount;
+  connection: LinkedAccount | { reviewer: true; userId: null };
 };
 
 export function now() {
@@ -163,7 +163,7 @@ export class AuthStore {
     if (now() - this.lastCleanup > 60) this.cleanup();
     const lookup = this.lookup(kind, key);
     const subject =
-      kind === "connection" ? (value as LinkedAccount).userId : null;
+      kind === "connection" ? (value as Records["connection"]).userId : null;
     this.db
       .prepare(
         `
