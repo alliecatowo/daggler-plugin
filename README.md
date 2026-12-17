@@ -2,11 +2,47 @@
 
 Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
 
-## Get Daggler in ChatGPT
+## Use Daggler today
 
-We submitted **Daggler 0.1.5** for marketplace review. Approval is pending. Our target for public availability is **December 25, 2026**, subject to review.
+**Daggler 0.1.5 is in marketplace review.** We’re targeting December 25, 2026 for a public listing, subject to approval. You can install the local Codex plugin now. Eligible ChatGPT workspaces can also try the hosted server.
 
 [Watch the 90-second demo](https://alliecatowo.github.io/daggler/plugin/#demo) or [try the interactive example](https://alliecatowo.github.io/daggler/plugin/#walkthrough) without connecting GitHub.
+
+### Install locally in Codex
+
+Use this version to inspect workflow YAML and run static checks without GitHub access. You need Git, `zip`, [mise](https://mise.jdx.dev/getting-started.html), and a [Codex CLI](https://developers.openai.com/codex/cli/) with [plugin commands](https://developers.openai.com/codex/cli/reference/) and permission to use local plugins. Tested on macOS with Codex CLI 0.175.0.
+
+```sh
+git clone https://github.com/alliecatowo/daggler-plugin.git
+cd daggler-plugin
+cat mise.toml
+```
+
+Review the tasks before trusting the checkout. Build the plugin first because the local marketplace reads `dist/daggler` from this directory.
+
+```sh
+mise trust
+mise run bootstrap
+mise run plugin:pack
+codex plugin marketplace add .
+codex plugin add daggler@daggler-dev
+codex plugin list --marketplace daggler-dev
+```
+
+Look for `daggler@daggler-dev` marked **installed, enabled**. Keep the checkout and make sure Codex can find Node 24 on its PATH. Start a new session with `mise exec -- codex` from this directory and ask “Use Daggler to validate this workflow,” then paste sample YAML. The plugin starts its own local server. You can also run `mise run plugin:smoke` to check the packaged workspace and validation tools without signing in.
+
+### Connect a custom server in ChatGPT on the web
+
+This route is for Business admins and owners, plus Enterprise or Edu admins, owners, and members granted **Create plugins with MCPs**. Follow your [workspace’s custom MCP permissions](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt). The current Plugins flow doesn’t require a separate Developer Mode switch.
+
+1. Open [Plugins](https://chatgpt.com/plugins) → **+** → **Add custom MCP server**. Name it **Daggler**.
+2. Under **Connection**, enter `https://daggler-mcp.onrender.com/mcp`. Choose mixed authentication for public tools and GitHub OAuth. Review the warning and proceed only if you trust the server.
+3. Select **Create as a plugin**, review the tools, and install it. In a new chat, type `@`, select Daggler, and ask “Open Daggler.”
+4. For live runs, choose **Browse GitHub** and follow **Continue to GitHub** with your own account. Review permissions before authorizing. You need access to a repository covered by the Daggler GitHub App installation.
+
+The hosted server passed public workspace, static validation, OAuth discovery, and sign-in challenge checks. We haven’t verified a personal GitHub sign-in through this custom connection. See [OpenAI’s connection guide](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+
+### After marketplace approval
 
 Once Daggler appears in your [ChatGPT plugin directory](https://chatgpt.com/plugins), follow these steps.
 
@@ -21,13 +57,9 @@ Availability depends on your plan, region, and workspace settings. See [OpenAI�
 
 [Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [Platform capability inventory](docs/platform-capabilities.md) · [Dot and CI watches](docs/dot-ci.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
 
-Install [mise](https://mise.jdx.dev/getting-started.html), then run:
+From the [bootstrapped checkout](#install-locally-in-codex), start the development servers.
 
 ```sh
-git clone https://github.com/alliecatowo/daggler-plugin.git
-cd daggler-plugin
-mise trust
-mise run bootstrap
 mise run dev
 ```
 
@@ -75,7 +107,7 @@ The [extension audit](docs/extension-audit-61.md) records fixture checks and the
 
 ## Open the local development plugin in Codex
 
-Run `mise run plugin:pack` and open this repository as a project in Codex. The repo marketplace lists **Daggler Development → Daggler**. Install it and start a new conversation with “Open Daggler.” The stdio server is bundled with the plugin and does not require the HTTP dev server. The desktop app needs Node 24 on its executable path for a stdio install. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files. If the repo catalog does not appear, register it explicitly from the checkout with `codex plugin marketplace add .`, then reopen the desktop Plugins Directory.
+After [local installation](#install-locally-in-codex), restart the desktop app. In the [Plugins Directory](https://developers.openai.com/plugins/build/plugins), select **Daggler Development → Daggler** and install if prompted. Start a new conversation with “Open Daggler.” The desktop app needs Node 24 on its executable path. Rebuild and refresh or reinstall the plugin after changes so the host loads the new files.
 
 ### Refresh the existing local install
 
