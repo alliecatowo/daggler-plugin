@@ -1,5 +1,8 @@
 # Daggler
 
+[![CI](https://github.com/alliecatowo/daggler-plugin/actions/workflows/ci.yml/badge.svg)](https://github.com/alliecatowo/daggler-plugin/actions/workflows/ci.yml)
+[![License: PolyForm Small Business 1.0.0](https://img.shields.io/badge/license-PolyForm%20Small%20Business%201.0.0-blue)](LICENSE)
+
 Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
 
 ## Use Daggler today
