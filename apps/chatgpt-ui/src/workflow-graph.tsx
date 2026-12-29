@@ -185,9 +185,35 @@ const edgeOptions = {
   type: "dependency",
   markerEnd: {
     type: MarkerType.ArrowClosed,
-    color: "var(--color-text-tertiary)",
+    color: "var(--atlas-edge, var(--color-text-tertiary))",
   },
 };
+
+function wouldCreateCycle(
+  edges: ReadonlyArray<{ source: string; target: string }>,
+  source: string,
+  target: string,
+): boolean {
+  if (source === target) return true;
+  const adjacency = new Map<string, string[]>();
+  for (const edge of edges) {
+    const list = adjacency.get(edge.source) ?? [];
+    list.push(edge.target);
+    adjacency.set(edge.source, list);
+  }
+  const visited = new Set<string>();
+  const stack = [target];
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current === source) return true;
+    if (visited.has(current)) continue;
+    visited.add(current);
+    for (const next of adjacency.get(current) ?? []) {
+      if (!visited.has(next)) stack.push(next);
+    }
+  }
+  return false;
+}
 
 function GraphControls({ dragging }: { dragging: boolean }) {
   const flow = useReactFlow();
@@ -401,7 +427,11 @@ export function WorkflowGraph({
   );
   useEffect(() => {
     const narrow = window.matchMedia("(max-width: 600px)");
-    const change = () => setVertical(narrow.matches);
+    const change = () => {
+      setVertical(narrow.matches);
+      setMeasurements(new Map());
+      setDragging(false);
+    };
     narrow.addEventListener("change", change);
     return () => narrow.removeEventListener("change", change);
   }, []);
@@ -602,12 +632,15 @@ export function WorkflowGraph({
   }
 
   const updateNodes: OnNodesChange<JobNode> = (changes) => {
-    const selection = changes.find(
-      (change) => change.type === "select" && change.selected,
+    const selectionChanges = changes.filter(
+      (change) => change.type === "select",
     );
-    if (selection?.type === "select") {
+    const selected = selectionChanges.find((change) => change.selected);
+    if (selected?.type === "select") {
       setSelectedEdgeId(null);
-      onSelect(selection.id);
+      onSelect(selected.id);
+    } else if (selectionChanges.length > 0) {
+      onSelect(null);
     }
     const dimensions = changes.filter((change) => change.type === "dimensions");
     if (dimensions.length) {
@@ -688,10 +721,11 @@ export function WorkflowGraph({
           deleteKeyCode={null}
           nodesConnectable={Boolean(onConnect)}
           isValidConnection={({ source, target }) =>
-            source !== target &&
+            Boolean(source && target) &&
             !inspection.edges.some(
               (edge) => edge.source === source && edge.target === target,
-            )
+            ) &&
+            !wouldCreateCycle(inspection.edges, source, target)
           }
           onInit={(instance) => {
             flow.current = instance;

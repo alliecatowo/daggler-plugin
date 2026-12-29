@@ -15,7 +15,13 @@ import {
   Plus,
   Terminal,
 } from "@openai/apps-sdk-ui/components/Icon";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { checkout, nodeCheckSteps } from "@daggler/workflow";
 import "./workflow-authoring.css";
 import { ComposerSpaceHint } from "./composer-layout";
@@ -92,7 +98,7 @@ export function NewWorkflow({
   const [open, setOpen] = useState(false);
   const title = useId();
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (launchKey && dialog.current && !dialog.current.open) {
       setOpen(true);
       dialog.current.showModal();
@@ -313,8 +319,10 @@ function WorkflowForm({
       </div>
       <footer className="author-footer">
         <span>
-          {jobs.length} {jobs.length === 1 ? "job" : "jobs"} ·{" "}
-          {jobs.reduce((n, j) => n + j.steps.length, 0)} steps
+          {(() => {
+            const stepCount = jobs.reduce((n, j) => n + j.steps.length, 0);
+            return `${jobs.length} ${jobs.length === 1 ? "job" : "jobs"} · ${stepCount} ${stepCount === 1 ? "step" : "steps"}`;
+          })()}
         </span>
         <Button
           type="button"
@@ -386,6 +394,13 @@ export function AddStepBlock({
       aria-label="Add step block"
       className="author-block author-fields"
       onSubmit={(e) => void submit(e)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !pending) {
+          e.preventDefault();
+          e.stopPropagation();
+          close();
+        }
+      }}
     >
       <h3>Add step block</h3>
       <fieldset disabled={pending} className="author-fields">

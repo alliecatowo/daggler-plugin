@@ -549,22 +549,30 @@ body {
   color-scheme: dark;
 }
 
-.yaml-source .hljs-attr,
-.yaml-source .hljs-meta {
+.yaml-source .tok-propertyName,
+.yaml-source .tok-meta {
   color: light-dark(#1d4ed8, #93c5fd);
 }
 
-.yaml-source .hljs-string,
+.yaml-source .tok-string,
+.yaml-source .tok-string2,
 .yaml-editor .yaml-string {
   color: light-dark(#166534, #86efac);
 }
 
-.yaml-source .hljs-literal,
-.yaml-source .hljs-number {
+.yaml-source .tok-number,
+.yaml-source .tok-bool,
+.yaml-source .tok-atom,
+.yaml-source .tok-literal,
+.yaml-source .tok-keyword {
   color: light-dark(#7e22ce, #d8b4fe);
 }
 
-.yaml-source .hljs-comment {
+.yaml-source .tok-comment {
+  color: var(--color-text-secondary);
+}
+
+.yaml-source .tok-punctuation {
   color: var(--color-text-secondary);
 }
 
@@ -698,8 +706,10 @@ body {
 }
 
 @media (max-width: 640px) {
-  .graph {
+  .graph,
+  .graph-workspace > .graph {
     height: 250px;
+    min-height: 250px;
     border-right: 0;
   }
   .inspector {
@@ -1095,12 +1105,9 @@ body {
 }
 
 .workspace-chat-feedback {
-  position: absolute;
-  inset-block-start: calc(100% + var(--spacing) * 2);
-  inset-inline-end: 0;
-  z-index: 5;
-  width: max-content;
-  max-width: min(18rem, calc(100vw - var(--spacing) * 8));
+  position: relative;
+  width: 100%;
+  max-width: min(24rem, calc(100vw - var(--spacing) * 8));
   padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
   border: 1px solid var(--color-border-default);
   border-radius: var(--radius-lg);
@@ -1440,30 +1447,45 @@ body {
 .yaml-issue-rail {
   position: absolute;
   inset: 4px 0 4px auto;
-  width: 9px;
+  width: 24px;
   pointer-events: none;
 }
 .yaml-issue-rail button {
   position: absolute;
   right: 0;
-  width: 8px;
-  height: 5px;
-  min-height: 5px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 0;
-  background: var(--color-text-warning, #bf861b);
+  background: transparent;
   cursor: pointer;
   pointer-events: auto;
+  transform: translateY(-50%);
 }
-.yaml-issue-rail button[data-severity="error"] {
+.yaml-issue-rail button::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 8px;
+  height: 5px;
+  transform: translateY(-50%);
+  background: var(--color-text-warning, #bf861b);
+  border-radius: 2px 0 0 2px;
+}
+.yaml-issue-rail button[data-severity="error"]::before {
   background: var(--color-text-danger, #d84946);
 }
-.yaml-issue-rail button[data-severity="info"] {
+.yaml-issue-rail button[data-severity="info"]::before {
   background: light-dark(#1d4ed8, #93c5fd);
 }
-.yaml-issue-rail button:is(:hover, :focus-visible) {
+.yaml-issue-rail button:is(:hover, :focus-visible)::before {
   width: 14px;
   height: 8px;
+}
+.yaml-issue-rail button:is(:hover, :focus-visible) {
   z-index: 1;
 }
 .yaml-sticky-scope {

@@ -151,7 +151,9 @@ export function FixtureRepositoryPicker({ select }: { select: SelectFixture }) {
   const repositories = fixtureRepositories.filter(
     (repo) =>
       (account === "all" || repo.account === account) &&
-      `${repo.account}/${repo.name}`.includes(search.trim().toLowerCase()),
+      `${repo.account}/${repo.name}`
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
   );
   useEffect(() => {
     const node = dialog.current;

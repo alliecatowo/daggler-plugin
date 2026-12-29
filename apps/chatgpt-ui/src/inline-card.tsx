@@ -381,7 +381,7 @@ type InlineCardProps = {
   result: InlineResult;
   openTool: (name: string, args: Record<string, unknown>) => Promise<void>;
   openLink: (url: string) => void;
-  onOpen: () => Promise<void>;
+  onOpen: () => Promise<boolean | void>;
   onAsk?: AskChatGPT;
 };
 
@@ -463,6 +463,7 @@ export function InlineCard({
         : "Explain workflow";
 
   async function openWorkspace(runId?: number, attempt?: number) {
+    if (opening) return;
     setOpening(true);
     setOpenFailed(false);
     try {

@@ -1,5 +1,7 @@
+import { useEffect, useState } from "react";
 import type { RunActionPreview, RunActionReceipt } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { parseGitHubUrl } from "./github-url";
 
 export type RunActionView =
   RunActionReceipt | (RunActionPreview & { approvalToken: string });
@@ -16,6 +18,28 @@ export function RunApproval({
   const { target } = view;
   const preview = view.kind === "github-run-action-preview";
   const job = target.action === "rerun" ? target.job : undefined;
+  const [submitted, setSubmitted] = useState(false);
+  const expiresMs = preview ? Date.parse(view.expiresAt) : NaN;
+  const [expired, setExpired] = useState(
+    () => preview && Number.isFinite(expiresMs) && expiresMs <= Date.now(),
+  );
+
+  useEffect(() => {
+    setSubmitted(false);
+    if (!preview || !Number.isFinite(expiresMs)) {
+      setExpired(false);
+      return;
+    }
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      setExpired(true);
+      return;
+    }
+    setExpired(false);
+    const timer = window.setTimeout(() => setExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [preview, expiresMs, view]);
+
   const heading =
     target.action === "rerun"
       ? job
@@ -24,6 +48,7 @@ export function RunApproval({
       : target.publicationApprovalId
         ? "Dispatch published sandbox workflow"
         : "Dispatch sandbox workflow";
+  const safeReceiptUrl = !preview ? parseGitHubUrl(view.url) : undefined;
 
   return (
     <section
@@ -89,7 +114,7 @@ export function RunApproval({
             <div key={input}>
               <dt>{input}</dt>
               <dd>
-                <code>{value}</code>
+                <code>{String(value)}</code>
               </dd>
             </div>
           ))
@@ -98,48 +123,54 @@ export function RunApproval({
       {preview ? (
         <>
           <p className="edit-feedback">
-            Approval expires at{" "}
-            {new Date(view.expiresAt).toLocaleTimeString([], {
-              hour: "numeric",
-              minute: "2-digit",
-            })}
-            .{" "}
-            {target.action === "rerun"
-              ? job
-                ? "GitHub will rerun this job and its dependent jobs at the original commit."
-                : "GitHub will rerun the original commit."
-              : "GitHub will dispatch the workflow at the reviewed ref."}
+            {expired
+              ? "This approval has expired. Prepare a fresh preview."
+              : Number.isFinite(expiresMs)
+                ? `Approval expires at ${new Date(expiresMs).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. `
+                : ""}
+            {!expired &&
+              (target.action === "rerun"
+                ? job
+                  ? "GitHub will rerun this job and its dependent jobs at the original commit."
+                  : "GitHub will rerun the original commit."
+                : "GitHub will dispatch the workflow at the reviewed ref.")}
           </p>
           <div className="ci-actions">
             <Button
               color="primary"
               size="sm"
-              onClick={() => confirm(view.approvalToken)}
+              disabled={submitted || expired}
+              onClick={() => {
+                if (submitted || expired) return;
+                setSubmitted(true);
+                confirm(view.approvalToken);
+              }}
             >
-              {job
-                ? "Confirm job rerun"
-                : target.action === "rerun"
-                  ? "Confirm rerun"
-                  : "Confirm dispatch"}
+              {submitted
+                ? "Submitting…"
+                : job
+                  ? "Confirm job rerun"
+                  : target.action === "rerun"
+                    ? "Confirm rerun"
+                    : "Confirm dispatch"}
             </Button>
           </div>
         </>
       ) : (
         <>
           <p role="status">{view.message}</p>
-          <div className="ci-actions">
-            <Button
-              color="secondary"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                const url = new URL(view.url);
-                if (url.origin === "https://github.com") openLink(url.href);
-              }}
-            >
-              Open GitHub Actions
-            </Button>
-          </div>
+          {safeReceiptUrl && (
+            <div className="ci-actions">
+              <Button
+                color="secondary"
+                variant="outline"
+                size="sm"
+                onClick={() => openLink(safeReceiptUrl)}
+              >
+                Open GitHub Actions
+              </Button>
+            </div>
+          )}
         </>
       )}
     </section>

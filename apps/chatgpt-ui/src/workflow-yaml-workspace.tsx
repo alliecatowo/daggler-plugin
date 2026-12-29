@@ -173,7 +173,11 @@ export function WorkflowYamlWorkspace({
                                 aria-expanded={editing?.id === node.id}
                                 onClick={(event) => {
                                   editTrigger.current = event.currentTarget;
-                                  setEditing({ id: node.id, revision });
+                                  setEditing((current) =>
+                                    current?.id === node.id
+                                      ? null
+                                      : { id: node.id, revision },
+                                  );
                                 }}
                               >
                                 <Edit aria-hidden="true" />
@@ -186,6 +190,7 @@ export function WorkflowYamlWorkspace({
                         <tr>
                           <td colSpan={2}>
                             <ScalarFields
+                              key={`${node.id}:${editing.revision}`}
                               node={node}
                               scalar={node.scalarEdit}
                               stale={editing.revision !== revision}

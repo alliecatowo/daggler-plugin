@@ -1,6 +1,9 @@
 .review-diff {
   --diff-plus: light-dark(#12603d, #91e6b1);
   --diff-minus: light-dark(#a32935, #ffa8aa);
+  --diff-gutter: 3.5ch;
+  --diff-mono: var(--atlas-mono, var(--font-mono, monospace));
+  --diff-accent: var(--atlas-accent, var(--color-ring, #1d4ed8));
   min-width: 0;
   border: 1px solid var(--color-border-default);
   border-radius: 12px;
@@ -41,7 +44,7 @@
 }
 
 .diff-summary span {
-  font: 600 12px var(--atlas-mono);
+  font: 600 12px var(--diff-mono);
   color: var(--diff-plus);
 }
 
@@ -52,12 +55,12 @@
 .diff-scroll {
   overflow: auto;
   max-height: clamp(200px, 58dvh, 720px);
-  font: 13px/1.75 var(--atlas-mono);
+  font: 13px/1.75 var(--diff-mono);
   tab-size: 2;
 }
 
 .diff-scroll:focus-visible {
-  outline: 2px solid var(--atlas-accent);
+  outline: 2px solid var(--diff-accent);
   outline-offset: -2px;
 }
 
@@ -84,7 +87,8 @@
 
 .diff-numbers {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset-block: 0;
+  inset-inline-start: 0;
   display: flex;
   text-indent: 0;
   user-select: none;
@@ -97,8 +101,8 @@
 .diff-numbers::after {
   content: attr(data-before);
   width: var(--diff-gutter);
-  text-align: right;
-  padding-right: 0.7ch;
+  text-align: end;
+  padding-inline-end: 0.7ch;
   box-sizing: border-box;
   font-variant-numeric: tabular-nums;
   line-height: inherit;
@@ -126,7 +130,7 @@
 }
 
 .diff-line[data-change] {
-  box-shadow: inset 3px 0 var(--change-ink);
+  border-inline-start: 3px solid var(--change-ink);
 }
 
 .diff-line[data-change] :is(.diff-numbers, .diff-sign) {

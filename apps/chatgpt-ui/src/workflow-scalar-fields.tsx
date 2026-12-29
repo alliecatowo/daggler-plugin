@@ -170,6 +170,7 @@ export function ScalarFields({
     expressionMode &&
     (!expressionValue.startsWith("${{") ||
       !expressionValue.endsWith("}}") ||
+      expressionValue.indexOf("}}", 3) !== expressionValue.length - 2 ||
       !expressionValue.slice(3, -2).trim());
   const invalidNumber =
     !expressionMode && kind === "Number" && !Number.isFinite(number);
@@ -185,20 +186,31 @@ export function ScalarFields({
     };
     const value = expressionMode ? expressionValue : literals[kind];
     setPending(true);
-    const failure = await commit({
-      type: "yaml.setScalar",
-      path: scalar.path,
-      value,
-    });
-    setPending(false);
-    if (failure) setFeedback(failure);
-    else close();
+    try {
+      const failure = await commit({
+        type: "yaml.setScalar",
+        path: scalar.path,
+        value,
+      });
+      if (failure) setFeedback(failure);
+      else close();
+    } catch {
+      setFeedback("Could not apply this edit. Try again.");
+    } finally {
+      setPending(false);
+    }
   }
 
   return (
     <form
       className="yaml-scalar-form"
       onSubmit={(event) => void save(event)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !pending) {
+          event.stopPropagation();
+          close();
+        }
+      }}
       aria-label={`Edit ${node.key}`}
     >
       <div className="yaml-scalar-fields">

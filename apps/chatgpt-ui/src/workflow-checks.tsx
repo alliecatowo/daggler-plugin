@@ -56,10 +56,16 @@ export function LintStatus({
   return (
     <div
       className="lint-status"
-      onPointerLeave={() => setHovered(false)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          setOpen(false);
+          setHovered(false);
+        }
       }}
+      onPointerLeave={() => setHovered(false)}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           setHovered(false);
@@ -78,6 +84,19 @@ export function LintStatus({
         variant="ghost"
         data-lint-status={status}
         aria-label="Lint"
+        aria-description={
+          pending
+            ? "Checking…"
+            : issues
+              ? `${issues} lint ${issues === 1 ? "issue" : "issues"}`
+              : kind === "unsupported"
+                ? "Lint unavailable"
+                : notes
+                  ? `${notes} lint ${notes === 1 ? "note" : "notes"}`
+                  : actionlintChecked
+                    ? "Lint clear"
+                    : "Built-in checks clear"
+        }
         aria-expanded={visible}
         aria-controls={id}
         onClick={() => {
@@ -197,6 +216,10 @@ export function WorkflowSimulation({
   const [branch, setBranch] = useState("main");
   const [paths, setPaths] = useState("");
   const [failedJob, setFailedJob] = useState("");
+  const jobs = document.inspection.jobs;
+  const activeFailedJob = jobs.some((job) => job.id === failedJob)
+    ? failedJob
+    : "";
   const result = useMemo(
     () =>
       model?.evaluate({
@@ -206,11 +229,10 @@ export function WorkflowSimulation({
           .split("\n")
           .map((path) => path.trim())
           .filter(Boolean),
-        failedJob,
+        failedJob: activeFailedJob,
       }),
-    [model, event, branch, paths, failedJob],
+    [model, event, branch, paths, activeFailedJob],
   );
-  const jobs = document.inspection.jobs;
   return (
     <section
       className="workflow-check simulation"

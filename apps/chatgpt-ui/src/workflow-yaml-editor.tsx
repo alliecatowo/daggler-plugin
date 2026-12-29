@@ -51,7 +51,6 @@ import {
 } from "react";
 import {
   anchorRange,
-  sourceAnchorRange,
   type SourceAnchor,
   type YamlTextSelection,
 } from "./workflow-source-anchor";
@@ -71,8 +70,10 @@ const severityRank: Record<WorkflowDiagnostic["severity"], number> = {
 };
 
 function findingRange(doc: Text, issue: WorkflowDiagnostic) {
-  const line = doc.line(Math.min(issue.line ?? 1, doc.lines));
-  const from = Math.min(line.to, line.from + (issue.column ?? 1) - 1);
+  const lineNo = Math.max(1, Math.min(issue.line ?? 1, doc.lines));
+  const line = doc.line(lineNo);
+  const col = Math.max(1, issue.column ?? 1);
+  const from = Math.min(line.to, line.from + col - 1);
   const token = line.text.slice(from - line.from).match(/^[^\s,\[\]{}:]+/)?.[0];
   return { from, to: Math.min(line.to, from + (token?.length || 1)) };
 }
@@ -132,6 +133,7 @@ export function WorkflowYamlEditor({
   source,
   path,
   revision,
+  chatEditRevision,
   diagnostics,
   actions,
   visible,
@@ -142,6 +144,7 @@ export function WorkflowYamlEditor({
   source: string;
   path: string | null;
   revision: number;
+  chatEditRevision?: number;
   diagnostics: WorkflowDiagnostic[];
   actions: Ref<YamlEditorActions>;
   visible: boolean;
@@ -206,6 +209,12 @@ export function WorkflowYamlEditor({
           );
           return false;
         }
+        if (
+          new TextEncoder().encode(repair.source).byteLength > maxWorkflowBytes
+        ) {
+          setFeedback(largeFileMessage);
+          return false;
+        }
         const next = view.state.toText(repair.source).toString();
         view.dispatch({
           changes: changedSpan(view.state.doc.toString(), next),
@@ -266,6 +275,7 @@ export function WorkflowYamlEditor({
           },
         }),
         syntaxHighlighting(highlighter),
+        EditorView.scrollMargins.of(() => ({ top: 28, bottom: 0 })),
         EditorView.contentAttributes.of({
           "aria-label": "Workflow YAML",
           "aria-describedby": keyboardHelpId,
@@ -309,11 +319,9 @@ export function WorkflowYamlEditor({
                 endLine: last.number,
                 endColumn: end - last.from + 1,
               };
-              const source = text.current;
-              const range = sourceAnchorRange(source, anchor);
-              const excerpt = range && source.slice(range.from, range.to);
+              const excerpt = doc.sliceString(from, end);
               selectionChanged.current(
-                excerpt?.trim()
+                excerpt.trim()
                   ? {
                       text: excerpt,
                       ...anchor,
@@ -386,11 +394,22 @@ export function WorkflowYamlEditor({
     const view = editor.current;
     if (!view || text.current === source) return;
     text.current = source;
+    if (chatEditRevision === revision) {
+      view.dispatch({
+        changes: changedSpan(
+          view.state.doc.toString(),
+          view.state.toText(source).toString(),
+        ),
+        annotations: [fromWorkflow.of(true), isolateHistory.of("full")],
+      });
+      setFeedback("Chat edit applied to the open YAML.");
+      return;
+    }
     view.dispatch({
       changes: { from: 0, to: view.state.doc.length, insert: source },
       annotations: [fromWorkflow.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [source]);
+  }, [source, revision, chatEditRevision]);
 
   useLayoutEffect(() => {
     const view = editor.current;

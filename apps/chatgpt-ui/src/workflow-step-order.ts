@@ -50,11 +50,21 @@ export function useStepOrder(
     },
     list: {
       onDragLeave(event: DragEvent) {
+        if (event.relatedTarget instanceof Node) {
+          if (!event.currentTarget.contains(event.relatedTarget)) {
+            setInsertion(null);
+          }
+          return;
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
         if (
-          !(event.relatedTarget instanceof Node) ||
-          !event.currentTarget.contains(event.relatedTarget)
-        )
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom
+        ) {
           setInsertion(null);
+        }
       },
     },
     row(index: number) {

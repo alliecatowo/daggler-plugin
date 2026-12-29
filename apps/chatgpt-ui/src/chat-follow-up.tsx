@@ -409,6 +409,12 @@ export function AskChatGPTAction({
           error: true,
         });
       }
+    } catch {
+      setReceipt({
+        prompt,
+        text: "Couldn’t reach chat. Copy the prompt below to send it manually.",
+        error: true,
+      });
     } finally {
       requestPending.current = false;
       setPending(false);

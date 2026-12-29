@@ -20,13 +20,15 @@ export function anchorRange(
   anchor: SourceAnchor,
   getLine: (line: number) => Line | undefined,
 ) {
-  const line = getLine(anchor.line);
+  const safeLine = Math.max(1, anchor.line);
+  const line = getLine(safeLine);
   if (!line) return undefined;
-  const from = Math.min(line.to, line.from + (anchor.column ?? 1) - 1);
+  const safeCol = Math.max(1, anchor.column ?? 1);
+  const from = Math.min(line.to, line.from + safeCol - 1);
   if (anchor.endLine && anchor.endColumn) {
-    const end = getLine(anchor.endLine);
+    const end = getLine(Math.max(1, anchor.endLine));
     if (!end) return undefined;
-    const to = Math.min(end.to, end.from + anchor.endColumn - 1);
+    const to = Math.min(end.to, end.from + Math.max(1, anchor.endColumn) - 1);
     return { from, to: Math.max(from, to) };
   }
   if (!anchor.column) return { from, to: line.to };

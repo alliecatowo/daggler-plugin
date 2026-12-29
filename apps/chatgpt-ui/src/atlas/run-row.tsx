@@ -75,9 +75,7 @@ export function RunRow({
         type="button"
         onClick={onInspect}
         aria-label="Inspect"
-        aria-description={
-          run.name + " · Run " + run.id + " · Attempt " + run.attempt
-        }
+        aria-description={`${run.name}, run ${run.id}, attempt ${run.attempt}`}
       >
         <span className="atlas-run-title">
           <strong>{run.name}</strong>

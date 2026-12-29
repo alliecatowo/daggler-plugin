@@ -9,10 +9,10 @@ const rectangle = z.object({
 
 const directions = ["top", "right", "bottom", "left"] as const;
 
-export function ComposerSpaceHint() {
+export function ComposerSpaceHint({ message }: { message?: string } = {}) {
   return (
-    <div className="composer-space-hint" role="status">
-      <span>Minimize chat to keep editing.</span>
+    <div className="composer-space-hint" role="status" aria-live="polite">
+      <span>{message ?? "Minimize chat to keep editing."}</span>
     </div>
   );
 }
@@ -22,11 +22,9 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
   const width = root.clientWidth;
   const height = root.clientHeight;
   const reported = rectangle.array().safeParse(rectangles).data ?? [];
-  // Work can report pane pixels while its iframe uses a doubled CSS viewport.
-  // In a split pane, the reported chat can extend beyond its right edge while
-  // staying anchored near its physical bottom. Reserve both interpretations.
-  const halfWidth = width / 2;
-  const halfHeight = height / 2;
+  const dpr = window.devicePixelRatio > 1 ? window.devicePixelRatio : 2;
+  const halfWidth = width / dpr;
+  const halfHeight = height / dpr;
   const expandedComposer = reported.some((rect) => rect.height >= height / 3);
   const clippedComposer = reported.some(({ x, y, width: w, height: h }) => {
     const bottomInset = halfHeight - y - h;
@@ -37,25 +35,27 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
       bottomInset <= 24
     );
   });
-  const fitsHalfViewport = reported.every(({ x, y, width: w, height: h }) => {
-    const right = x + w;
-    const bottom = y + h;
-    return (
-      right > 0 &&
-      (right <= halfWidth || (clippedComposer && x < halfWidth)) &&
-      bottom > 0 &&
-      bottom <= halfHeight
-    );
-  });
+  const fitsScaledViewport =
+    dpr > 1 &&
+    reported.every(({ x, y, width: w, height: h }) => {
+      const right = x + w;
+      const bottom = y + h;
+      return (
+        right > 0 &&
+        (right <= halfWidth || (clippedComposer && x < halfWidth)) &&
+        bottom > 0 &&
+        bottom <= halfHeight
+      );
+    });
   const bounds =
-    (expandedComposer || clippedComposer) && fitsHalfViewport
+    (expandedComposer || clippedComposer) && fitsScaledViewport
       ? [
           ...reported,
-          ...reported.map(({ x, y, width, height }) => ({
-            x: x * 2,
-            y: y * 2,
-            width: width * 2,
-            height: height * 2,
+          ...reported.map(({ x, y, width: w, height: h }) => ({
+            x: x * dpr,
+            y: y * dpr,
+            width: w * dpr,
+            height: h * dpr,
           })),
         ]
       : reported;
@@ -68,34 +68,62 @@ export function positionDialogClearOfComposer(rectangles: unknown) {
     }))
     .filter(({ left, right, top, bottom }) => left < right && top < bottom);
 
-  const edge = {
-    left: Math.min(...occupied.map((rect) => rect.left)),
-    right: Math.max(...occupied.map((rect) => rect.right)),
-    top: Math.min(...occupied.map((rect) => rect.top)),
-    bottom: Math.max(...occupied.map((rect) => rect.bottom)),
+  // Build candidate edge strips avoiding individual occupied rects (not just their union).
+  const candidateStrips = (
+    rects: typeof occupied,
+  ): Array<{ x: number; y: number; width: number; height: number }> => {
+    if (!rects.length) return [];
+    const topLimit = Math.min(...rects.map((r) => r.top));
+    const bottomStart = Math.max(...rects.map((r) => r.bottom));
+    const leftLimit = Math.min(...rects.map((r) => r.left));
+    const rightStart = Math.max(...rects.map((r) => r.right));
+    const strips = [
+      { width, height: topLimit, x: 0, y: 0 },
+      { width, height: height - bottomStart, x: 0, y: bottomStart },
+      { width: leftLimit, height, x: 0, y: 0 },
+      { width: width - rightStart, height, x: rightStart, y: 0 },
+    ];
+    // Add corner-avoiding horizontal/vertical halves when multiple rects sit on opposite edges.
+    for (const r of rects) {
+      for (const candidate of [
+        { x: 0, y: 0, width, height: r.top },
+        { x: 0, y: r.bottom, width, height: height - r.bottom },
+        { x: 0, y: 0, width: r.left, height },
+        { x: r.right, y: 0, width: width - r.right, height },
+      ]) {
+        if (
+          candidate.width > 0 &&
+          candidate.height > 0 &&
+          rects.every(
+            (other) =>
+              other.right <= candidate.x ||
+              other.left >= candidate.x + candidate.width ||
+              other.bottom <= candidate.y ||
+              other.top >= candidate.y + candidate.height,
+          )
+        ) {
+          strips.push(candidate);
+        }
+      }
+    }
+    return strips;
   };
-  // Each edge region stays clear of all reported occlusions.
-  const candidates = occupied.length
-    ? [
-        { width, height: edge.top, x: 0, y: 0 },
-        { width, height: height - edge.bottom, x: 0, y: edge.bottom },
-        { width: edge.left, height, x: 0, y: 0 },
-        { width: width - edge.right, height, x: edge.right, y: 0 },
-      ]
-    : [];
+
+  const candidates = candidateStrips(occupied);
   const area = candidates
-    .filter(({ width, height }) => width >= 300 && height >= 220)
+    .filter(({ width: w, height: h }) => w >= 300 && h >= 220)
     .sort((a, b) => b.width * b.height - a.width * a.height)[0];
-  // When the host leaves no room for the editor, keep its recovery hint
-  // in a clear edge strip without moving or resetting the active form.
   const hint = area
     ? undefined
-    : candidates
+    : (candidates
         .filter(
-          ({ width, height }) =>
-            (width >= 260 && height >= 44) || (width >= 132 && height >= 96),
+          ({ width: w, height: h }) =>
+            (w >= 260 && h >= 44) || (w >= 132 && h >= 96),
         )
-        .sort((a, b) => b.width - a.width)[0];
+        .sort((a, b) => b.width - a.width)[0] ??
+      (occupied.length
+        ? { x: 0, y: 0, width, height: Math.min(56, height) }
+        : undefined));
   root.toggleAttribute("data-composer-dialog-region", Boolean(area));
   root.toggleAttribute("data-composer-space-hint", Boolean(hint));
   const region = area ?? hint;

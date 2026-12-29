@@ -90,6 +90,9 @@ export function GitHubViewer({
   ...monitorHost
 }: GitHubProps) {
   const [tracked, setTracked] = useState<TrackedRun>();
+  const [userStepToggles, setUserStepToggles] = useState<
+    Record<number, boolean>
+  >({});
   const logTrigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (logReturn) logTrigger.current?.focus();
@@ -105,7 +108,7 @@ export function GitHubViewer({
     selectedView.run.attempt === tracked.run.attempt &&
     selectedView.run.headSha.toLowerCase() ===
       tracked.run.headSha.toLowerCase() &&
-    selectedView.run.updatedAt <= tracked.run.updatedAt
+    Date.parse(selectedView.run.updatedAt) <= Date.parse(tracked.run.updatedAt)
       ? tracked
       : selectedView;
   if (view.kind === "github-workflows")
@@ -147,10 +150,11 @@ export function GitHubViewer({
             <label>
               Search repositories
               <input
+                key={view.query ?? ""}
                 name="query"
                 type="search"
                 placeholder="Owner or repository"
-                defaultValue={view.query}
+                defaultValue={view.query ?? ""}
                 maxLength={160}
               />
             </label>
@@ -587,12 +591,23 @@ export function GitHubViewer({
                           <details
                             className="step-log-list"
                             open={
-                              failedSteps.length > 0 ||
-                              (restore?.stepNumber != null &&
-                                job.steps.some(
-                                  ({ number }) => number === restore.stepNumber,
-                                ))
+                              Object.hasOwn(userStepToggles, job.id)
+                                ? userStepToggles[job.id]
+                                : failedSteps.length > 0 ||
+                                  (restore?.stepNumber != null &&
+                                    job.steps.some(
+                                      ({ number }) =>
+                                        number === restore.stepNumber,
+                                    ))
                             }
+                            onToggle={(event) => {
+                              const nextOpen = event.currentTarget.open;
+                              setUserStepToggles((prev) =>
+                                prev[job.id] === nextOpen
+                                  ? prev
+                                  : { ...prev, [job.id]: nextOpen },
+                              );
+                            }}
                           >
                             <summary>
                               {job.steps.length}{" "}

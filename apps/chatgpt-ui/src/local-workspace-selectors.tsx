@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { z } from "zod";
+import { useAnchoredPopover } from "./use-anchored-popover";
 import type { WorkflowDocument } from "./workflow-document";
 import type { WorkflowTool } from "./workflow-lint";
 
@@ -25,6 +26,36 @@ export function LocalWorkspaceSelectors({
   const origin = document?.localOrigin;
   const [open, setOpen] = useState(false);
   const [ref, setRef] = useState(origin?.ref ?? "");
+  const container = useRef<HTMLDetailsElement>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const popoverId = useId();
+  useAnchoredPopover(open && !home, trigger, popover);
+  useEffect(() => {
+    setRef(origin?.ref ?? "");
+  }, [origin?.ref]);
+  useEffect(() => {
+    if (!open || home) return;
+    const dismiss = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !container.current?.contains(event.target)
+      )
+        setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    window.document.addEventListener("pointerdown", dismiss, true);
+    window.document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.document.removeEventListener("pointerdown", dismiss, true);
+      window.document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open, home]);
   const [result, setResult] = useState<{
     ref: string;
     catalog: z.infer<typeof catalogSchema>;
@@ -65,8 +96,14 @@ export function LocalWorkspaceSelectors({
         {(catalog?.branches ?? (ref ? [ref] : [])).map((value) => (
           <option value={value} key={value}>
             {value.startsWith("refs/heads/")
-              ? "Local · " + value.slice(11)
-              : "Origin · " + value.slice(20)}
+              ? "Local · " + value.slice("refs/heads/".length)
+              : value.startsWith("refs/remotes/origin/")
+                ? "Origin · " + value.slice("refs/remotes/origin/".length)
+                : value.startsWith("refs/remotes/")
+                  ? "Remote · " + value.slice("refs/remotes/".length)
+                  : value.startsWith("refs/tags/")
+                    ? "Tag · " + value.slice("refs/tags/".length)
+                    : value}
           </option>
         ))}
       </select>
@@ -115,13 +152,14 @@ export function LocalWorkspaceSelectors({
   return (
     <details
       className="local-file-picker"
+      ref={container}
       open={open}
-      onToggle={(e) => setOpen(e.currentTarget.open)}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary>
+      <summary ref={trigger} aria-controls={open ? popoverId : undefined}>
         {document ? "Local" : "Open workflow"}
         {origin?.ref
-          ? " · " + origin.ref.replace(/^refs\/(heads|remotes)\//, "")
+          ? " · " + origin.ref.replace(/^refs\/(heads|remotes|tags)\//, "")
           : origin?.branch
             ? " · " + origin.branch
             : document
@@ -130,7 +168,14 @@ export function LocalWorkspaceSelectors({
         <span aria-hidden="true">⌄</span>
       </summary>
       {open && (
-        <div className="checkout-popover">
+        <div
+          id={popoverId}
+          ref={popover}
+          popover="manual"
+          className="checkout-popover anchored-popover"
+          role="group"
+          aria-label="Choose paired checkout workflow"
+        >
           {branch}
           <label>
             Workflow file

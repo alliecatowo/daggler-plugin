@@ -1,5 +1,11 @@
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useEffect, useImperativeHandle, useState, type Ref } from "react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import "./local-run.css";
@@ -31,6 +37,24 @@ type Review = {
     timeoutMs: number;
   };
 };
+
+const reviewTargetSchema = z.object({
+  path: z.string(),
+  workspace: z.string(),
+  revision: z.string(),
+  sha256: z.string(),
+  image: z.string(),
+  imageId: z.string(),
+  event: z.string(),
+  jobs: z.array(z.string()),
+  timeoutMs: z.number().positive().finite(),
+});
+
+const reviewMetaSchema = z.object({
+  approvalToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  expiresAt: z.number().finite(),
+  target: reviewTargetSchema,
+});
 
 const logsSchema = z.array(
   z.object({
@@ -72,7 +96,8 @@ type Props = {
 function result(value: unknown): CallToolResult {
   const response = value as CallToolResult | undefined;
   if (response?.isError) {
-    const message = response.content.find((entry) => entry.type === "text");
+    const content = Array.isArray(response.content) ? response.content : [];
+    const message = content.find((entry) => entry.type === "text");
     throw new Error(message?.text ?? "The paired runner could not respond.");
   }
   if (!response?.structuredContent)
@@ -129,6 +154,7 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [retry, setRetry] = useState(0);
+  const requestSeq = useRef(0);
   const handle = view?.kind === "execution" ? view.handle : undefined;
   const running =
     view?.kind === "execution" &&
@@ -146,6 +172,7 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
         if (stopped) return;
         if (next.handle !== handle)
           throw new Error("The paired runner returned a different execution.");
+        setError("");
         setView(next);
         if (next.status === "starting" || next.status === "running")
           timer = setTimeout(poll, 750);
@@ -166,6 +193,7 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
   }, [callTool, handle, running, retry]);
 
   async function prepare() {
+    const seq = ++requestSeq.current;
     setBusy(true);
     setError("");
     if (view?.kind === "execution") setPrevious(view);
@@ -178,66 +206,74 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
           ...(draft && { draft: true }),
         }),
       );
-      const review = response._meta as
-        | Partial<{
-            approvalToken: string;
-            expiresAt: number;
-            target: Review["target"];
-          }>
-        | undefined;
+      if (seq !== requestSeq.current) return;
+      const review = reviewMetaSchema.safeParse(response._meta);
       if (
         response.structuredContent?.kind !== "local-run-review" ||
-        typeof review?.approvalToken !== "string" ||
-        typeof review.expiresAt !== "number" ||
-        !review.target
+        !review.success
       )
         throw new Error("The paired runner sent an unreadable review.");
       setView({
         kind: "review",
         source,
         draft,
-        token: review.approvalToken,
-        expiresAt: review.expiresAt,
-        target: review.target,
+        token: review.data.approvalToken,
+        expiresAt: review.data.expiresAt,
+        target: review.data.target,
       });
     } catch (issue) {
-      setError(
-        issue instanceof Error ? issue.message : "Local review is unavailable.",
-      );
+      if (seq === requestSeq.current) {
+        setError(
+          issue instanceof Error
+            ? issue.message
+            : "Local review is unavailable.",
+        );
+      }
     } finally {
-      setBusy(false);
+      if (seq === requestSeq.current) setBusy(false);
     }
   }
 
-  useImperativeHandle(ref, () => ({
-    review() {
-      if (
-        !busy &&
-        (!view || (view.kind === "review" && view.expiresAt <= Date.now()))
-      )
-        void prepare();
-    },
-  }));
+  useImperativeHandle(
+    ref,
+    () => ({
+      review() {
+        if (
+          !busy &&
+          (!view || (view.kind === "review" && view.expiresAt <= Date.now()))
+        )
+          void prepare();
+      },
+    }),
+    [busy, view, path, source, draft],
+  );
 
   async function confirm(token: string) {
+    if (view?.kind === "review" && view.expiresAt <= Date.now()) {
+      setView(undefined);
+      setError("This local run approval expired. Prepare a fresh review.");
+      return;
+    }
+    const seq = ++requestSeq.current;
     setBusy(true);
     setError("");
     setCancelling(false);
     try {
-      setView(
-        execution(
-          await callTool("execute_local_run", { approvalToken: token }),
-        ),
+      const next = execution(
+        await callTool("execute_local_run", { approvalToken: token }),
       );
+      if (seq === requestSeq.current) setView(next);
     } catch (issue) {
-      setView(undefined);
-      setError(
-        issue instanceof Error
-          ? issue.message
-          : "The local run could not start.",
-      );
+      if (seq === requestSeq.current) {
+        setView(undefined);
+        setError(
+          issue instanceof Error
+            ? issue.message
+            : "The local run could not start.",
+        );
+      }
     } finally {
-      setBusy(false);
+      if (seq === requestSeq.current) setBusy(false);
     }
   }
 
@@ -245,7 +281,10 @@ export function LocalRun({ ref, path, source, draft, callTool }: Props) {
     setCancelling(true);
     setError("");
     try {
-      execution(await callTool("cancel_local_run", { runHandle }));
+      const receipt = execution(
+        await callTool("cancel_local_run", { runHandle }),
+      );
+      if (receipt.handle === runHandle) setView(receipt);
     } catch (issue) {
       setCancelling(false);
       setError(

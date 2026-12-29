@@ -225,4 +225,8 @@
     border-inline-start: 0;
     border-top: 1px solid var(--color-border-subtle);
   }
+  [data-composer-dialog-region] .author-dialog .author-source pre {
+    max-height: 14rem;
+    overflow: auto;
+  }
 }

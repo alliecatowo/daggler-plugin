@@ -62,8 +62,19 @@ export function BranchPicker({
       )
         setOpen(false);
     }
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", dismiss, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss, true);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open, setOpen]);
 
   function close() {
@@ -178,7 +189,28 @@ export function BranchPicker({
               {status}
             </p>
           ) : matched.length > 0 ? (
-            <ul className="branch-picker-options">
+            <ul
+              className="branch-picker-options"
+              onKeyDown={(event) => {
+                const buttons = [
+                  ...(panel.current?.querySelectorAll<HTMLButtonElement>(
+                    ".branch-picker-options button",
+                  ) ?? []),
+                ];
+                const idx = buttons.indexOf(
+                  document.activeElement as HTMLButtonElement,
+                );
+                if (idx < 0) return;
+                if (event.key === "ArrowDown") {
+                  event.preventDefault();
+                  buttons[(idx + 1) % buttons.length]?.focus();
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  if (idx === 0) searchField.current?.focus();
+                  else buttons[idx - 1]?.focus();
+                }
+              }}
+            >
               {matched.map((item) => (
                 <li key={item.value}>
                   <button

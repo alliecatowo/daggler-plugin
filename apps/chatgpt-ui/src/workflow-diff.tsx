@@ -43,21 +43,21 @@ function highlightLines(lines: string[]) {
 function reviewChanges(diff: string) {
   // createWorkflowDiff emits a single-file patch. Only consume metadata
   // before a hunk, never YAML comments, document markers or shell commands.
-  const lines = diff.replaceAll("\r\n", "\n").split("\n");
+  const lines = diff.replace(/\r\n|\r/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
   const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
   const first = lines.findIndex((line) => header.test(line));
-  const path =
-    first < 0
-      ? undefined
-      : lines
-          .slice(0, first)
-          .find((line) => line.startsWith("+++ "))
-          ?.slice(4)
-          .split("\t")[0]
-          .replace(/^b\//, "");
+  const path = lines
+    .slice(0, first < 0 ? lines.length : first)
+    .find((line) => line.startsWith("+++ "))
+    ?.slice(4)
+    .split("\t")[0]
+    .replace(/^b\//, "");
   const hunks: { before: number; after: number; lines: string[] }[] = [];
   for (const line of lines.slice(Math.max(0, first))) {
+    if (first < 0 && (line.startsWith("--- ") || line.startsWith("+++ "))) {
+      continue;
+    }
     const match = header.exec(line);
     if (match) {
       hunks.push({
