@@ -9,6 +9,7 @@
     "dev": "node --watch --watch-kill-signal SIGINT src/http.ts",
     "start": "node dist/http.js",
     "stdio": "node dist/stdio.js",
+    "claude:stdio": "node dist/claude-stdio.js",
     "test": "node --test test/*.test.ts"
   },
   "dependencies": {

@@ -240,15 +240,28 @@ export function createGitHubWebhookHandler(options: GitHubWebhookOptions) {
 
     let bytes = 0;
     const chunks: Buffer[] = [];
-    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-      const buffer = Buffer.from(chunk);
-      bytes += buffer.byteLength;
-      if (bytes > MAX_REQUEST_BYTES) {
-        response.setHeader("connection", "close");
-        request.resume();
-        return respond(response, 413);
+    const deadline = AbortSignal.timeout(10_000);
+    const onAbort = () => request.destroy(new Error("Webhook body timeout."));
+    deadline.addEventListener("abort", onAbort, { once: true });
+    try {
+      for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+        const buffer = Buffer.from(chunk);
+        bytes += buffer.byteLength;
+        if (bytes > MAX_REQUEST_BYTES) {
+          response.setHeader("connection", "close");
+          request.resume();
+          return respond(response, 413);
+        }
+        chunks.push(buffer);
       }
-      chunks.push(buffer);
+    } catch {
+      if (!response.headersSent) {
+        response.setHeader("connection", "close");
+        return respond(response, deadline.aborted ? 408 : 400);
+      }
+      return;
+    } finally {
+      deadline.removeEventListener("abort", onAbort);
     }
 
     let payload: unknown;

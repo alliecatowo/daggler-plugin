@@ -354,11 +354,14 @@ test("does not invent an attempt or accept jobs from a different attempt", async
     /different run, attempt or commit/,
   );
   await assert.rejects(
-    wrongJob.client.getFailedJobLog({
-      ...target,
-      jobId: job.id,
-      stepNumber: 2,
-    }),
+    wrongJob.client.getJobLog(
+      {
+        ...target,
+        jobId: job.id,
+        stepNumber: 2,
+      },
+      true,
+    ),
     /different run, attempt or commit/,
   );
   assert.ok(!wrongJob.requests.some((url) => url.endsWith("/logs")));
@@ -367,11 +370,11 @@ test("does not invent an attempt or accept jobs from a different attempt", async
 test("downloads only failed jobs from the exact attempt and strips sensitive log values", async () => {
   const { client, requests } = setup();
   await assert.rejects(
-    client.getFailedJobLog({ ...target, jobId: 123 }),
+    client.getJobLog({ ...target, jobId: 123 }, true),
     /did not list that job/,
   );
   assert.ok(!requests.includes(`${prefix}/actions/jobs/123/logs`));
-  const { log } = await client.getFailedJobLog({ ...target, jobId: 999 });
+  const { log } = await client.getJobLog({ ...target, jobId: 999 }, true);
   assert.equal(log.scope, "job");
   assert.equal(log.stepNumber, null);
   assert.deepEqual(log.lines, [
@@ -387,15 +390,18 @@ test("downloads only failed jobs from the exact attempt and strips sensitive log
 test("can request only one verified step", async () => {
   const { client, requests } = setup();
   await assert.rejects(
-    client.getFailedJobLog({ ...target, jobId: 999, stepNumber: 5 }),
+    client.getJobLog({ ...target, jobId: 999, stepNumber: 5 }, true),
     /did not list that step/,
   );
   assert.ok(!requests.some((path) => path.includes("/logs")));
-  const { log } = await client.getFailedJobLog({
-    ...target,
-    jobId: 999,
-    stepNumber: 2,
-  });
+  const { log } = await client.getJobLog(
+    {
+      ...target,
+      jobId: 999,
+      stepNumber: 2,
+    },
+    true,
+  );
   assert.equal(log.scope, "step");
   assert.equal(log.stepNumber, 2);
   assert.ok(requests.includes(`${prefix}/actions/jobs/999/steps/2/logs`));
@@ -413,7 +419,7 @@ test("an unavailable step log keeps the job and step evidence separate", async (
         : undefined,
     );
     await assert.rejects(
-      client.getFailedJobLog(request),
+      client.getJobLog(request, true),
       /same job and attempt/,
     );
     assert.ok(!requests.includes(`${prefix}/actions/jobs/999/logs`));
@@ -430,7 +436,7 @@ test("rejects redirect locations outside supported GitHub log storage", async ()
       : undefined,
   );
   await assert.rejects(
-    client.getFailedJobLog({ ...target, jobId: 999 }),
+    client.getJobLog({ ...target, jobId: 999 }, true),
     /supported log download/,
   );
   assert.ok(!requests.includes("/untrusted"));
@@ -742,7 +748,7 @@ test("completed successful jobs get bounded logs while the failure-only tool kee
     "success",
   );
   await assert.rejects(
-    client.getFailedJobLog({ ...target, jobId: 999 }),
+    client.getJobLog({ ...target, jobId: 999 }, true),
     /no completed failure/,
   );
 });

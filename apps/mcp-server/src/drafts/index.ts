@@ -19,6 +19,7 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import {
   GitHubRunFilterMismatch,
   githubErrorMessage,
@@ -34,6 +35,7 @@ export interface DraftToolsOptions {
   resourceMetadataUrl: string;
   workflowResourceUri: string;
   draftWorkspaceResourceUri?: string;
+  platform?: "openai" | "claude";
   store: WorkflowDraftStore;
   githubRunSource?(
     authInfo: AuthInfo | undefined,
@@ -89,7 +91,7 @@ const nodeChecksWorkflow = workflowYaml("Node.js CI", "pull_request", [
     jobId: "test",
     name: "Node.js checks",
     runsOn: "ubuntu-latest",
-    steps: nodeCheckSteps,
+    steps: [...nodeCheckSteps],
   },
 ]);
 
@@ -156,6 +158,8 @@ export function registerDraftTools(
   options: DraftToolsOptions,
 ) {
   const resourceMetadataUrl = new URL(options.resourceMetadataUrl).href;
+  const isOpenAI = (options.platform ?? "openai") === "openai";
+  const editLabel = isOpenAI ? "Edit in ChatGPT" : "Edit with assistant";
   const _meta = {
     securitySchemes: [{ type: "oauth2", scopes: [scope] }],
     ui: { resourceUri: options.workflowResourceUri },
@@ -166,7 +170,9 @@ export function registerDraftTools(
       resourceUri:
         options.draftWorkspaceResourceUri ?? options.workflowResourceUri,
     },
-    "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+    ...(isOpenAI && {
+      "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+    }),
   };
   const { store } = options;
 
@@ -191,7 +197,12 @@ export function registerDraftTools(
       _meta: {
         code: "UNAUTHENTICATED",
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${resourceMetadataUrl}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl,
+            scope,
+            error: authInfo ? "insufficient_scope" : "invalid_token",
+            description: text,
+          }),
         ],
       },
     };
@@ -290,11 +301,33 @@ export function registerDraftTools(
           try {
             const workflow = await githubRunSource(authInfo, origin);
             if (!workflow)
-              return failure(
-                "UNAUTHENTICATED",
-                "Reconnect GitHub to open this run.",
-              );
+              return {
+                ...failure(
+                  "UNAUTHENTICATED",
+                  "Reconnect GitHub to open this run.",
+                ),
+                _meta: {
+                  code: "UNAUTHENTICATED",
+                  "mcp/www_authenticate": [
+                    wwwAuthenticateHeader({
+                      resourceMetadataUrl,
+                      scope,
+                      error: "invalid_token",
+                      description: "Reconnect GitHub to open this run.",
+                    }),
+                  ],
+                },
+              };
             if (
+              workflow.origin.expectedRepositoryId !==
+                origin.expectedRepositoryId ||
+              workflow.origin.owner.toLowerCase() !==
+                origin.owner.toLowerCase() ||
+              workflow.origin.repo.toLowerCase() !==
+                origin.repo.toLowerCase() ||
+              workflow.origin.workflowId !== origin.workflowId ||
+              workflow.origin.runId !== origin.runId ||
+              workflow.origin.attempt !== origin.attempt ||
               workflow.origin.headSha !== origin.headSha.toLowerCase() ||
               (origin.path !== undefined && workflow.path !== origin.path)
             )
@@ -353,10 +386,23 @@ export function registerDraftTools(
           try {
             const workflow = await githubRepositorySource(authInfo, origin);
             if (!workflow)
-              return failure(
-                "UNAUTHENTICATED",
-                "Reconnect GitHub to open this workflow.",
-              );
+              return {
+                ...failure(
+                  "UNAUTHENTICATED",
+                  "Reconnect GitHub to open this workflow.",
+                ),
+                _meta: {
+                  code: "UNAUTHENTICATED",
+                  "mcp/www_authenticate": [
+                    wwwAuthenticateHeader({
+                      resourceMetadataUrl,
+                      scope,
+                      error: "invalid_token",
+                      description: "Reconnect GitHub to open this workflow.",
+                    }),
+                  ],
+                },
+              };
 
             const verified = workflow.fileOrigin;
             if (
@@ -466,7 +512,7 @@ export function registerDraftTools(
         decision: z.enum(["accept", "discard"]),
       }),
       outputSchema: output,
-      annotations: annotateUpdate,
+      annotations: { ...annotateUpdate, idempotentHint: false },
       _meta: {
         ..._meta,
         ui: { resourceUri: options.workflowResourceUri, visibility: ["app"] },
@@ -493,7 +539,7 @@ export function registerDraftTools(
         return response;
       } finally {
         if (traceId)
-          console.info("Daggler draft review handled", {
+          console.error("Daggler draft review handled", {
             traceId,
             decision: input.decision,
             outcome: outcome ?? "error",
@@ -507,8 +553,7 @@ export function registerDraftTools(
     "apply_workflow_edit",
     {
       title: "Apply targeted edits to a workflow draft",
-      description:
-        "Edit a private draft and show the result. Edits can remove jobs or steps and replace YAML. No repository or local file is written. Use the exact draftId and expectedRevision from the user's current Daggler context or explicitly named draft. For missing or competing targets or an unsaved buffer, ask the user to use Edit in ChatGPT in the intended draft. Never infer a target from earlier messages or bump the revision after a conflict. Reuse the operation ID for retries of the same edit.",
+      description: `Edit a private draft and show the result. Edits can remove jobs or steps and replace YAML. No repository or local file is written. Use the exact draftId and expectedRevision from the user's current Daggler context or explicitly named draft. For missing or competing targets or an unsaved buffer, ask the user to use ${editLabel} in the intended draft. Never infer a target from earlier messages or bump the revision after a conflict. Reuse the operation ID for retries of the same edit.`,
       inputSchema: inputId.extend({
         expectedRevision: revision,
         operationId: z
@@ -529,7 +574,7 @@ export function registerDraftTools(
           return failure(
             result.code,
             result.code === "REVISION_CONFLICT"
-              ? "The selected draft changed. Reopen it and use Edit in ChatGPT to attach the current revision before editing again."
+              ? `The selected draft changed. Reopen it and use ${editLabel} to attach the current revision before editing again.`
               : result.message,
             "commandIndex" in result
               ? { commandIndex: result.commandIndex }

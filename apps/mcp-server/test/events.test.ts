@@ -175,7 +175,11 @@ test("queues matching attempts, retains retry IDs and ignores an older started e
       ),
     );
     assert.equal(store.claim(Number(now) + 10), undefined);
-    assert.deepEqual(store.claim(Number(now) + 1_000), {
+    // Active 30s claim lease prevents duplicate delivery while in flight.
+    assert.equal(store.claim(Number(now) + 1_000), undefined);
+    store.reschedule(receipt.event.eventId, base.id, 1, Number(now));
+    assert.equal(store.claim(Number(now) + 1_999), undefined);
+    assert.deepEqual(store.claim(Number(now) + 2_000), {
       subscriptionId: base.id,
       attempt: 2,
       event: receipt.event,
@@ -184,7 +188,7 @@ test("queues matching attempts, retains retry IDs and ignores an older started e
       receipt.event.eventId,
       base,
       200,
-      Number(now) + 1_000,
+      Number(now) + 2_000,
     );
     store.settle(receipt.event.eventId, base.id);
     assert.equal(store.claim(Number(now) + 10_000), undefined);
@@ -203,7 +207,7 @@ test("queues matching attempts, retains retry IDs and ignores an older started e
         {
           accepted: true,
           status: 200,
-          observedAt: new Date(Number(now) + 1_000).toISOString(),
+          observedAt: new Date(Number(now) + 2_000).toISOString(),
           attempts: 2,
         },
       ],
@@ -281,7 +285,14 @@ test("MCP wire subscribes, verifies the callback, dispatches a signed event, and
           repositories: [{ ...repo, private: true, default_branch: "main" }],
         });
       } else if (pathname.startsWith("/repos/acme/pipeline/actions/runs/101")) {
-        response = Response.json({ id: 101, workflow_id: 11 });
+        const match = /\/attempts\/(\d+)$/.exec(pathname);
+        response = Response.json({
+          id: 101,
+          workflow_id: 11,
+          run_attempt: match ? Number(match[1]) : 2,
+          head_sha: sha,
+          repository: { id: repo.id },
+        });
       } else {
         assert.fail(`Unrecognized GitHub request: ${pathname}`);
       }

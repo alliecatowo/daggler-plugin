@@ -1,4 +1,4 @@
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { randomUUID, scryptSync } from "node:crypto";
 import {
   InvalidClientMetadataError,
   InvalidGrantError,
@@ -18,9 +18,10 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { Request, Response } from "express";
 import { z } from "zod";
+import { canonicalJson, safeEqualString } from "../crypto.ts";
 import type { SandboxRunPolicy } from "../run-actions/policy.ts";
 import type { SandboxPublishPolicy } from "@daggler/ci-contracts";
-import type { GitHubOAuth } from "./github-oauth.ts";
+import { GitHubRefreshError, type GitHubOAuth } from "./github-oauth.ts";
 import {
   AuthStore,
   digest,
@@ -37,11 +38,30 @@ export const DAGGLER_CI_PUBLISH_SCOPE = "ci:publish";
 const accessLifetime = 30 * 60;
 const connectionLifetime = 30 * 24 * 60 * 60;
 const pendingLifetime = 10 * 60;
+const maxStateLength = 2048;
 const base64url32 = /^[A-Za-z0-9_-]{43}$/;
+const scryptFormat = /^scrypt\$([A-Za-z0-9_-]{16,128})\$([A-Za-z0-9_-]{43})$/;
 const formSchema = z.object({
   state: z.string().regex(base64url32),
   action: z.enum(["connect", "cancel", "reviewer"]),
 });
+
+function verifyReviewerPassword(password: string, stored: string): boolean {
+  const scryptMatch = scryptFormat.exec(stored);
+  if (scryptMatch) {
+    const [, salt, expected] = scryptMatch;
+    const derived = scryptSync(
+      password,
+      Buffer.from(salt!, "base64url"),
+      32,
+    ).toString("base64url");
+    return safeEqualString(derived, expected!);
+  }
+  return safeEqualString(digest(password), stored);
+}
+
+export type RevocationEvent =
+  { kind: "connection"; id: string } | { kind: "user"; userId: number };
 
 export type GitHubIdentity = Pick<
   LinkedAccount,
@@ -108,6 +128,8 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   private readonly runPolicyFingerprint: string;
   private readonly publishPolicyFingerprint: string | undefined;
   private readonly reviewerPasswordHash?: string;
+  private readonly onRevoke?: (event: RevocationEvent) => void;
+  readonly skipLocalPkceValidation = true;
   readonly scopesSupported: readonly string[];
 
   constructor(
@@ -119,10 +141,16 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     sandboxRunAllowlist: readonly SandboxRunPolicy[],
     publishPolicy?: SandboxPublishPolicy,
     reviewerPasswordHash?: string,
+    onRevoke?: (event: RevocationEvent) => void,
   ) {
-    if (reviewerPasswordHash && !base64url32.test(reviewerPasswordHash))
+    if (
+      reviewerPasswordHash &&
+      !base64url32.test(reviewerPasswordHash) &&
+      !scryptFormat.test(reviewerPasswordHash)
+    )
       throw new Error("Invalid reviewer password digest.");
     this.reviewerPasswordHash = reviewerPasswordHash;
+    this.onRevoke = onRevoke;
     this.store = store;
     this.github = github;
     this.issuer = issuer;
@@ -130,10 +158,10 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     this.validRedirects = validRedirects;
     // Earlier grants authorized a narrower set of repositories.
     this.runPolicyFingerprint = digest(
-      JSON.stringify(["repository-authorized-actions-v2", sandboxRunAllowlist]),
+      canonicalJson(["repository-authorized-actions-v2", sandboxRunAllowlist]),
     );
     this.publishPolicyFingerprint = publishPolicy
-      ? digest(JSON.stringify(publishPolicy))
+      ? digest(canonicalJson(publishPolicy))
       : undefined;
     this.scopesSupported = [
       DAGGLER_CI_READ_SCOPE,
@@ -166,7 +194,11 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         throw new InvalidClientMetadataError("DCR_REDIRECT_NOT_ALLOWED");
       }
       const scopes = [
-        ...new Set(request.scope?.split(" ") ?? [DAGGLER_CI_READ_SCOPE]),
+        ...new Set(
+          request.scope?.split(/\s+/).filter(Boolean) ?? [
+            DAGGLER_CI_READ_SCOPE,
+          ],
+        ),
       ];
       if (!scopes.every((scope) => this.scopesSupported.includes(scope))) {
         throw new InvalidClientMetadataError("DCR_SCOPE_UNSUPPORTED");
@@ -229,7 +261,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     return Boolean(
       value &&
       base64url32.test(value) &&
-      timingSafeEqual(Buffer.from(digest(value)), Buffer.from(expectedHash)),
+      safeEqualString(digest(value), expectedHash),
     );
   }
 
@@ -261,10 +293,13 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         "An approved redirect URI and S256 PKCE challenge are required.",
       );
     }
+    if (params.state !== undefined && params.state.length > maxStateLength) {
+      throw new InvalidRequestError("The state parameter is too long.");
+    }
     const scopes = params.scopes?.length
       ? [...new Set(params.scopes)]
       : [DAGGLER_CI_READ_SCOPE];
-    const registeredScopes = client.scope?.split(" ") ?? [
+    const registeredScopes = client.scope?.split(/\s+/).filter(Boolean) ?? [
       DAGGLER_CI_READ_SCOPE,
     ];
     if (
@@ -336,7 +371,7 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     // chain. Start a fresh navigation to the validated client callback so a
     // connector can relay back to the marketplace without widening that policy.
     if (
-      parameters.code &&
+      (parameters.code || parameters.error) &&
       res.req.method === "POST" &&
       res.req.accepts("json", "html") === "html"
     ) {
@@ -362,13 +397,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       return;
     }
     const { action, state } = input.data;
-    const pending = this.store.get("pending", state);
-    if (
-      !pending ||
-      pending.upstreamVerifier ||
-      !this.matchesScopeConsent(pending) ||
-      !this.browserMatches(state, pending.browserHash, request)
-    ) {
+    const pending = this.store.transact(() => {
+      const current = this.store.get("pending", state);
+      if (
+        !current ||
+        current.upstreamVerifier ||
+        !this.matchesScopeConsent(current) ||
+        !this.browserMatches(state, current.browserHash, request)
+      ) {
+        return undefined;
+      }
+      return this.store.take("pending", state);
+    });
+    if (!pending) {
       res
         .status(400)
         .send(
@@ -376,17 +417,16 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         );
       return;
     }
+    res.clearCookie(this.cookieName(state), this.cookieOptions());
     if (action === "reviewer") {
-      this.store.delete("pending", state);
-      res.clearCookie(this.cookieName(state), this.cookieOptions());
       if (
         !this.reviewerPasswordHash ||
         !pending.scopes?.includes(DAGGLER_CI_READ_SCOPE) ||
         request.body.username !== "daggler-reviewer" ||
         typeof request.body.password !== "string" ||
-        !timingSafeEqual(
-          Buffer.from(digest(request.body.password)),
-          Buffer.from(this.reviewerPasswordHash),
+        !verifyReviewerPassword(
+          request.body.password,
+          this.reviewerPasswordHash,
         )
       ) {
         res
@@ -421,29 +461,23 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       this.returnToClient(res, pending, { code });
       return;
     }
-    const newState = opaque();
-    const verifier = opaque();
-    const browser = opaque();
-    this.store.transact(() => {
-      this.store.delete("pending", state);
-      if (action === "connect") {
-        this.store.set(
-          "pending",
-          newState,
-          {
-            ...pending,
-            browserHash: digest(browser),
-            upstreamVerifier: verifier,
-          },
-          now() + pendingLifetime,
-        );
-      }
-    });
-    res.clearCookie(this.cookieName(state), this.cookieOptions());
     if (action === "cancel") {
       this.returnToClient(res, pending, { error: "access_denied" });
       return;
     }
+    const newState = opaque();
+    const verifier = opaque();
+    const browser = opaque();
+    this.store.set(
+      "pending",
+      newState,
+      {
+        ...pending,
+        browserHash: digest(browser),
+        upstreamVerifier: verifier,
+      },
+      now() + pendingLifetime,
+    );
     res
       .cookie(this.cookieName(newState), browser, {
         ...this.cookieOptions(),
@@ -457,14 +491,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     const state = callback.searchParams.get("state");
     const pending =
       state && base64url32.test(state)
-        ? this.store.get("pending", state)
+        ? this.store.transact(() => {
+            const current = this.store.get("pending", state);
+            if (
+              !current?.upstreamVerifier ||
+              !this.matchesScopeConsent(current) ||
+              !this.browserMatches(state, current.browserHash, request)
+            ) {
+              return undefined;
+            }
+            return this.store.take("pending", state);
+          })
         : undefined;
-    if (
-      !state ||
-      !pending?.upstreamVerifier ||
-      !this.matchesScopeConsent(pending) ||
-      !this.browserMatches(state, pending.browserHash, request)
-    ) {
+    if (!state || !pending?.upstreamVerifier) {
       res
         .status(400)
         .send(
@@ -472,7 +511,6 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         );
       return;
     }
-    this.store.delete("pending", state);
     res.clearCookie(this.cookieName(state), this.cookieOptions());
     try {
       const account = await this.github.exchange(
@@ -523,27 +561,30 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
     return grant.codeChallenge;
   }
 
-  private issue(grant: GrantReference, scopes: string[]): OAuthTokens {
+  private issue(
+    grant: GrantReference,
+    scopes: string[],
+    connectionExpires: number,
+  ): OAuthTokens {
     const issuedGrant = { ...grant, scopes };
     const accessToken = opaque();
     const refreshToken = opaque();
     const timestamp = now();
-    this.store.set(
-      "access",
-      accessToken,
-      issuedGrant,
+    const accessExpires = Math.min(
       timestamp + accessLifetime,
+      connectionExpires,
     );
-    this.store.set(
-      "refresh",
-      refreshToken,
-      issuedGrant,
+    const refreshExpires = Math.min(
       timestamp + connectionLifetime,
+      connectionExpires,
     );
+    const expiresIn = Math.max(1, accessExpires - timestamp);
+    this.store.set("access", accessToken, issuedGrant, accessExpires);
+    this.store.set("refresh", refreshToken, issuedGrant, refreshExpires);
     return {
       access_token: accessToken,
       token_type: "Bearer",
-      expires_in: accessLifetime,
+      expires_in: expiresIn,
       refresh_token: refreshToken,
       scope: scopes.join(" "),
     };
@@ -552,22 +593,44 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   async exchangeAuthorizationCode(
     client: OAuthClientInformationFull,
     code: string,
-    _codeVerifier?: string,
+    codeVerifier?: string,
     redirectUri?: string,
     resource?: URL,
   ) {
-    return this.store.transact(() => {
+    let revokedConnection: string | undefined;
+    const tokens = this.store.transact(() => {
+      const replayed = this.store.get("usedCode", code);
+      if (replayed?.clientId === client.client_id) {
+        this.store.delete("connection", replayed.connectionId);
+        revokedConnection = replayed.connectionId;
+        return undefined;
+      }
       const grant = this.store.get("code", code);
+      const connection = grant
+        ? this.store.getWithExpiry("connection", grant.connectionId)
+        : undefined;
       if (
         !grant ||
+        !connection ||
         !this.matchesResource(resource) ||
         grant.clientId !== client.client_id ||
         grant.redirectUri !== redirectUri ||
         !this.matchesScopeConsent(grant) ||
-        !this.store.get("connection", grant.connectionId)
+        !codeVerifier ||
+        !/^[A-Za-z0-9._~-]{43,128}$/.test(codeVerifier) ||
+        !safeEqualString(digest(codeVerifier), grant.codeChallenge)
       )
-        throw new InvalidGrantError("Invalid authorization code or resource.");
-      this.store.delete("code", code);
+        return undefined;
+      this.store.take("code", code);
+      this.store.set(
+        "usedCode",
+        code,
+        {
+          clientId: grant.clientId,
+          connectionId: grant.connectionId,
+        },
+        connection.expires,
+      );
       return this.issue(
         {
           clientId: grant.clientId,
@@ -576,8 +639,16 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
           publishPolicyFingerprint: grant.publishPolicyFingerprint,
         },
         this.effectiveScopes(grant),
+        connection.expires,
       );
     });
+    if (revokedConnection) {
+      this.onRevoke?.({ kind: "connection", id: revokedConnection });
+    }
+    if (!tokens) {
+      throw new InvalidGrantError("Invalid authorization code or resource.");
+    }
+    return tokens;
   }
 
   async exchangeRefreshToken(
@@ -588,18 +659,19 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   ) {
     if (resource && !this.matchesResource(resource))
       throw new InvalidGrantError("Invalid resource.");
+    let revokedConnection: string | undefined;
     const fresh = this.store.transact(() => {
       const used = this.store.get("usedRefresh", token);
       if (used?.clientId === client.client_id) {
         this.store.delete("connection", used.connectionId);
+        revokedConnection = used.connectionId;
         return undefined;
       }
       const grant = this.store.get("refresh", token);
-      if (
-        !grant ||
-        grant.clientId !== client.client_id ||
-        !this.store.get("connection", grant.connectionId)
-      )
+      const connection = grant
+        ? this.store.getWithExpiry("connection", grant.connectionId)
+        : undefined;
+      if (!grant || grant.clientId !== client.client_id || !connection)
         return undefined;
       const currentlyGranted = this.effectiveScopes(grant);
       const requested = scopes ? [...new Set(scopes)] : currentlyGranted;
@@ -613,9 +685,12 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
         );
       }
       this.store.delete("refresh", token);
-      this.store.set("usedRefresh", token, grant, now() + connectionLifetime);
-      return this.issue(grant, requested);
+      this.store.set("usedRefresh", token, grant, connection.expires);
+      return this.issue(grant, requested, connection.expires);
     });
+    if (revokedConnection) {
+      this.onRevoke?.({ kind: "connection", id: revokedConnection });
+    }
     if (!fresh) throw new InvalidGrantError("Invalid refresh token.");
     return fresh;
   }
@@ -652,11 +727,13 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       this.store.get("usedRefresh", request.token);
     if (grant?.clientId === client.client_id) {
       this.store.delete("connection", grant.connectionId);
+      this.onRevoke?.({ kind: "connection", id: grant.connectionId });
     }
   }
 
   revokeGitHubUser(userId: number) {
     this.store.deleteAccount(userId);
+    this.onRevoke?.({ kind: "user", userId });
   }
 
   async githubIdentity(
@@ -668,7 +745,11 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
   async githubRunIdentity(
     auth: AuthInfo | undefined,
   ): Promise<GitHubIdentity | undefined> {
-    return (await this.identityForScope(auth, DAGGLER_CI_RUN_SCOPE))?.identity;
+    return (await this.githubRunGrant(auth))?.identity;
+  }
+
+  githubRunGrant(auth: AuthInfo | undefined) {
+    return this.identityForScope(auth, DAGGLER_CI_RUN_SCOPE);
   }
 
   githubSubscriptionGrant(auth: AuthInfo | undefined) {
@@ -725,16 +806,29 @@ export class DagglerOAuthProvider implements OAuthServerProvider {
       !previous.refreshToken ||
       (previous.refreshExpiresAt && previous.refreshExpiresAt <= now())
     )
-      return;
+      return previous.accessExpiresAt && previous.accessExpiresAt > now()
+        ? previous
+        : undefined;
     try {
       const next = await this.github.refresh(previous.refreshToken);
-      const account = {
-        ...next,
+      const account: LinkedAccount = {
+        accessToken: next.accessToken,
+        accessExpiresAt: next.accessExpiresAt,
+        refreshToken: next.refreshToken ?? previous.refreshToken,
+        refreshExpiresAt: next.refreshExpiresAt ?? previous.refreshExpiresAt,
         userId: previous.userId,
         login: previous.login,
       };
       return this.store.update("connection", id, account) ? account : undefined;
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof GitHubRefreshError &&
+        !error.permanent &&
+        previous.accessExpiresAt &&
+        previous.accessExpiresAt > now()
+      ) {
+        return previous;
+      }
       return undefined;
     }
   }

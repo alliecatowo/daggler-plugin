@@ -43,7 +43,29 @@ export function manualDispatchInputs(source: string) {
     config && typeof config === "object" && "inputs" in config
       ? config.inputs
       : undefined;
-  const parsed = manualInputsSchema.safeParse(rawInputs ?? {});
+  const coercedInputs: Record<string, unknown> = {};
+  if (rawInputs && typeof rawInputs === "object" && !Array.isArray(rawInputs)) {
+    for (const [key, entry] of Object.entries(
+      rawInputs as Record<string, unknown>,
+    )) {
+      if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+        const record = { ...(entry as Record<string, unknown>) };
+        if (typeof record.default === "string") {
+          if (record.type === "boolean") {
+            if (record.default === "true") record.default = true;
+            else if (record.default === "false") record.default = false;
+          } else if (record.type === "number" && record.default.trim() !== "") {
+            const num = Number(record.default);
+            if (Number.isFinite(num)) record.default = num;
+          }
+        }
+        coercedInputs[key] = record;
+      } else {
+        coercedInputs[key] = entry;
+      }
+    }
+  }
+  const parsed = manualInputsSchema.safeParse(coercedInputs);
   if (!parsed.success || Object.keys(parsed.data).length > 25)
     throw new GitHubToolError(
       "This workflow declares unsupported manual-run inputs.",

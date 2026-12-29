@@ -1,5 +1,4 @@
-import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   preparePublishSchema,
   publishPreviewSchema,
@@ -17,10 +16,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { sandboxPublicationTriggers } from "@daggler/workflow";
 import { ApprovalStore } from "../approvals/store.ts";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import {
   DAGGLER_CI_PUBLISH_SCOPE,
   type GitHubIdentity,
 } from "../auth/provider.ts";
+import { sha256Hex } from "../crypto.ts";
+import { openDatabase } from "../db.ts";
 import type { WorkflowDraftStore } from "../drafts/store.ts";
 import {
   GitHubActions,
@@ -36,7 +38,7 @@ type BoundPublication = z.infer<typeof approvalTarget>;
 type Owner = { identity: GitHubIdentity; connection: string };
 
 function digest(value: string) {
-  return createHash("sha256").update(value).digest("hex");
+  return sha256Hex(value);
 }
 
 export class SandboxPublisher {
@@ -58,8 +60,7 @@ export class SandboxPublisher {
     this.drafts = drafts;
     this.providerFetch = providerFetch;
     this.now = now;
-    this.db = new DatabaseSync(databasePath, { timeout: 5_000 });
-    this.db.exec("PRAGMA journal_mode = WAL");
+    this.db = openDatabase(databasePath);
     this.approvals = new ApprovalStore(this.db, "publish", (target) =>
       approvalTarget.parse(target),
     );
@@ -67,17 +68,21 @@ export class SandboxPublisher {
 
   private getDraft(owner: Owner, id: string, revision: number) {
     const draft = this.drafts.get(owner.identity.userId, id);
+    const origin = draft?.origin ?? draft?.fileOrigin;
     if (
-      !draft?.origin ||
+      !origin ||
+      !draft ||
       draft.revision !== revision ||
       !draft.diff ||
       draft.inspection.kind !== "workflow" ||
       draft.inspection.diagnostics.some(
         ({ severity }) => severity === "error",
       ) ||
-      draft.origin.owner.toLowerCase() !== this.policy.owner.toLowerCase() ||
-      draft.origin.repo.toLowerCase() !== this.policy.repo.toLowerCase() ||
-      draft.origin.headSha !== this.policy.baseSha ||
+      (origin.expectedRepositoryId !== undefined &&
+        origin.expectedRepositoryId !== this.policy.repositoryId) ||
+      origin.owner.toLowerCase() !== this.policy.owner.toLowerCase() ||
+      origin.repo.toLowerCase() !== this.policy.repo.toLowerCase() ||
+      origin.headSha.toLowerCase() !== this.policy.baseSha.toLowerCase() ||
       draft.path !== this.policy.path
     ) {
       throw new GitHubToolError(
@@ -95,9 +100,14 @@ export class SandboxPublisher {
       draftId: draft.id,
       revision: draft.revision,
     };
-    await new GitHubActions(owner.identity.accessToken, {
+    const github = new GitHubActions(owner.identity.accessToken, {
       fetch: this.providerFetch,
-    }).verifySandboxWorkflow(this.policy, target.branch, draft.source);
+    });
+    await github.verifySandboxWorkflow(
+      this.policy,
+      target.branch,
+      draft.source,
+    );
     const record = this.approvals.create(
       owner.identity.userId,
       owner.connection,
@@ -142,7 +152,25 @@ export class SandboxPublisher {
       throw new GitHubToolError(
         "The reviewed source changed. Prepare a new approval.",
       );
-    const github = new GitHubActions(owner.identity.accessToken, {
+    const current = await reauthorize();
+    if (
+      current?.connection !== owner.connection ||
+      current.identity.userId !== owner.identity.userId
+    ) {
+      throw new GitHubToolError(
+        "The publish connection changed before staging. Reconnect and prepare a new approval.",
+      );
+    }
+    if (
+      record.expires <= this.now() ||
+      digest(this.getDraft(current, target.draftId, target.revision).source) !==
+        sourceHash
+    ) {
+      throw new GitHubToolError(
+        "The draft or approval changed before staging. Prepare a new approval.",
+      );
+    }
+    const github = new GitHubActions(current.identity.accessToken, {
       fetch: this.providerFetch,
     });
     const commitSha = await github.stageSandboxWorkflow(
@@ -151,10 +179,10 @@ export class SandboxPublisher {
       draft.source,
     );
     await github.verifySandboxPublishBase(this.policy);
-    const current = await reauthorize();
+    const refreshed = await reauthorize();
     if (
-      current?.connection !== owner.connection ||
-      current.identity.userId !== owner.identity.userId
+      refreshed?.connection !== owner.connection ||
+      refreshed.identity.userId !== owner.identity.userId
     ) {
       throw new GitHubToolError(
         "The publish connection changed before branch creation. Reconnect and prepare a new approval.",
@@ -162,8 +190,9 @@ export class SandboxPublisher {
     }
     if (
       record.expires <= this.now() ||
-      digest(this.getDraft(owner, target.draftId, target.revision).source) !==
-        sourceHash
+      digest(
+        this.getDraft(refreshed, target.draftId, target.revision).source,
+      ) !== sourceHash
     )
       throw new GitHubToolError(
         "The draft or approval changed before branch creation. Prepare a new approval.",
@@ -181,7 +210,7 @@ export class SandboxPublisher {
       ) && { dispatchEligible: true }),
     };
     this.approvals.saveReceipt(receipt.approvalId, receipt);
-    const currentGitHub = new GitHubActions(current.identity.accessToken, {
+    const currentGitHub = new GitHubActions(refreshed.identity.accessToken, {
       fetch: this.providerFetch,
     });
     if (
@@ -260,7 +289,12 @@ export function registerSandboxPublishTools(
       content: [{ type: "text", text }],
       _meta: {
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${metadataUrl}", scope="${scope}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl: metadataUrl,
+            scope,
+            error: auth ? "insufficient_scope" : "invalid_token",
+            description: text,
+          }),
         ],
       },
     };
@@ -278,7 +312,8 @@ export function registerSandboxPublishTools(
       annotations: {
         readOnlyHint: false,
         destructiveHint: false,
-        openWorldHint: false,
+        idempotentHint: false,
+        openWorldHint: true,
       },
       _meta: { securitySchemes, ui: { resourceUri } },
     },
@@ -325,6 +360,10 @@ export function registerSandboxPublishTools(
           approvalToken,
           () => linkedOwner(authInfo),
         );
+        const dispatch =
+          receipt.status === "published"
+            ? options.dispatchControls?.(receipt)
+            : undefined;
         return {
           content: [
             {
@@ -335,10 +374,7 @@ export function registerSandboxPublishTools(
                   : "GitHub did not confirm the branch. Check the exact branch and commit before preparing another publication.",
             },
           ],
-          structuredContent:
-            receipt.status === "published"
-              ? { ...receipt, dispatch: options.dispatchControls?.(receipt) }
-              : receipt,
+          structuredContent: dispatch ? { ...receipt, dispatch } : receipt,
         };
       }),
   );

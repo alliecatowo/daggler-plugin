@@ -47,7 +47,7 @@ export const referenceSchema = z.object({
 
 export type GitHubReference = z.infer<typeof referenceSchema>;
 
-export function appPath(target: ReferenceTarget): string {
+function appPath(target: ReferenceTarget): string {
   const base = `/repositories/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
   if ("runId" in target)
     return `${base}/runs/${target.runId}/attempts/${target.attempt}`;
@@ -108,7 +108,7 @@ export function hostedApplication(
   pluginId?: string,
   entrypointTool = workflowHomeToolName,
 ) {
-  if (pluginId === undefined) return undefined;
+  if (!pluginId) return undefined;
   return z
     .object({
       pluginId: z.string().regex(/^[A-Za-z0-9_-]{1,120}$/),

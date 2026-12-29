@@ -9,6 +9,7 @@ import {
   OpenAISettingsUpdateResultSchema,
 } from "@openai/mcp-extensions";
 import { z } from "zod";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import { DAGGLER_CI_READ_SCOPE } from "../auth/provider.ts";
 import type { RepositoryPreference } from "../auth/storage.ts";
 import {
@@ -64,14 +65,19 @@ export function registerRepositorySettings(
     ui: { visibility: ["app"] },
   };
 
-  function unauthorized(): CallToolResult {
+  function unauthorized(auth?: AuthInfo): CallToolResult {
     const text = "Connect your GitHub account to use repository settings.";
     return {
       isError: true,
       content: [{ type: "text", text }],
       _meta: {
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${metadataUrl}", scope="${scope}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl: metadataUrl,
+            scope,
+            error: auth ? "insufficient_scope" : "invalid_token",
+            description: text,
+          }),
         ],
       },
     };
@@ -87,13 +93,13 @@ export function registerRepositorySettings(
   ): Promise<CallToolResult> {
     try {
       const grant = await authorize(auth);
-      if (!grant) return unauthorized();
+      if (!grant) return unauthorized(auth);
       return await action(
         grant.id,
         new GitHubActions(grant.identity.accessToken, { fetch: options.fetch }),
       );
     } catch (error) {
-      if (githubAuthenticationExpired(error)) return unauthorized();
+      if (githubAuthenticationExpired(error)) return unauthorized(auth);
       return {
         isError: true,
         content: [{ type: "text", text: githubErrorMessage(error) }],

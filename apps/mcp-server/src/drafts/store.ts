@@ -5,9 +5,8 @@ import {
   type RunWorkflowOrigin,
 } from "@daggler/ci-contracts";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { openDatabase, safeRollback } from "../db.ts";
 import {
   applyWorkflowEdit,
   BLANK_WORKFLOW,
@@ -86,16 +85,15 @@ function fingerprint({ expectedRevision, commands }: DraftEdit) {
   return createHash("sha256").update(body).digest("hex");
 }
 
+export const MAX_DRAFTS_PER_OWNER = 200;
+export const MAX_REVISIONS_PER_DRAFT = 200;
+
 export class WorkflowDraftStore {
   private readonly db: DatabaseSync;
 
   constructor(databasePath: string) {
-    if (databasePath !== ":memory:") {
-      mkdirSync(dirname(databasePath), { recursive: true, mode: 0o700 });
-    }
-    this.db = new DatabaseSync(databasePath, { timeout: 5000 });
+    this.db = openDatabase(databasePath);
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS workflow_drafts (
         id TEXT PRIMARY KEY,
         owner TEXT NOT NULL,
@@ -133,6 +131,8 @@ export class WorkflowDraftStore {
         draft_id TEXT NOT NULL REFERENCES workflow_drafts(id),
         PRIMARY KEY(owner, operation_id)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS workflow_drafts_owner
+        ON workflow_drafts(owner);
     `);
   }
 
@@ -147,7 +147,7 @@ export class WorkflowDraftStore {
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      safeRollback(this.db);
       throw error;
     }
   }
@@ -264,6 +264,18 @@ export class WorkflowDraftStore {
     source: string,
     inspection: WorkflowInspection,
   ): DraftDocument {
+    const count = (
+      this.db
+        .prepare(
+          "SELECT count(*) AS count FROM workflow_drafts WHERE owner = ?",
+        )
+        .get(String(owner)) as { count: number }
+    ).count;
+    if (count >= MAX_DRAFTS_PER_OWNER) {
+      throw new Error(
+        `Draft limit reached (${MAX_DRAFTS_PER_OWNER} drafts per account).`,
+      );
+    }
     const id = randomUUID();
     this.db
       .prepare(
@@ -286,6 +298,11 @@ export class WorkflowDraftStore {
   }
 
   private appendRevision(row: DraftRow, revision: number, source: string) {
+    if (revision >= MAX_REVISIONS_PER_DRAFT) {
+      throw new Error(
+        `Revision limit reached (${MAX_REVISIONS_PER_DRAFT} revisions per draft).`,
+      );
+    }
     this.db
       .prepare(
         `INSERT INTO workflow_draft_revisions (draft_id, revision, source)

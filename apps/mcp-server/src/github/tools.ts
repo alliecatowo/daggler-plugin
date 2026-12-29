@@ -5,6 +5,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { RepositoryPreference } from "../auth/storage.ts";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import {
   GitHubActions,
   githubAuthenticationExpired,
@@ -16,6 +17,7 @@ import {
   jobLogSchema,
   liveRunSchema,
   publicationComparisonInput,
+  publicationComparisonSchema,
   repositoryListInputSchema,
   repositoryListSchema,
   repositorySchema,
@@ -29,7 +31,6 @@ import {
   repositoryWorkflowPath,
   runDetailsSchema,
   runDetailsInputSchema,
-  runInput,
   runWorkflowOriginSchema,
   runWorkflowSourceInputSchema,
   runListInputSchema,
@@ -46,6 +47,7 @@ export interface GitHubToolsOptions {
   authorize(authInfo: AuthInfo | undefined): Promise<string | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;
+  platform?: "openai" | "claude";
   privateDrafts?: boolean;
   sandboxControls?(
     auth: AuthInfo | undefined,
@@ -86,13 +88,14 @@ export function registerGitHubTools(
   server: McpServer,
   options: GitHubToolsOptions,
 ) {
+  const isOpenAI = (options.platform ?? "openai") === "openai";
   const resourceMetadataUrl = new URL(options.resourceMetadataUrl).href;
   const cardMetadata = {
     securitySchemes,
     ui: { resourceUri: options.workflowResourceUri },
   };
 
-  function challenge(): CallToolResult {
+  function challenge(authInfo?: AuthInfo): CallToolResult {
     const text =
       "Connect your GitHub account to Daggler to read GitHub Actions data.";
     return {
@@ -100,7 +103,12 @@ export function registerGitHubTools(
       isError: true,
       _meta: {
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${resourceMetadataUrl}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl,
+            scope,
+            error: authInfo ? "insufficient_scope" : "invalid_token",
+            description: text,
+          }),
         ],
       },
     };
@@ -111,9 +119,9 @@ export function registerGitHubTools(
     operation: (github: GitHubActions) => Promise<CallToolResult>,
   ) {
     try {
-      if (!authInfo?.scopes.includes(scope)) return challenge();
+      if (!authInfo?.scopes.includes(scope)) return challenge(authInfo);
       const token = await options.authorize(authInfo);
-      if (!token) return challenge();
+      if (!token) return challenge(authInfo);
       const result = await operation(
         new GitHubActions(token, { fetch: options.fetch }),
       );
@@ -124,7 +132,7 @@ export function registerGitHubTools(
           }
         : result;
     } catch (error) {
-      if (githubAuthenticationExpired(error)) return challenge();
+      if (githubAuthenticationExpired(error)) return challenge(authInfo);
       return { ...message(githubErrorMessage(error)), isError: true };
     }
   }
@@ -142,7 +150,7 @@ export function registerGitHubTools(
         nickname: z.string(),
       }),
       annotations: readOnly,
-      _meta: { securitySchemes, "openai/profile": true },
+      _meta: { securitySchemes, ...(isOpenAI && { "openai/profile": true }) },
     },
     (_, { authInfo }) =>
       withGitHub(authInfo, async (github) => {
@@ -168,7 +176,7 @@ export function registerGitHubTools(
     ({ limit, includeDefault, query }, { authInfo }) =>
       withGitHub(authInfo, async (github) => {
         const search = query?.toLowerCase();
-        const owner = search?.match(/^([^/\s]+)\/[^/\s]+$/)?.[1];
+        const owner = search?.match(/^([^/\s]+)\/[^/\s]*$/)?.[1];
         const repositories = await github.listRepositories(
           limit,
           search ? { query: search, owner } : undefined,
@@ -266,7 +274,11 @@ export function registerGitHubTools(
         const data = await github.getRunDetails(input);
         const { run } = data;
         const sandboxControls = await options
-          .sandboxControls?.(authInfo, input, run)
+          .sandboxControls?.(
+            authInfo,
+            { owner: data.repository.owner, repo: data.repository.name },
+            run,
+          )
           .catch(() => undefined);
         return message(
           `GitHub Actions run ${run.id}, attempt ${run.attempt}: ${run.conclusion ?? run.status}.`,
@@ -288,6 +300,7 @@ export function registerGitHubTools(
       description:
         "Find runs at the exact baseline and published commits, or compare two selected GitHub attempts with their jobs and commit checks.",
       inputSchema: publicationComparisonInput,
+      outputSchema: publicationComparisonSchema,
       annotations: readOnly,
       _meta: {
         ...cardMetadata,
@@ -315,7 +328,7 @@ export function registerGitHubTools(
       title: "Read commit checks",
       description:
         "Return the latest provider check runs for the selected attempt’s exact commit, including checks from other installed apps. Requires GitHub Checks read access.",
-      inputSchema: runInput,
+      inputSchema: runDetailsInputSchema,
       outputSchema: commitChecksSchema,
       annotations: readOnly,
       _meta: cardMetadata,

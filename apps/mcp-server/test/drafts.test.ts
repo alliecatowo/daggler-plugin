@@ -168,7 +168,7 @@ test("reviews one private draft revision and discards by restoring the exact bas
 });
 
 test("requires linked identity and exposes private YAML and diff only to the widget", async (t) => {
-  const reviewLog = t.mock.method(console, "info", () => {});
+  const reviewLog = t.mock.method(console, "error", () => {});
   const store = new WorkflowDraftStore(":memory:");
   const server = new McpServer({
     name: "Daggler draft test",

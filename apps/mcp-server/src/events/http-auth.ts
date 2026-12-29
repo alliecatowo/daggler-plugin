@@ -7,6 +7,7 @@ import {
 } from "@modelcontextprotocol/sdk/server/requestBody.js";
 import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
 import { isJSONRPCRequest } from "@modelcontextprotocol/sdk/types.js";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import { DAGGLER_CI_READ_SCOPE } from "../auth/provider.ts";
 
 const bodyTooLarge = Symbol("MCP request body too large");
@@ -19,18 +20,25 @@ async function readMcpBody(request: IncomingMessage): Promise<unknown> {
     return bodyTooLarge;
   }
 
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
   let text = "";
   let bytes = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
-    bytes += chunk.length;
-    if (bytes > DEFAULT_MAX_REQUEST_BODY_SIZE) {
-      request.resume();
-      return bodyTooLarge;
-    }
-    text += decoder.decode(chunk, { stream: true });
-  }
   try {
+    for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+      const length =
+        typeof chunk === "string"
+          ? Buffer.byteLength(chunk, "utf8")
+          : chunk.byteLength;
+      bytes += length;
+      if (bytes > DEFAULT_MAX_REQUEST_BODY_SIZE) {
+        request.resume();
+        return bodyTooLarge;
+      }
+      text +=
+        typeof chunk === "string"
+          ? chunk
+          : decoder.decode(chunk, { stream: true });
+    }
     return JSON.parse(text + decoder.decode()) as unknown;
   } catch {
     // Let the SDK report a JSON-RPC parse error after the request is consumed.
@@ -68,16 +76,21 @@ export async function authenticateEventRequest(
 
   const body = await readMcpBody(request);
   if (body === bodyTooLarge) {
-    response.writeHead(413, { "Content-Type": "application/json" }).end(
-      JSON.stringify({
-        jsonrpc: "2.0",
-        id: null,
-        error: {
-          code: -32000,
-          message: requestBodyTooLargeMessage(DEFAULT_MAX_REQUEST_BODY_SIZE),
-        },
-      }),
-    );
+    response
+      .writeHead(413, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32000,
+            message: requestBodyTooLargeMessage(DEFAULT_MAX_REQUEST_BODY_SIZE),
+          },
+        }),
+      );
     return { handled: true };
   }
 
@@ -107,14 +120,13 @@ export async function authenticateEventRequest(
 
   const error = outcome === "missing_token" ? undefined : outcome;
   const status = error === "insufficient_scope" ? 403 : 401;
-  const challenge = [
-    `resource_metadata="${resourceMetadataUrl}"`,
-    `scope="${DAGGLER_CI_READ_SCOPE}"`,
-    ...(error ? [`error="${error}"`] : []),
-  ];
   response
     .writeHead(status, {
-      "WWW-Authenticate": `Bearer ${challenge.join(", ")}`,
+      "WWW-Authenticate": wwwAuthenticateHeader({
+        resourceMetadataUrl,
+        scope: DAGGLER_CI_READ_SCOPE,
+        error,
+      }),
       "Cache-Control": "no-store",
       "Content-Type": "application/json",
     })

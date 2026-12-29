@@ -8,6 +8,8 @@ import {
   type ServerCapabilities,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
+import { DAGGLER_CI_READ_SCOPE } from "../auth/provider.ts";
 import {
   GitHubActions,
   GitHubRunFilterMismatch,
@@ -235,6 +237,7 @@ export function createCiEvents(options: EventOptions) {
   );
   const callbackTransport = options.callbackTransport ?? postCallback;
   const successfulVerifications = new Map<string, number>();
+  let lastPrune = 0;
   let closing = false;
   let drain: Promise<void> | undefined;
 
@@ -256,6 +259,7 @@ export function createCiEvents(options: EventOptions) {
     url: URL,
     eventId: string,
     body: string,
+    readBody = true,
   ) {
     const signedAt = now();
     return callbackTransport(
@@ -272,6 +276,7 @@ export function createCiEvents(options: EventOptions) {
         now: signedAt,
       }),
       body,
+      { readBody },
     );
   }
 
@@ -283,10 +288,16 @@ export function createCiEvents(options: EventOptions) {
   ) {
     const cacheKey = JSON.stringify([
       userId,
+      id,
       url.href,
       createHash("sha256").update(secret).digest("hex"),
     ]);
-    if ((successfulVerifications.get(cacheKey) ?? 0) > now()) return;
+    const expires = successfulVerifications.get(cacheKey);
+    if (expires !== undefined && expires > now()) {
+      successfulVerifications.delete(cacheKey);
+      successfulVerifications.set(cacheKey, expires);
+      return;
+    }
     const challenge = randomUUID();
     const body = JSON.stringify({ type: "verification", challenge });
     let response: { status: number; body: string };
@@ -296,6 +307,7 @@ export function createCiEvents(options: EventOptions) {
         url,
         `msg_verification_${randomUUID()}`,
         body,
+        true,
       );
     } catch (error) {
       throw callbackError(
@@ -315,7 +327,11 @@ export function createCiEvents(options: EventOptions) {
       throw callbackError("challenge_failed");
     }
 
-    if (successfulVerifications.size >= 1_000) successfulVerifications.clear();
+    successfulVerifications.delete(cacheKey);
+    if (successfulVerifications.size >= 1_000) {
+      const oldest = successfulVerifications.keys().next().value;
+      if (oldest) successfulVerifications.delete(oldest);
+    }
     successfulVerifications.set(cacheKey, now() + CALLBACK_VERIFIED_MS);
   }
 
@@ -344,6 +360,14 @@ export function createCiEvents(options: EventOptions) {
     const { name, delivery, ttlMs } = params;
     const args = normalizeFilters(name, params.arguments);
     const grant = await authorize(authInfo);
+    const url = checkedCallback(delivery.url);
+    const id = subscriptionId(grant.identity.userId, name, url, args);
+    if (!store.canCreateSubscription(id, grant.identity.userId, now())) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        "You have reached the active GitHub Actions event subscription limit.",
+      );
+    }
     let scope: { repositoryId: number };
     try {
       const { owner, repo, workflowId, runId, attempt } = args;
@@ -357,8 +381,6 @@ export function createCiEvents(options: EventOptions) {
     } catch (error) {
       throw new McpError(ErrorCode.InvalidParams, githubErrorMessage(error));
     }
-    const url = checkedCallback(delivery.url);
-    const id = subscriptionId(grant.identity.userId, name, url, args);
     await verifyCallback(grant.identity.userId, url, id, delivery.secret);
 
     const current = now();
@@ -369,7 +391,9 @@ export function createCiEvents(options: EventOptions) {
       previous.expires > current &&
       previous.secret !== delivery.secret
         ? { secret: previous.secret, expires: current + OLD_KEY_MS }
-        : previous?.oldKey;
+        : previous?.oldKey && previous.oldKey.expires > current
+          ? previous.oldKey
+          : undefined;
 
     if (
       !store.setSubscription(
@@ -415,7 +439,11 @@ export function createCiEvents(options: EventOptions) {
     return {};
   }
 
-  async function sendEvent(event: CiEvent, subscription: Subscription) {
+  async function sendEvent(
+    event: CiEvent,
+    subscription: Subscription,
+    attempt: number,
+  ) {
     if (event.data.repositoryId !== subscription.repositoryId) {
       store.settle(event.eventId, subscription.id);
       return;
@@ -438,10 +466,7 @@ export function createCiEvents(options: EventOptions) {
         workflowId,
         pullRequestNumber,
         conclusion,
-        headSha:
-          pullRequestNumber !== undefined || conclusion !== undefined
-            ? data.headSha
-            : undefined,
+        headSha: data.headSha,
       });
       if (scope.repositoryId !== subscription.repositoryId) {
         store.deleteSubscription(subscription.id);
@@ -452,6 +477,8 @@ export function createCiEvents(options: EventOptions) {
         store.settle(event.eventId, subscription.id);
       } else if (githubEventAccessRevoked(error)) {
         store.deleteSubscription(subscription.id);
+      } else {
+        store.reschedule(event.eventId, subscription.id, attempt, now());
       }
       return;
     }
@@ -463,6 +490,14 @@ export function createCiEvents(options: EventOptions) {
       latest.grantId !== subscription.grantId ||
       !store.hasDelivery(event.eventId, subscription.id)
     ) {
+      return;
+    }
+
+    let callbackUrl: URL;
+    try {
+      callbackUrl = checkedCallback(latest.url);
+    } catch {
+      store.settle(event.eventId, subscription.id);
       return;
     }
 
@@ -478,11 +513,18 @@ export function createCiEvents(options: EventOptions) {
       );
       const response = await post(
         latest,
-        checkedCallback(latest.url),
+        callbackUrl,
         event.eventId,
         body,
+        false,
       );
-      store.recordCallbackStatus(event.eventId, latest, response.status, now());
+      store.recordCallbackStatus(
+        event.eventId,
+        latest,
+        response.status,
+        now(),
+        attempt,
+      );
       if (response.status === 410) {
         store.deleteSubscription(subscription.id);
       } else if (
@@ -492,21 +534,39 @@ export function createCiEvents(options: EventOptions) {
           ![408, 425, 429].includes(response.status))
       ) {
         store.settle(event.eventId, subscription.id);
+      } else {
+        store.reschedule(event.eventId, subscription.id, attempt, now());
       }
     } catch {
-      // Keep queued for a bounded retry with a fresh timestamp and the same event ID.
+      // Keep queued for a bounded retry with exponential backoff.
+      store.reschedule(event.eventId, subscription.id, attempt, now());
     }
   }
 
   function drainQueue() {
     if (closing || drain) return drain;
     drain = (async () => {
-      store.prune(now());
+      const current = now();
+      if (current - lastPrune >= 60_000) {
+        store.prune(current);
+        lastPrune = current;
+      }
       for (let count = 0; count < MAX_EVENTS_PER_DRAIN && !closing; count++) {
         const delivery = store.claim(now());
         if (!delivery) return;
-        const subscription = store.subscription(delivery.subscriptionId);
-        if (subscription) await sendEvent(delivery.event, subscription);
+        try {
+          const subscription = store.subscription(delivery.subscriptionId);
+          if (subscription)
+            await sendEvent(delivery.event, subscription, delivery.attempt);
+        } catch {
+          store.reschedule(
+            delivery.event.eventId,
+            delivery.subscriptionId,
+            delivery.attempt,
+            now(),
+          );
+          console.error("Daggler CI event delivery failed.");
+        }
       }
     })()
       .catch(() => {
@@ -573,7 +633,12 @@ export function createCiEvents(options: EventOptions) {
             isError: true,
             _meta: {
               "mcp/www_authenticate": [
-                `Bearer resource_metadata="${metadataUrl.href}", error="insufficient_scope", error_description="${text}"`,
+                wwwAuthenticateHeader({
+                  resourceMetadataUrl: metadataUrl.href,
+                  scope: DAGGLER_CI_READ_SCOPE,
+                  error: authInfo ? "insufficient_scope" : "invalid_token",
+                  description: text,
+                }),
               ],
             },
           };
@@ -621,6 +686,12 @@ export function createCiEvents(options: EventOptions) {
 
   return {
     handleGitHubWebhook,
+    deleteSubscriptionsForGrant(grantId: string) {
+      store.deleteSubscriptionsForGrant(grantId);
+    },
+    deleteSubscriptionsForUser(userId: number) {
+      store.deleteSubscriptionsForUser(userId);
+    },
     register(mcp: McpServer) {
       if (options.resourceMetadataUrl)
         registerReceiptTool(mcp, options.resourceMetadataUrl);

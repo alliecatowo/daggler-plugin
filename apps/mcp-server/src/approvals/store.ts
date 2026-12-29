@@ -1,5 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { sha256Hex } from "../crypto.ts";
 
 interface ApprovalRow {
   approval_id: string;
@@ -38,13 +39,15 @@ export class ApprovalStore<Target> {
 
       CREATE INDEX IF NOT EXISTS ${this.table}_pending
         ON ${this.table} (user_id, expires);
+      CREATE INDEX IF NOT EXISTS ${this.table}_retention
+        ON ${this.table} (consumed_at);
     `);
   }
 
   create(userId: number, clientId: string, target: Target, now: number) {
     this.#prune(now);
     const expires = now + PREVIEW_TTL_MS;
-    const approvalId = globalThis.crypto.randomUUID();
+    const approvalId = randomUUID();
     const approvalToken = randomBytes(32).toString("base64url");
     const { changes } = this.db
       .prepare(
@@ -99,17 +102,25 @@ export class ApprovalStore<Target> {
   }
 
   saveReceipt(approvalId: string, receipt: unknown) {
-    this.db
-      .prepare(`UPDATE ${this.table} SET receipt = ? WHERE approval_id = ?`)
-      .run(JSON.stringify(receipt), approvalId);
+    const serialized = JSON.stringify(receipt);
+    const { changes } = this.db
+      .prepare(
+        `UPDATE ${this.table} SET receipt = ? WHERE approval_id = ? AND consumed_at IS NOT NULL`,
+      )
+      .run(serialized, approvalId);
+    if (changes !== 1) {
+      throw new Error(
+        "Could not store approval receipt for an unconsumed approval.",
+      );
+    }
   }
 
-  readReceipt(approvalId: string, userId: number): unknown {
+  readReceipt(approvalId: string, userId: number, now = Date.now()): unknown {
     const entry = this.db
       .prepare(
-        `SELECT receipt FROM ${this.table} WHERE approval_id = ? AND user_id = ?`,
+        `SELECT receipt FROM ${this.table} WHERE approval_id = ? AND user_id = ? AND consumed_at > ?`,
       )
-      .get(approvalId, userId);
+      .get(approvalId, userId, now - APPROVAL_RETENTION_MS);
     return typeof entry?.receipt === "string"
       ? JSON.parse(entry.receipt)
       : undefined;
@@ -128,5 +139,5 @@ export class ApprovalStore<Target> {
 }
 
 function digest(token: string) {
-  return createHash("sha256").update(token).digest("hex");
+  return sha256Hex(token);
 }

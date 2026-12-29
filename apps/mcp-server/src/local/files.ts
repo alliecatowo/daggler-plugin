@@ -38,7 +38,7 @@ function directoryIdentity(root: string, directory: string) {
   return [root, join(root, ".github"), directory].map(directoryKey).join("/");
 }
 
-function pinCheckout(workspace: string) {
+export function pinCheckout(workspace: string) {
   let pinned: { root: string; identity: string } | undefined;
   if (isAbsolute(workspace)) {
     try {
@@ -76,10 +76,11 @@ export function createLocalWorkflowFiles(workspace: string) {
     const file = join(root, path);
     const directory = dirname(file);
     const identity = directoryIdentity(root, directory);
-    const handle = await open(
-      file,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const openFlags =
+      (constants.O_RDONLY ?? 0) |
+      (constants.O_NOFOLLOW ?? 0) |
+      (constants.O_NONBLOCK ?? 0);
+    const handle = await open(file, openFlags);
     try {
       const start = await handle.stat({ bigint: true });
       const version = readIdentity(start);
@@ -179,15 +180,19 @@ export function createLocalWorkflowFiles(workspace: string) {
   }
 
   async function save(path: string, ifMatch: string, source: string) {
-    const previous = writes.get(path);
+    const lockKey =
+      process.platform === "darwin" || process.platform === "win32"
+        ? path.toLowerCase()
+        : path;
+    const previous = writes.get(lockKey);
     const result = (previous ?? Promise.resolve())
       .catch(() => {})
       .then(() => saveCurrent(path, ifMatch, source));
-    writes.set(path, result);
+    writes.set(lockKey, result);
     try {
       return await result;
     } finally {
-      if (writes.get(path) === result) writes.delete(path);
+      if (writes.get(lockKey) === result) writes.delete(lockKey);
     }
   }
   return { checkoutRoot, read, save };

@@ -40,7 +40,9 @@ export function registerWorkflowBuilder(
   server: McpServer,
   resourceUri: string,
   privateDrafts: boolean,
+  platform: "openai" | "claude" = "openai",
 ) {
+  const isOpenAI = platform === "openai";
   registerAppTool(
     server,
     "open_workflow_builder",
@@ -69,7 +71,9 @@ export function registerWorkflowBuilder(
       },
       _meta: {
         ui: { resourceUri },
-        "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+        ...(isOpenAI && {
+          "openai/ui": { preferredModelDisplayMode: "fullscreen" },
+        }),
       },
     },
     async ({ form, path, source: generated }) => {
@@ -133,7 +137,7 @@ export function registerWorkflowBuilder(
       if (
         !form ||
         !elicitation ||
-        !("form" in elicitation || !("url" in elicitation))
+        (!Boolean(elicitation.form) && Boolean(elicitation.url))
       )
         return builder();
       let result;
@@ -154,7 +158,9 @@ export function registerWorkflowBuilder(
               filename: {
                 type: "string",
                 title: "File in .github/workflows",
+                description: "YAML filename such as ci.yml",
                 default: "ci.yml",
+                minLength: 5,
                 maxLength: 100,
               },
               event: {
@@ -182,8 +188,30 @@ export function registerWorkflowBuilder(
           content: [{ type: "text", text: "Workflow creation cancelled." }],
           structuredContent: { kind: "workflow-builder-cancelled" },
         };
-      const parsed = fields.safeParse(result.content);
-      if (!parsed.success) return builder();
+      const rawContent =
+        result.content && typeof result.content === "object"
+          ? { ...result.content }
+          : {};
+      if (typeof rawContent.filename === "string") {
+        rawContent.filename = rawContent.filename
+          .trim()
+          .replace(/^\.github\/workflows\//, "");
+      }
+      const parsed = fields.safeParse(rawContent);
+      if (!parsed.success) {
+        const message = parsed.error.issues
+          .map((issue) => `${issue.path.join(".") || "form"}: ${issue.message}`)
+          .join("; ");
+        return {
+          isError: true,
+          content: [
+            {
+              type: "text",
+              text: `The workflow builder form contained invalid details (${message}).`,
+            },
+          ],
+        };
+      }
       const { name, filename, event, command } = parsed.data;
       const source = workflowYaml(name, event, [
         {

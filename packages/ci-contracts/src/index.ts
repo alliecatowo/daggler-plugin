@@ -16,10 +16,7 @@ export const githubHttpsUrl = z.url({
   protocol: /^https$/,
   hostname: /^github\.com$/,
 });
-const gitCommitSha = z
-  .string()
-  .regex(/^[a-f\d]{40}$/i)
-  .transform((sha) => sha.toLowerCase());
+const gitCommitSha = z.string().regex(/^[a-f\d]{40}$/i);
 
 export const repositorySchema = z.object({
   owner: githubOwner,
@@ -335,10 +332,7 @@ export const sandboxControlsSchema = z.object({
       workflowId: githubId,
       ref: runActionRefName,
       choices: z
-        .record(
-          runActionInputKey,
-          z.array(runActionInputValue).min(1).max(10),
-        )
+        .record(runActionInputKey, z.array(runActionInputValue).min(1).max(10))
         .refine((choices) => Object.keys(choices).length <= 25),
     })
     .optional(),

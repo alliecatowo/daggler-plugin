@@ -1,4 +1,5 @@
 import {
+  detectYamlCompatibilityIssues,
   inspectWorkflow,
   readFieldValues,
   valueAtPath,
@@ -8,9 +9,14 @@ export class LocalRunError extends Error {}
 
 const runners = ["ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04"];
 const events = ["workflow_dispatch", "push", "pull_request"];
-const checkout = /^actions\/checkout@(?:v[1-9]\d*(?:\.\d+){0,2}|[a-f0-9]{40})$/;
+const checkout =
+  /^actions\/checkout@(?:v[1-9]\d*(?:\.\d+){0,2}|[a-f0-9]{40})$/i;
 
 export function localWorkflow(source: string) {
+  const compatibility = detectYamlCompatibilityIssues(source);
+  if (compatibility) {
+    throw new LocalRunError(compatibility);
+  }
   const inspection = inspectWorkflow(source);
   if (
     inspection.kind !== "workflow" ||
@@ -62,8 +68,10 @@ export function localWorkflow(source: string) {
         options === undefined ||
         (options !== null &&
           typeof options === "object" &&
-          Object.keys(options).length === 1 &&
-          valueAtPath(options, ["persist-credentials"]) === false);
+          !Array.isArray(options) &&
+          (Object.keys(options).length === 0 ||
+            (Object.keys(options).length === 1 &&
+              valueAtPath(options, ["persist-credentials"]) === false)));
       if (
         typeof action !== "string" ||
         !checkout.test(action) ||

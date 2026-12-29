@@ -19,6 +19,15 @@ const githubTokenSchema = z.object({
   refresh_token_expires_in: z.number().int().positive().optional(),
 });
 
+export class GitHubRefreshError extends Error {
+  readonly permanent: boolean;
+  constructor(message: string, permanent: boolean) {
+    super(message);
+    this.name = "GitHubRefreshError";
+    this.permanent = permanent;
+  }
+}
+
 export type GitHubOAuth = ReturnType<typeof createGitHubOAuth>;
 
 export function createGitHubOAuth({
@@ -59,6 +68,7 @@ export function createGitHubOAuth({
     authorizationUrl(state: string, verifier: string) {
       const url = new URL(github.authorization_endpoint!);
       url.search = new URLSearchParams({
+        response_type: "code",
         client_id: clientId,
         redirect_uri: redirectUri,
         state,
@@ -97,22 +107,55 @@ export function createGitHubOAuth({
         redirect: "error",
         signal: AbortSignal.timeout(10_000),
       });
-      if (!profile.ok) throw new Error("GitHub account lookup failed.");
+      if (!profile.ok) {
+        await profile.body?.cancel().catch(() => {});
+        throw new Error("GitHub account lookup failed.");
+      }
       const user = githubUserSchema.parse(await profile.json());
       return { ...auth, userId: user.id, login: user.login };
     },
 
     async refresh(refreshToken: string) {
-      const response = await oauth.refreshTokenGrantRequest(
-        github,
-        client,
-        clientAuth,
-        refreshToken,
-        options,
-      );
-      return credentials(
-        await oauth.processRefreshTokenResponse(github, client, response),
-      );
+      let response: Response;
+      try {
+        response = await oauth.refreshTokenGrantRequest(
+          github,
+          client,
+          clientAuth,
+          refreshToken,
+          options,
+        );
+      } catch {
+        throw new GitHubRefreshError(
+          "GitHub token refresh network request failed.",
+          false,
+        );
+      }
+      if (response.status >= 500 || response.status === 429) {
+        await response.body?.cancel().catch(() => {});
+        throw new GitHubRefreshError(
+          "GitHub token refresh is temporarily unavailable.",
+          false,
+        );
+      }
+      try {
+        const processed = await oauth.processRefreshTokenResponse(
+          github,
+          client,
+          response,
+        );
+        return credentials(processed);
+      } catch (error) {
+        const isGrantError =
+          error instanceof oauth.ResponseBodyError &&
+          (error.error === "invalid_grant" ||
+            error.error === "invalid_token" ||
+            error.error === "unauthorized_client");
+        throw new GitHubRefreshError(
+          "GitHub token refresh failed.",
+          isGrantError || response.status === 400 || response.status === 401,
+        );
+      }
     },
   };
 }

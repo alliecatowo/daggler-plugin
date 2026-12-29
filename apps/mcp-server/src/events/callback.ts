@@ -10,6 +10,7 @@ export type CallbackTransport = (
   url: URL,
   headers: Record<string, string>,
   body: string,
+  options?: { readBody?: boolean },
 ) => Promise<{ status: number; body: string }>;
 
 export function parseCallbackUrl(
@@ -40,12 +41,40 @@ export function isPublicAddress(address: string): boolean {
   }
 }
 
-// Resolve for every delivery and pin Node's TLS socket to a validated public IP.
-export const postCallback: CallbackTransport = async (url, headers, body) => {
+function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+// Resolve for every delivery and pin Node's TLS socket to validated public IPs.
+export const postCallback: CallbackTransport = async (
+  url,
+  headers,
+  body,
+  { readBody = true } = {},
+) => {
   const signal = AbortSignal.timeout(CALLBACK_TIMEOUT_MS);
-  const addresses = await lookup(url.hostname, { all: true });
-  const address = addresses[0];
-  if (!address || addresses.some((item) => !isPublicAddress(item.address))) {
+  const addresses = await raceAbort(
+    lookup(url.hostname, { all: true }),
+    signal,
+  );
+  if (
+    addresses.length === 0 ||
+    addresses.some((item) => !isPublicAddress(item.address))
+  ) {
     throw new Error(
       "The callback did not resolve exclusively to public addresses.",
     );
@@ -60,13 +89,25 @@ export const postCallback: CallbackTransport = async (url, headers, body) => {
         signal,
         headers,
         servername: url.hostname,
-        family: address.family,
         lookup(_hostname, options, done) {
-          if (options.all) return done(null, [address]);
-          return done(null, address.address, address.family);
+          const filtered =
+            options.family === 4 || options.family === 6
+              ? addresses.filter((item) => item.family === options.family)
+              : addresses;
+          const chosen = filtered.length > 0 ? filtered : addresses;
+          if (options.all) return done(null, chosen);
+          const first = chosen[0]!;
+          return done(null, first.address, first.family);
         },
       },
       (response) => {
+        const status = response.statusCode ?? 500;
+        if (!readBody) {
+          response.resume();
+          response.on("error", reject);
+          response.on("end", () => resolve({ status, body: "" }));
+          return;
+        }
         let bytes = 0;
         const chunks: Buffer[] = [];
         response.on("error", reject);
@@ -80,7 +121,7 @@ export const postCallback: CallbackTransport = async (url, headers, body) => {
         });
         response.on("end", () => {
           resolve({
-            status: response.statusCode ?? 500,
+            status,
             body: Buffer.concat(chunks).toString("utf8"),
           });
         });

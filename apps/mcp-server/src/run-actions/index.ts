@@ -3,6 +3,8 @@ import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
+import { canonicalJson, sha256Hex } from "../crypto.ts";
 import {
   GitHubActions,
   githubAuthenticationExpired,
@@ -85,6 +87,9 @@ interface RunActionServiceOptions {
 interface RunActionToolOptions {
   actions: GitHubRunActions;
   authorize(authInfo: AuthInfo | undefined): Promise<Identity | undefined>;
+  authorizeGrant?(
+    authInfo: AuthInfo | undefined,
+  ): Promise<{ id: string; identity: Identity } | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;
 }
@@ -177,6 +182,14 @@ class GitHubRunActions {
     origin: RepositoryWorkflowOrigin,
     source: string,
   ): Promise<SandboxControls["dispatch"]> {
+    const trigger = readFieldValues(source).on;
+    const declaresDispatch =
+      trigger === "workflow_dispatch" ||
+      (Array.isArray(trigger) && trigger.includes("workflow_dispatch")) ||
+      (trigger !== null &&
+        typeof trigger === "object" &&
+        Object.hasOwn(trigger, "workflow_dispatch"));
+    if (!declaresDispatch) return;
     const ref = origin.ref.replace(/^refs\/(?:heads|tags)\//, "");
     if (ref.startsWith("daggler/publish/")) return;
     const policy = this.#allowlist.find(
@@ -207,14 +220,6 @@ class GitHubRunActions {
       const choices = manualInputChoices(manualDispatchInputs(live.source));
       return choices && { workflowId: live.workflowId, ref: live.ref, choices };
     }
-    const trigger = readFieldValues(source).on;
-    const declaresDispatch =
-      trigger === "workflow_dispatch" ||
-      (Array.isArray(trigger) && trigger.includes("workflow_dispatch")) ||
-      (trigger !== null &&
-        typeof trigger === "object" &&
-        Object.hasOwn(trigger, "workflow_dispatch"));
-    if (!declaresDispatch) return;
     const github = new GitHubActions(identity.accessToken, {
       fetch: this.#fetch,
     });
@@ -260,6 +265,9 @@ class GitHubRunActions {
       !verifiedRepositoryRun(live)
     )
       return;
+    const repoAllowlisted = this.#allowlist.some((candidate) =>
+      compareRepo(candidate, repository),
+    );
     const policy = this.#allowlist.find(
       (candidate) =>
         compareRepo(candidate, repository) &&
@@ -268,6 +276,7 @@ class GitHubRunActions {
         candidate.ref === live.ref &&
         candidate.headSha === live.headSha,
     );
+    const rerun = !repoAllowlisted || Boolean(policy?.rerun);
     const dispatch = policy?.dispatch
       ? {
           workflowId: policy.workflowId,
@@ -275,7 +284,8 @@ class GitHubRunActions {
           choices: policy.dispatch.inputs,
         }
       : undefined;
-    return { rerun: true, dispatch };
+    if (!rerun && !dispatch) return;
+    return { rerun, dispatch };
   }
 
   async #resolve(
@@ -298,6 +308,25 @@ class GitHubRunActions {
       if (!verifiedRepositoryRun(run) || !run.ref) {
         throw new RunActionError(
           "GitHub could not verify the original run, its source repository, and its exact commit.",
+        );
+      }
+      const repoAllowlisted = this.#allowlist.some((candidate) =>
+        compareRepo(candidate, repo),
+      );
+      if (
+        repoAllowlisted &&
+        !this.#allowlist.some(
+          (candidate) =>
+            compareRepo(candidate, repo) &&
+            candidate.repositoryId === run.repositoryId &&
+            candidate.workflowId === run.workflowId &&
+            candidate.ref === run.ref &&
+            candidate.headSha === run.headSha &&
+            candidate.rerun === true,
+        )
+      ) {
+        throw new RunActionError(
+          "This repository, workflow, ref and commit is not approved for sandbox rerun.",
         );
       }
       const job = input.jobId
@@ -443,6 +472,7 @@ class GitHubRunActions {
   async confirm(
     identity: ClientIdentity,
     token: string,
+    reauthorize?: () => Promise<ClientIdentity | undefined>,
   ): Promise<RunActionReceipt> {
     const approval = this.#store.consume(
       token,
@@ -455,7 +485,7 @@ class GitHubRunActions {
         "This approval expired, was already used, or belongs to a different GitHub connection.",
       );
 
-    const github = new GitHubActions(identity.accessToken, {
+    let github = new GitHubActions(identity.accessToken, {
       fetch: this.#fetch,
     });
     const { approvalId, target } = approval;
@@ -473,18 +503,48 @@ class GitHubRunActions {
     }
     // Compare semantic targets after parsing the stored schema. JSON object member order is irrelevant.
     if (
+      current.owner !== target.owner ||
+      current.repo !== target.repo ||
+      current.action !== target.action ||
       current.repositoryId !== target.repositoryId ||
       current.workflowId !== target.workflowId ||
       current.ref !== target.ref ||
-      current.headSha !== target.headSha ||
+      current.headSha.toLowerCase() !== target.headSha.toLowerCase() ||
       (target.action === "rerun" &&
         (current.action !== "rerun" ||
+          current.runId !== target.runId ||
+          current.attempt !== target.attempt ||
           current.job?.id !== target.job?.id ||
-          current.job?.name !== target.job?.name))
+          current.job?.name !== target.job?.name)) ||
+      (target.action === "dispatch" &&
+        (current.action !== "dispatch" ||
+          current.sourcePath !== target.sourcePath ||
+          current.publicationApprovalId !== target.publicationApprovalId ||
+          canonicalJson(current.inputs) !== canonicalJson(target.inputs)))
     ) {
       throw new RunActionError(
         "The GitHub target changed after review. Prepare a new approval.",
       );
+    }
+    if (reauthorize) {
+      const refreshed = await reauthorize();
+      if (
+        !refreshed ||
+        refreshed.userId !== identity.userId ||
+        refreshed.clientId !== identity.clientId
+      ) {
+        throw new RunActionError(
+          "The GitHub connection changed before execution. Reconnect and prepare a new approval.",
+        );
+      }
+      if (approval.expires <= this.#now()) {
+        throw new RunActionError(
+          "The approval expired during provider verification. Prepare a new approval.",
+        );
+      }
+      github = new GitHubActions(refreshed.accessToken, {
+        fetch: this.#fetch,
+      });
     }
     if (
       target.action === "rerun" &&
@@ -545,7 +605,8 @@ class GitHubRunActions {
           }
         } else if (
           qualified &&
-          (githubStatus === 200 || githubStatus === 204)
+          ((githubStatus === 200 && Boolean(response.runId)) ||
+            githubStatus === 204)
         ) {
           status = "accepted";
           runId = response.runId ?? null;
@@ -636,26 +697,45 @@ export function registerSandboxRunTools(
       isError: true,
       _meta: {
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${metadataUrl}", scope="${mcpScopes.join(" ")}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl: metadataUrl,
+            scope: mcpScopes.join(" "),
+            error: "insufficient_scope",
+            description: text,
+          }),
         ],
       },
     };
+  }
+
+  async function resolveClientIdentity(
+    authInfo: AuthInfo | undefined,
+  ): Promise<ClientIdentity | undefined> {
+    if (
+      !authInfo?.clientId ||
+      !mcpScopes.every((scope) => authInfo.scopes.includes(scope))
+    )
+      return undefined;
+    if (options.authorizeGrant) {
+      const grant = await options.authorizeGrant(authInfo);
+      if (!grant) return undefined;
+      return {
+        ...grant.identity,
+        clientId: sha256Hex(JSON.stringify([authInfo.clientId, grant.id])),
+      };
+    }
+    const identity = await options.authorize(authInfo);
+    return identity && { ...identity, clientId: authInfo.clientId };
   }
 
   async function authorized(
     authInfo: AuthInfo | undefined,
     callback: (identity: ClientIdentity) => Promise<CallToolResult>,
   ): Promise<CallToolResult> {
-    if (
-      !authInfo?.clientId ||
-      !mcpScopes.every((scope) => authInfo.scopes.includes(scope))
-    )
-      return unauthorized();
-
     try {
-      const identity = await options.authorize(authInfo);
+      const identity = await resolveClientIdentity(authInfo);
       if (!identity) return unauthorized();
-      return await callback({ ...identity, clientId: authInfo.clientId });
+      return await callback(identity);
     } catch (error) {
       if (githubAuthenticationExpired(error)) return unauthorized();
       return {
@@ -723,7 +803,11 @@ export function registerSandboxRunTools(
     },
     ({ approvalToken }, { authInfo }) =>
       authorized(authInfo, async (identity) => {
-        const receipt = await options.actions.confirm(identity, approvalToken);
+        const receipt = await options.actions.confirm(
+          identity,
+          approvalToken,
+          () => resolveClientIdentity(authInfo),
+        );
         return {
           content: [{ type: "text", text: receipt.message }],
           structuredContent: receipt,
