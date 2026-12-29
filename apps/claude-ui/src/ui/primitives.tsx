@@ -1,7 +1,5 @@
 import {
   Component,
-  useLayoutEffect,
-  useRef,
   type ButtonHTMLAttributes,
   type ErrorInfo,
   type ReactNode,
@@ -38,50 +36,6 @@ export function Badge({
     <span className="d-badge" data-tone={tone}>
       {children}
     </span>
-  );
-}
-
-export function Dialog({
-  open,
-  title,
-  onClose,
-  children,
-}: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    if (open && !node.open) node.showModal();
-    if (!open && node.open) node.close();
-  }, [open]);
-
-  if (!open) return null;
-  return (
-    <dialog
-      ref={ref}
-      className="d-dialog"
-      aria-label={title}
-      onClose={onClose}
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-    >
-      <div className="d-dialog-body">
-        <div className="d-row" style={{ justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0, fontSize: 16 }}>{title}</h2>
-          <Button variant="ghost" aria-label="Close dialog" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-        {children}
-      </div>
-    </dialog>
   );
 }
 
