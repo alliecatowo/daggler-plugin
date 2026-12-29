@@ -60,7 +60,7 @@ jobs:
 `);
   assert.deepEqual(
     cyclic.diagnostics.map((diagnostic) => diagnostic.code),
-    ["NEEDS_UNKNOWN", "NEEDS_SELF", "NEEDS_CYCLE"],
+    ["NEEDS_UNKNOWN", "NEEDS_DUPLICATE", "NEEDS_SELF", "NEEDS_CYCLE"],
   );
   assert.deepEqual(cyclic.edges, [
     { source: "test", target: "build" },

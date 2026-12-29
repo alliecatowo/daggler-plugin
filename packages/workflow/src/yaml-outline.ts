@@ -8,7 +8,7 @@ import {
   parseDocument,
   type Node,
 } from "yaml";
-import { MAX_WORKFLOW_SOURCE_LENGTH } from "./index.ts";
+import { MAX_WORKFLOW_SOURCE_LENGTH } from "./constants.ts";
 
 type YAMLPrimitive = string | number | boolean | null;
 type YAMLPath = (string | number)[];
@@ -65,12 +65,13 @@ export function outlineWorkflowYAML(source: string): {
     function excerpt(node: Node | null, empty: string) {
       if (!node?.range) return empty;
       const [start, end] = node.range;
-      const excerpt = source.slice(
-        start,
-        Math.min(start + maxPreviewLength, end),
+      const raw = source.slice(start, Math.min(start + maxPreviewLength, end));
+      const trimmedEnd = source.slice(start, end).trimEnd();
+      const firstLine = raw.split(/\r?\n/, 1)[0];
+      return (
+        (firstLine || empty) +
+        (firstLine.length < trimmedEnd.length ? "…" : "")
       );
-      const firstLine = excerpt.split(/\r?\n/, 1)[0];
-      return (firstLine || empty) + (start + firstLine.length < end ? "…" : "");
     }
 
     function walk(
@@ -204,86 +205,103 @@ export function outlineWorkflowYAML(source: string): {
   }
 }
 
+/**
+ * Returns half-open [start, end) job source ranges using the raw YAML AST
+ * value end offset (may point to line N+1, col 1 after a trailing newline).
+ */
 export function workflowJobSourceRanges(source: string) {
   if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return [];
-  const lineCounter = new LineCounter();
-  const document = parseDocument(source, {
-    lineCounter,
-    prettyErrors: false,
-    schema: "core",
-  });
-  if (document.errors.length) return [];
-  const jobs = document.get("jobs", true);
-  if (!isMap(jobs)) return [];
-  return jobs.items.flatMap(({ key, value }) => {
-    if (
-      !isScalar(key) ||
-      typeof key.value !== "string" ||
-      !key.range ||
-      !isMap(value) ||
-      !value.range
-    )
-      return [];
-    return [
-      {
-        id: key.value,
-        start: lineCounter.linePos(key.range[0]),
-        end: lineCounter.linePos(value.range[1]),
-      },
-    ];
-  });
+  try {
+    const lineCounter = new LineCounter();
+    const document = parseDocument(source, {
+      lineCounter,
+      prettyErrors: false,
+      schema: "core",
+    });
+    if (document.errors.length) return [];
+    const jobs = document.get("jobs", true);
+    if (!isMap(jobs)) return [];
+    return jobs.items.flatMap(({ key, value }) => {
+      if (
+        !isScalar(key) ||
+        typeof key.value !== "string" ||
+        !key.range ||
+        !isMap(value) ||
+        !value.range
+      )
+        return [];
+      return [
+        {
+          id: key.value,
+          start: lineCounter.linePos(key.range[0]),
+          end: lineCounter.linePos(value.range[1]),
+        },
+      ];
+    });
+  } catch (error) {
+    if (error instanceof RangeError) return [];
+    throw error;
+  }
 }
 
-/** Resolve exact YAML token spans without using the job's displayed name. */
+/**
+ * Resolve exact trimmed inclusive end YAML token spans without using the job's
+ * displayed name.
+ */
 export function workflowSelectedJobSourceRanges(source: string, jobId: string) {
   if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return undefined;
-  const lineCounter = new LineCounter();
-  const document = parseDocument(source, {
-    lineCounter,
-    keepSourceTokens: true,
-    prettyErrors: false,
-    schema: "core",
-  });
-  if (document.errors.length) return undefined;
-  const jobs = document.get("jobs", true);
-  if (!isMap(jobs)) return undefined;
-  const pair = jobs.items.find(
-    ({ key }) => isScalar(key) && key.value === jobId,
-  );
-  if (
-    !isNode(pair?.key) ||
-    !pair.key.range ||
-    !isMap(pair.value) ||
-    !pair.value.range
-  )
-    return undefined;
-  function span(start: number, end: number) {
-    const from = lineCounter.linePos(start);
-    const to = lineCounter.linePos(
-      start + source.slice(start, end).trimEnd().length,
+  try {
+    const lineCounter = new LineCounter();
+    const document = parseDocument(source, {
+      lineCounter,
+      keepSourceTokens: true,
+      prettyErrors: false,
+      schema: "core",
+    });
+    if (document.errors.length) return undefined;
+    const jobs = document.get("jobs", true);
+    if (!isMap(jobs)) return undefined;
+    const pair = jobs.items.find(
+      ({ key }) => isScalar(key) && key.value === jobId,
     );
+    if (
+      !isNode(pair?.key) ||
+      !pair.key.range ||
+      !isMap(pair.value) ||
+      !pair.value.range
+    )
+      return undefined;
+    function span(start: number, end: number) {
+      const from = lineCounter.linePos(start);
+      const to = lineCounter.linePos(
+        start + source.slice(start, end).trimEnd().length,
+      );
+      return {
+        line: from.line,
+        column: from.col,
+        endLine: to.line,
+        endColumn: to.col,
+      };
+    }
+    const steps = pair.value.get("steps", true);
     return {
-      line: from.line,
-      column: from.col,
-      endLine: to.line,
-      endColumn: to.col,
+      job: span(pair.key.range[0], pair.value.range[1]),
+      steps: isSeq(steps)
+        ? steps.items.map((step, index) => {
+            if (!isNode(step) || !step.range) return undefined;
+            const token = steps.srcToken;
+            const marker =
+              token?.type === "block-seq"
+                ? token.items[index]?.start.find(
+                    ({ type }) => type === "seq-item-ind",
+                  )
+                : undefined;
+            return span(marker?.offset ?? step.range[0], step.range[1]);
+          })
+        : [],
     };
+  } catch (error) {
+    if (error instanceof RangeError) return undefined;
+    throw error;
   }
-  const steps = pair.value.get("steps", true);
-  return {
-    job: span(pair.key.range[0], pair.value.range[1]),
-    steps: isSeq(steps)
-      ? steps.items.map((step, index) => {
-          if (!isNode(step) || !step.range) return undefined;
-          const token = steps.srcToken;
-          const marker =
-            token?.type === "block-seq"
-              ? token.items[index]?.start.find(
-                  ({ type }) => type === "seq-item-ind",
-                )
-              : undefined;
-          return span(marker?.offset ?? step.range[0], step.range[1]);
-        })
-      : [],
-  };
 }

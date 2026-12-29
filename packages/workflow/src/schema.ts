@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { isSafeIdentifier, MAX_STEP_INDEX } from "./constants.ts";
 
 export const workflowJobIdSchema = z
   .string()
   .max(100)
-  .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/);
+  .regex(/^[a-zA-Z_][a-zA-Z0-9_-]*$/)
+  .refine(isSafeIdentifier, "Reserved identifier is not allowed.");
 
 export const workflowDependencyRepairSchema = z.strictObject({
   type: z.literal("job.removeNeed"),
@@ -13,7 +15,7 @@ export const workflowDependencyRepairSchema = z.strictObject({
 
 export const workflowJobKeyRepairSchema = z.strictObject({
   type: z.literal("yaml.removeJobKey"),
-  key: z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,99}$/),
+  key: z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/),
   line: z.number().int().positive(),
   column: z.number().int().positive(),
 });
@@ -31,7 +33,7 @@ export function actionlintJobKeyRepair({
 }) {
   const key =
     code === "actionlint/syntax-check"
-      ? /^unexpected key "([A-Za-z][A-Za-z0-9_-]{0,99})" for "job" section\./.exec(
+      ? /^unexpected key "([A-Za-z_][A-Za-z0-9_-]{0,99})" for "job" section\./.exec(
           message,
         )?.[1]
       : undefined;
@@ -51,10 +53,15 @@ export const reviewedActionReleaseCommits = {
   "actions/upload-artifact@v4.6.2": "ea165f8d65b6e75b540449e92b4886f43607fa02",
 } as const;
 
+export const additionalReviewedActionPins = {
+  "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1": "v7.0.1",
+  "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020": "v7.0.0",
+} as const;
+
 export const workflowActionPinSchema = z.strictObject({
   type: z.literal("step.pinAction"),
   jobId: workflowJobIdSchema,
-  index: z.number().int().min(0).max(9999),
+  index: z.number().int().min(0).max(MAX_STEP_INDEX),
   ref: z.enum(
     Object.keys(reviewedActionReleaseCommits) as Array<
       keyof typeof reviewedActionReleaseCommits
@@ -86,6 +93,7 @@ const job = z.object({
   id: z.string(),
   name: z.string(),
   runsOn: z.string().nullable(),
+  uses: z.string().nullable().optional(),
   steps: z.array(step),
 });
 

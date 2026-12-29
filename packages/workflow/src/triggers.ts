@@ -1,7 +1,9 @@
 import { parseDocument } from "yaml";
+import { MAX_WORKFLOW_SOURCE_LENGTH } from "./constants.ts";
 
 type Triggers = Map<string, unknown>;
 const literalBranch = /^[a-zA-Z0-9_.\/-]+$/;
+const publishBranchPrefix = "daggler/publish/";
 
 /**
  * Parse the narrow workflow trigger forms supported by sandbox publication.
@@ -11,6 +13,7 @@ export function sandboxPublicationTriggers(
   source: string,
   branch: string,
 ): Triggers | undefined {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return;
   try {
     const document = parseDocument(source, {
       prettyErrors: false,
@@ -43,9 +46,17 @@ export function sandboxPublicationTriggers(
             ? on
             : new Map();
     if (!triggers.size) return;
+    const targetBranch = branch.toLowerCase();
     for (const [event, options] of triggers) {
       if (event === "workflow_dispatch") {
         if (options !== null && !(options instanceof Map)) return;
+        if (
+          options instanceof Map &&
+          [...options.keys()].some(
+            (key) => typeof key !== "string" || key === "<<",
+          )
+        )
+          return;
         continue;
       }
       if (event !== "push" || !(options instanceof Map) || options.size !== 1)
@@ -58,7 +69,8 @@ export function sandboxPublicationTriggers(
           (name) =>
             typeof name === "string" &&
             literalBranch.test(name) &&
-            name !== branch,
+            name.toLowerCase() !== targetBranch &&
+            !name.toLowerCase().startsWith(publishBranchPrefix),
         )
       )
         return;

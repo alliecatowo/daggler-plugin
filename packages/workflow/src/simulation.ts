@@ -1,4 +1,5 @@
 import { parseDocument } from "yaml";
+import { MAX_WORKFLOW_SOURCE_LENGTH } from "./constants.ts";
 import { dependencyStages } from "./dependency-stages.ts";
 import type { WorkflowInspection } from "./schema.ts";
 
@@ -8,7 +9,7 @@ export type SimulationFixture = {
   changedPaths?: string[];
   failedJob?: string;
 };
-export type TriggerDecision = {
+type TriggerDecision = {
   state: "matched" | "excluded" | "unknown";
   reason: string;
 };
@@ -79,11 +80,16 @@ function triggerDecision(
     const inputs = options.get("inputs");
     if (
       inputs instanceof Map &&
-      [...inputs.values()].some(
-        (input) =>
-          !(input instanceof Map) ||
-          (input.get("required") === true && !input.has("default")),
-      )
+      [...inputs.values()].some((input) => {
+        if (!(input instanceof Map)) return true;
+        if (input.get("required") !== true) return false;
+        const def = input.get("default");
+        return (
+          def === undefined ||
+          def === null ||
+          (typeof def === "string" && def === "")
+        );
+      })
     )
       return {
         state: "unknown",
@@ -91,7 +97,7 @@ function triggerDecision(
           "The manual trigger requires input values outside this fixture.",
       };
     return [...options.keys()].some((key) => key !== "inputs") ||
-      (inputs !== undefined && !(inputs instanceof Map))
+      (inputs !== undefined && inputs !== null && !(inputs instanceof Map))
       ? {
           state: "unknown",
           reason: "The manual trigger has options outside this fixture.",
@@ -99,7 +105,8 @@ function triggerDecision(
       : matched;
   }
   if (event === "pull_request" && options.has("types")) {
-    const types = options.get("types");
+    const rawTypes = options.get("types");
+    const types = typeof rawTypes === "string" ? [rawTypes] : rawTypes;
     if (!Array.isArray(types))
       return {
         state: "unknown",
@@ -118,12 +125,14 @@ function triggerDecision(
       state: "unknown",
       reason: "The trigger specifies both included and ignored branches.",
     };
-  if (
-    event === "push" &&
-    !allow &&
-    !ignore &&
-    (options.has("tags") || options.has("tags-ignore"))
-  )
+  const allowTags = options.has("tags");
+  const ignoreTags = options.has("tags-ignore");
+  if (allowTags && ignoreTags)
+    return {
+      state: "unknown",
+      reason: "The trigger specifies both included and ignored tags.",
+    };
+  if (event === "push" && !allow && !ignore && allowTags)
     return {
       state: "excluded",
       reason: "The trigger accepts tag pushes only.",
@@ -195,27 +204,82 @@ function triggerDecision(
   return matched;
 }
 
+function unwrapSingleExpression(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("${{") || !trimmed.endsWith("}}")) return trimmed;
+  let quoted = false;
+  let end = 3;
+  for (; end < trimmed.length; end++) {
+    if (trimmed[end] === "'") {
+      if (quoted && trimmed[end + 1] === "'") end++;
+      else quoted = !quoted;
+    } else if (!quoted && trimmed.startsWith("}}", end)) {
+      break;
+    }
+  }
+  return end === trimmed.length - 2 ? trimmed.slice(3, end).trim() : trimmed;
+}
+
+function hasTopLevelOr(expr: string): boolean {
+  let quoted = false;
+  let depth = 0;
+  for (let i = 0; i < expr.length; i++) {
+    const ch = expr[i];
+    if (ch === "'") {
+      if (quoted && expr[i + 1] === "'") i++;
+      else quoted = !quoted;
+    } else if (!quoted) {
+      if (ch === "(") depth++;
+      else if (ch === ")") depth = Math.max(0, depth - 1);
+      else if (depth === 0 && expr.startsWith("||", i)) return true;
+    }
+  }
+  return false;
+}
+
 function jobCondition(
   value: unknown,
-): "default" | "always" | "false" | "implicit-success" | "unknown" {
+):
+  | "default"
+  | "always"
+  | "failure"
+  | "cancelled"
+  | "false"
+  | "implicit-success"
+  | "and-success"
+  | "unknown" {
   if (value === undefined || value === true) return "default";
   if (value === false) return "false";
   if (typeof value !== "string") return "unknown";
-  const expr = value
-    .trim()
-    .replace(/^\$\{\{\s*([\s\S]*?)\s*\}\}$/, "$1")
-    .trim();
+  const expr = unwrapSingleExpression(value);
+  const lower = expr.toLowerCase();
   if (/^always\s*\(\s*\)$/i.test(expr)) return "always";
-  if (expr === "true" || /^success\s*\(\s*\)$/i.test(expr)) return "default";
-  if (expr === "false") return "false";
+  if (/^failure\s*\(\s*\)$/i.test(expr)) return "failure";
+  if (/^cancelled\s*\(\s*\)$/i.test(expr)) return "cancelled";
+  if (lower === "true" || /^success\s*\(\s*\)$/i.test(expr)) return "default";
+  if (lower === "false") return "false";
   // GitHub adds success() unless the expression calls a status function.
   // Ignore single-quoted literals, including escaped pairs of quotes.
   const withoutStrings = expr.replace(/'(?:[^']|'')*'/g, " ");
+  if (
+    /^success\s*\(\s*\)\s*&&/i.test(withoutStrings) &&
+    !hasTopLevelOr(expr) &&
+    !/(?:^|[^\w.-])(?:failure|cancelled|always)\s*\(/i.test(withoutStrings)
+  ) {
+    return "and-success";
+  }
   return /(?:^|[^\w.-])(?:success|failure|cancelled|always)\s*\(/i.test(
     withoutStrings,
   )
     ? "unknown"
     : "implicit-success";
+}
+
+function isFalseLike(value: unknown): boolean {
+  if (value === undefined || value === false) return true;
+  if (typeof value !== "string") return false;
+  const expr = unwrapSingleExpression(value).toLowerCase();
+  return expr === "false";
 }
 
 /** A local event and eligibility model. Source and inspection refer to the same revision. */
@@ -224,26 +288,34 @@ export function createWorkflowSimulation(
   inspection: WorkflowInspection,
 ) {
   if (
+    source.length > MAX_WORKFLOW_SOURCE_LENGTH ||
     inspection.kind !== "workflow" ||
     inspection.diagnostics.some((d) => d.severity === "error")
   )
     return null;
   const ordered = dependencyStages(inspection.jobs, inspection.edges);
   if (!ordered) return null;
-  const yaml = parseDocument(source, { schema: "core" });
-  const root: Map<unknown, unknown> = yaml.toJS({
-    mapAsMap: true,
-    maxAliasCount: 32,
-  });
+  let root: unknown;
+  try {
+    const yaml = parseDocument(source, { prettyErrors: false, schema: "core" });
+    if (yaml.errors.length) return null;
+    root = yaml.toJS({ mapAsMap: true, maxAliasCount: 32 });
+  } catch {
+    return null;
+  }
+  if (!(root instanceof Map)) return null;
   const on = root.get("on");
-  const definitions: Map<string, Map<string, unknown>> = root.get(
-    "jobs",
-  ) as Map<string, Map<string, unknown>>;
+  const definitions = root.get("jobs");
+  if (!(definitions instanceof Map)) return null;
+  for (const { id } of inspection.jobs) {
+    if (!(definitions.get(id) instanceof Map)) return null;
+  }
   const dependencies = new Map(
     inspection.jobs.map((job) => [job.id, [] as string[]]),
   );
-  for (const edge of inspection.edges)
-    dependencies.get(edge.target)!.push(edge.source);
+  for (const edge of inspection.edges) {
+    dependencies.get(edge.target)?.push(edge.source);
+  }
   const events = ["pull_request", "push", "workflow_dispatch"] as const;
   const defaultEvent =
     events.find((event) =>
@@ -267,18 +339,25 @@ export function createWorkflowSimulation(
       const byId = new Map<string, SimulationJob>();
       const stages = ordered.map((stage) =>
         stage.map(({ id, name }) => {
-          const job = definitions.get(id)!;
+          const job = definitions.get(id) as Map<string, unknown>;
           const condition = jobCondition(job.get("if"));
           const requiresSuccess =
-            condition === "default" || condition === "implicit-success";
+            condition === "default" ||
+            condition === "implicit-success" ||
+            condition === "and-success";
           const requiresRuntime =
-            condition === "unknown" || condition === "implicit-success";
-          const needs = dependencies.get(id)!;
+            condition === "unknown" ||
+            condition === "implicit-success" ||
+            condition === "and-success";
+          const needs = dependencies.get(id) ?? [];
           const blocked = needs.find((need) =>
-            ["skipped", "failure"].includes(byId.get(need)!.state),
+            ["skipped", "failure"].includes(byId.get(need)?.state ?? ""),
+          );
+          const failedNeed = needs.find(
+            (need) => byId.get(need)?.state === "failure",
           );
           const unresolved = needs.find(
-            (need) => byId.get(need)!.state === "conditional",
+            (need) => byId.get(need)?.state === "conditional",
           );
           let state: SimulationJob["state"] = "eligible";
           let reason = needs.length
@@ -290,6 +369,20 @@ export function createWorkflowSimulation(
               trigger.state === "excluded"
                 ? "Event excluded."
                 : "The job condition is false.";
+          } else if (condition === "cancelled") {
+            state = "skipped";
+            reason = "The job only runs if the workflow run is cancelled.";
+          } else if (condition === "failure") {
+            if (failedNeed) {
+              state = "eligible";
+              reason = `Prerequisite ${failedNeed} failed (failure()).`;
+            } else if (unresolved) {
+              state = "conditional";
+              reason = `Depends on conditional job ${unresolved} (failure()).`;
+            } else {
+              state = "skipped";
+              reason = "No prerequisite failed (failure()).";
+            }
           } else if (requiresSuccess && blocked) {
             state = "skipped";
             reason = `Prerequisite ${blocked} did not succeed.`;
@@ -306,10 +399,10 @@ export function createWorkflowSimulation(
                   ? "The job condition needs runtime evaluation."
                   : `Depends on conditional job ${unresolved}.`;
           } else if (id === fixture.failedJob) {
-            const allowFailure = job.get("continue-on-error");
+            const strategy = job.get("strategy");
+            const hasMatrix = strategy instanceof Map && strategy.has("matrix");
             const softened =
-              job.has("strategy") ||
-              (allowFailure !== undefined && allowFailure !== false);
+              hasMatrix || !isFalseLike(job.get("continue-on-error"));
             state = softened ? "conditional" : "failure";
             reason = softened
               ? "Strategy or continue-on-error affects the injected failure."

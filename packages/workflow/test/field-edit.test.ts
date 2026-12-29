@@ -42,8 +42,8 @@ const edit = (commands: WorkflowEditCommand[], yaml = source) =>
   );
 
 test("field registry identifies every atlas control without collisions", () => {
-  assert.equal(workflowFields.length, 99);
-  assert.equal(new Set(workflowFields.map((f) => f.id)).size, 99);
+  assert.equal(workflowFields.length, 104);
+  assert.equal(new Set(workflowFields.map((f) => f.id)).size, 104);
 });
 test("typed fields compose against actual jobs and steps without rewriting unrelated source", () => {
   const r = edit([

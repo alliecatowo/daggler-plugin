@@ -135,6 +135,7 @@ test("secret exposure findings identify the owning scalar without echoing names 
     [
       ["SEC_SECRET_UNTRUSTED_EVENT", 4],
       ["SEC_SECRET_UNTRUSTED_EVENT", 11],
+      ["SEC_SECRET_UNTRUSTED_EVENT", 14],
       ["SEC_SECRET_UNTRUSTED_EVENT", 17],
     ],
   );
