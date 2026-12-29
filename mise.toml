@@ -26,6 +26,10 @@ DAGGLER_DEV_PREVIEW_PORT = "5173"
 description = "Run the standalone browser preview"
 run = "pnpm --filter @daggler/chatgpt-ui dev"
 
+[tasks."dev:claude-ui"]
+description = "Run the standalone Claude MCP Apps UI preview"
+run = "pnpm --filter @daggler/claude-ui dev"
+
 [tasks."dev:mcp"]
 description = "Build and run local Streamable HTTP MCP"
 depends = ["build"]
@@ -67,9 +71,24 @@ description = "Build, test and refresh the existing local Daggler installation"
 depends = ["build"]
 run = "node scripts/refresh-local-plugin.mjs"
 
+[tasks."claude:pack"]
+description = "Build the standalone Claude Desktop extension (.mcpb)"
+depends = ["build"]
+run = "node scripts/pack-claude-extension.mjs"
+
+[tasks."claude:smoke"]
+description = "Validate the Claude .mcpb bundle, stdio server, and zero OpenAI references"
+depends = ["claude:pack"]
+run = "node scripts/smoke-claude-extension.mjs"
+
+[tasks."claude:browser-smoke"]
+description = "Exercise the Claude MCP Apps UI in Chromium against a simulated host"
+depends = ["build"]
+run = "node scripts/smoke-claude-widget.mjs"
+
 [tasks.check]
-description = "Build, typecheck, test and smoke the packaged plugin"
-depends = ["typecheck", "test", "format:check", "plugin:smoke"]
+description = "Build, typecheck, test and smoke the packaged plugins"
+depends = ["typecheck", "test", "format:check", "plugin:smoke", "claude:smoke"]
 
 [tasks."plugin:smoke"]
 description = "Connect through stdio and exercise the standalone plugin package"
@@ -87,7 +106,7 @@ run = ["node scripts/smoke-reviewer.mjs", "node scripts/smoke-widget.mjs"]
 
 [tasks.ci]
 description = "Run the full GitHub Actions check with a single shared build"
-depends = ["check", "browser:smoke", "design:smoke"]
+depends = ["check", "browser:smoke", "claude:browser-smoke", "design:smoke"]
 
 [tasks."verify:staging"]
 description = "Check live staging MCP health, OAuth discovery, and CI events without credentials"

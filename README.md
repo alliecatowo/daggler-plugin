@@ -73,6 +73,18 @@ Once Daggler appears in your [ChatGPT plugin directory](https://chatgpt.com/plug
 
 Availability depends on your plan, region, and workspace settings. See [OpenAI’s plugin guide](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) for setup details.
 
+## Use Daggler in Claude
+
+Daggler also ships a native **Claude MCP Apps extension** (`apps/claude-ui`) built strictly on `@modelcontextprotocol/ext-apps` and `@modelcontextprotocol/sdk` with zero OpenAI SDK dependencies. See [docs/claude-extension.md](docs/claude-extension.md) for full details.
+
+```sh
+mise run claude:pack          # Build dist/daggler-claude.mcpb for Claude Desktop
+mise run claude:smoke         # Validate .mcpb manifest, stdio server, and zero OpenAI refs
+mise run claude:browser-smoke # Exercise the UI in Chromium against a simulated MCP Apps host
+```
+
+Open `dist/daggler-claude.mcpb` in Claude Desktop, or load the repository root in Claude Code via `.claude-plugin/plugin.json`.
+
 ## Start developing
 
 [Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [Platform capability inventory](docs/platform-capabilities.md) · [Dot and CI watches](docs/dot-ci.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)

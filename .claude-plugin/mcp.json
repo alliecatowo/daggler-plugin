@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "daggler": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/apps/mcp-server/dist/claude-stdio.js"]
+    }
+  }
+}

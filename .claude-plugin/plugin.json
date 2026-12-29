@@ -1,0 +1,11 @@
+{
+  "name": "daggler-claude",
+  "version": "0.1.0",
+  "description": "Inspect, lint, simulate, and edit GitHub Actions workflows in Claude Code with rich MCP Apps UI.",
+  "author": {
+    "name": "Daggler"
+  },
+  "repository": "https://github.com/alliecatowo/daggler-plugin",
+  "skills": "./skills/claude-setup/",
+  "mcpServers": "./.claude-plugin/mcp.json"
+}
