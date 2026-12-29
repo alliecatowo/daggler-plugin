@@ -23,8 +23,8 @@ test("POL008 catches wrapped expressions, github-script, commits, and parenthese
     "    steps:",
     "      - run: echo \"${{ github.event.comment.body || 'fallback' }}\"",
     "      - run: echo \"${{ format('{0}', github.event.issue.title) }}\"",
-    "      - run: echo \"${{ (github.head_ref) }}\"",
-    "      - run: echo \"${{ github.event.commits[0].message }}\"",
+    '      - run: echo "${{ (github.head_ref) }}"',
+    '      - run: echo "${{ github.event.commits[0].message }}"',
     "      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea",
     "        with:",
     "          script: console.log('${{ github.event.comment.body }}')",
@@ -75,7 +75,7 @@ test("POL010, AGENT001-003, Pwn Request, and self-hosted runner rules fire accur
     "        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23",
     "        with:",
     "          prompt: ${{ github.event.pull_request.body }}",
-    "      - run: echo \"${{ steps.claude.outputs.summary }}\"",
+    '      - run: echo "${{ steps.claude.outputs.summary }}"',
     "      - run: echo ok >> .github/workflows/ci.yml",
     "      - run: cat .github/workflows/ci.yml",
   ].join("\n");
@@ -179,7 +179,8 @@ test("circular aliases and flow multiline strings do not crash edits.ts", () => 
   );
   assert.equal(result.ok, false);
 
-  const flow = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: echo one}]\n";
+  const flow =
+    "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [{run: echo one}]\n";
   const added = applyWorkflowEdit(
     { source: flow, revision: 0 },
     {

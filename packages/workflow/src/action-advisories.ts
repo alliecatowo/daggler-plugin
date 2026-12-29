@@ -153,11 +153,10 @@ export function inspectActionInputs(
   report: Report,
 ) {
   if (withValue != null && !(withValue instanceof Map)) {
-    report(
-      "STEP_WITH_MAPPING",
-      "The step with field must be a YAML mapping.",
-      [...path, "with"],
-    );
+    report("STEP_WITH_MAPPING", "The step with field must be a YAML mapping.", [
+      ...path,
+      "with",
+    ]);
     return;
   }
   const match = actionMetadata(value);
@@ -173,15 +172,15 @@ export function inspectActionInputs(
     );
   }
   if (!metadata.majors.includes(major)) return;
-  const inputs = new Map<string, { key: string | number | boolean; value: unknown }>();
+  const inputs = new Map<
+    string,
+    { key: string | number | boolean; value: unknown }
+  >();
   if (withValue instanceof Map) {
     for (const [key, input] of withValue) {
       const textKey = String(key);
       inputs.set(textKey.toLowerCase(), {
-        key:
-          typeof key === "string" || typeof key === "number"
-            ? key
-            : textKey,
+        key: typeof key === "string" || typeof key === "number" ? key : textKey,
         value: input,
       });
     }
@@ -205,7 +204,8 @@ export function inspectActionInputs(
       report(
         "ACT003",
         `${action} requires a value for with.${required}.`,
-        input && (typeof input.key === "string" || typeof input.key === "number")
+        input &&
+          (typeof input.key === "string" || typeof input.key === "number")
           ? [...path, "with", input.key]
           : usesPath,
         { severity: "warning" },
@@ -217,7 +217,9 @@ export function inspectActionInputs(
   const knownInputs = [...metadata.known, ...extraInputs];
   for (const [input, { key }] of inputs) {
     if (knownInputs.includes(input)) continue;
-    const displayKey = String(key).slice(0, 80).replace(/[\x00-\x1f\x7f]/g, "");
+    const displayKey = String(key)
+      .slice(0, 80)
+      .replace(/[\x00-\x1f\x7f]/g, "");
     const anchorPath =
       typeof key === "string" || typeof key === "number"
         ? [...path, "with", key]

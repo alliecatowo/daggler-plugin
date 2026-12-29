@@ -300,9 +300,11 @@ function encode(value: unknown, flow = false) {
     collectionStyle: flow ? "flow" : "any",
     lineWidth: 0,
     blockQuote: false,
-    ...((flow
-      ? hasNewlineRecursive(value)
-      : typeof value === "string" && /[\r\n]/.test(value))
+    ...((
+      flow
+        ? hasNewlineRecursive(value)
+        : typeof value === "string" && /[\r\n]/.test(value)
+    )
       ? { defaultStringType: "QUOTE_DOUBLE" as const }
       : {}),
   }).replace(/\n$/, "");
@@ -437,8 +439,16 @@ function removeMappingPair(
   if (token?.type === "flow-collection") {
     const index = job.items.indexOf(pair);
     const next = job.items[index + 1];
-    const nextStart = next && isScalar(next.key) ? range(next.key)[0] : undefined;
-    return removeFlowCollectionItem(source, job, index, start, valueEnd, nextStart);
+    const nextStart =
+      next && isScalar(next.key) ? range(next.key)[0] : undefined;
+    return removeFlowCollectionItem(
+      source,
+      job,
+      index,
+      start,
+      valueEnd,
+      nextStart,
+    );
   }
   if (token?.type !== "block-map") return unsupported();
   const newline = source.indexOf("\n", valueEnd);
@@ -560,14 +570,7 @@ function replaceDependency(
       );
       return removeFlowCollectionItem(stripped, node, index, start, end);
     }
-    return removeFlowCollectionItem(
-      source,
-      node,
-      index,
-      start,
-      end,
-      nextStart,
-    );
+    return removeFlowCollectionItem(source, node, index, start, end, nextStart);
   }
 
   if (token?.type !== "block-seq") return unsupported();
@@ -646,7 +649,12 @@ function replaceYamlScalar(
           blockQuote: false,
           defaultStringType: current.type,
         }).slice(1, -2);
-  return replace(source, start, end, padEmptyScalar(source, start, end, replacement));
+  return replace(
+    source,
+    start,
+    end,
+    padEmptyScalar(source, start, end, replacement),
+  );
 }
 
 function fieldProblem(message: string): never {
@@ -757,7 +765,14 @@ function fieldContext(
       const step = valueAtPath(model, path.slice(0, 4));
       if (!step || typeof step !== "object" || Array.isArray(step))
         return fieldProblem("Select an existing step.");
-      const directiveKeys = ["run", "uses", "wait", "wait-all", "cancel", "parallel"];
+      const directiveKeys = [
+        "run",
+        "uses",
+        "wait",
+        "wait-all",
+        "cancel",
+        "parallel",
+      ];
       const targetKey = String(path[4]);
       const existingDirective = directiveKeys.find((key) =>
         Object.hasOwn(step, key),
@@ -857,12 +872,20 @@ function fieldContext(
         if (type === "choice") {
           const options = valueAtPath(model, [...path.slice(0, 4), "options"]);
           if (typeof value !== "string")
-            return fieldProblem("Use a string default matching a choice option.");
-          if (Array.isArray(options) && options.length > 0 && !options.includes(value))
+            return fieldProblem(
+              "Use a string default matching a choice option.",
+            );
+          if (
+            Array.isArray(options) &&
+            options.length > 0 &&
+            !options.includes(value)
+          )
             return fieldProblem("Choose a default listed in options.");
         } else if (type === "environment") {
           if (typeof value !== "string")
-            return fieldProblem("Use a string default for an environment input.");
+            return fieldProblem(
+              "Use a string default for an environment input.",
+            );
         } else if (typeof value !== type) {
           return fieldProblem("Use a default matching this input’s type.");
         }
@@ -929,7 +952,11 @@ function applyField(
       const expanded: Record<string, unknown> = Object.create(null);
       for (const name of events) expanded[name] = null;
       const addition = nestField(remaining, cmd.value);
-      if (addition && typeof addition === "object" && !Array.isArray(addition)) {
+      if (
+        addition &&
+        typeof addition === "object" &&
+        !Array.isArray(addition)
+      ) {
         for (const [k, v] of Object.entries(addition)) {
           if (isSafeIdentifier(k)) expanded[k] = v;
         }
@@ -1253,7 +1280,9 @@ function verifyStepEdit(
   // Compare the parsed source to the intended list change. Reject unexpected
   // changes to a neighboring block scalar, alias binding, or any other value.
   try {
-    const expected = safeToJS(document) as { jobs: Record<string, { steps: unknown[] }> };
+    const expected = safeToJS(document) as {
+      jobs: Record<string, { steps: unknown[] }>;
+    };
     edit(expected.jobs[jobId].steps);
     const reordered = parseDocument(next, { schema: "core" });
     if (
@@ -1385,7 +1414,18 @@ function containsJobReference(
     String.raw`(?:^|[^\w.-])(?:${scope})\s*(?:\.\s*${escaped}(?![\w-])|\[\s*["']${escaped}["']\s*\])`,
     "i",
   );
-  const expressionOnly = new Set(["if", "run", "env", "with", "outputs", "value", "url", "group", "matrix", "run-name"]);
+  const expressionOnly = new Set([
+    "if",
+    "run",
+    "env",
+    "with",
+    "outputs",
+    "value",
+    "url",
+    "group",
+    "matrix",
+    "run-name",
+  ]);
   const seen = new Set<object>();
   function visit(node: unknown, key?: string): boolean {
     if (typeof node === "string") {

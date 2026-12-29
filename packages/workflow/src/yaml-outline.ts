@@ -69,8 +69,7 @@ export function outlineWorkflowYAML(source: string): {
       const trimmedEnd = source.slice(start, end).trimEnd();
       const firstLine = raw.split(/\r?\n/, 1)[0];
       return (
-        (firstLine || empty) +
-        (firstLine.length < trimmedEnd.length ? "…" : "")
+        (firstLine || empty) + (firstLine.length < trimmedEnd.length ? "…" : "")
       );
     }
 

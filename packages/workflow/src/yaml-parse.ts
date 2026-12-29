@@ -61,12 +61,14 @@ export function detectYamlCompatibilityIssues(source: string): string | null {
   let issue: string | null = null;
   visit(doc, {
     Alias() {
-      issue = "YAML anchors and aliases are not supported in this execution mode.";
+      issue =
+        "YAML anchors and aliases are not supported in this execution mode.";
       return visit.BREAK;
     },
     Pair(_, pair) {
       if (isScalar(pair.key) && pair.key.value === "<<") {
-        issue = "YAML merge keys (<<) are not supported in this execution mode.";
+        issue =
+          "YAML merge keys (<<) are not supported in this execution mode.";
         return visit.BREAK;
       }
     },
@@ -97,7 +99,10 @@ export function detectYamlCompatibilityIssues(source: string): string | null {
   return issue;
 }
 
-export function hasNewlineRecursive(value: unknown, seen = new Set<object>()): boolean {
+export function hasNewlineRecursive(
+  value: unknown,
+  seen = new Set<object>(),
+): boolean {
   if (typeof value === "string") return /[\r\n]/.test(value);
   if (!value || typeof value !== "object" || seen.has(value)) return false;
   seen.add(value);

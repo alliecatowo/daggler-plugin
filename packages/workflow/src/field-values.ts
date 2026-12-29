@@ -12,10 +12,19 @@ import {
   type FieldValue,
 } from "./field-catalog.ts";
 
-const atom = z.union([z.string().max(16_384), z.number(), z.boolean(), z.null()]);
+const atom = z.union([
+  z.string().max(16_384),
+  z.number(),
+  z.boolean(),
+  z.null(),
+]);
 const fieldMap = z
   .record(
-    z.string().min(1).max(256).refine(isSafeIdentifier, "Reserved key rejected."),
+    z
+      .string()
+      .min(1)
+      .max(256)
+      .refine(isSafeIdentifier, "Reserved key rejected."),
     atom,
   )
   .refine((value) => Object.keys(value).length <= 128);
@@ -104,8 +113,7 @@ function isWholeExpression(value: unknown): boolean {
   );
 }
 
-const cronPattern =
-  /^[\d*,/-]+(?:\s+[\d*,/-]+){4}$/;
+const cronPattern = /^[\d*,/-]+(?:\s+[\d*,/-]+){4}$/;
 
 export function fieldValueError(
   spec: FieldSpec,

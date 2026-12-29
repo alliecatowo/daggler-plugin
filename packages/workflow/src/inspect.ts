@@ -1,4 +1,10 @@
-import { LineCounter, isMap as isYamlMap, isNode, isScalar, parseDocument } from "yaml";
+import {
+  LineCounter,
+  isMap as isYamlMap,
+  isNode,
+  isScalar,
+  parseDocument,
+} from "yaml";
 import { inspectActionInputs } from "./action-advisories.ts";
 import {
   isSafeIdentifier,
@@ -470,15 +476,16 @@ export function inspectWorkflow(source: string): WorkflowInspection {
     const edges = collectEdges(definitions, report);
     if (!dependencyStages(jobs, edges)) {
       const involved = edges
-        .filter(({ source, target }) => source === target || edges.some((e) => e.source === target))
+        .filter(
+          ({ source, target }) =>
+            source === target || edges.some((e) => e.source === target),
+        )
         .map(({ target }) => target);
       const unique = [...new Set(involved)];
       const suffix = unique.length ? ` (${unique.slice(0, 6).join(", ")})` : "";
-      report(
-        "NEEDS_CYCLE",
-        `The job dependencies contain a cycle${suffix}.`,
-        ["jobs"],
-      );
+      report("NEEDS_CYCLE", `The job dependencies contain a cycle${suffix}.`, [
+        "jobs",
+      ]);
     }
 
     return {

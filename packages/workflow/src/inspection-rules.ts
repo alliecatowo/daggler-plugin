@@ -417,9 +417,7 @@ function flattenStepEntries(
     entries.push({ step, path: stepPath });
     const parallel = step.get("parallel");
     if (Array.isArray(parallel)) {
-      entries.push(
-        ...flattenStepEntries(parallel, [...stepPath, "parallel"]),
-      );
+      entries.push(...flattenStepEntries(parallel, [...stepPath, "parallel"]));
     }
   });
   return entries;
@@ -731,10 +729,7 @@ export function inspectJobExpressions(
     }
     const condition = context === "jobIf" || context === "stepIf";
     for (const body of expressionBodies(value, condition, () =>
-      warn(
-        "EXPR_UNCLOSED",
-        "This expression is missing its closing '}}'.",
-      ),
+      warn("EXPR_UNCLOSED", "This expression is missing its closing '}}'."),
     )) {
       const tokens = expressionTokens(body);
       for (let i = 0; i < tokens.length; i++) {
