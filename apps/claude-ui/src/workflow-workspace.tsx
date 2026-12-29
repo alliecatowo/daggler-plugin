@@ -563,9 +563,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                         onChange={(e) =>
                           setSimEvent(
                             e.currentTarget.value as
-                              | "push"
-                              | "pull_request"
-                              | "workflow_dispatch",
+                              "push" | "pull_request" | "workflow_dispatch",
                           )
                         }
                       >

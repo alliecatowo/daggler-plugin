@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { chromium } from "playwright-core";
-import { createDesignServer } from "./preview-design.mjs";
+import { runDesignSession } from "./lib/design-harness.mjs";
 
-const server = createDesignServer();
-const browser = await chromium.launch();
-try {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const url = "http://127.0.0.1:" + server.address().port;
-  const page = await browser.newPage();
+await runDesignSession(async ({ url, page }) => {
   page.setDefaultTimeout(5000);
   await page.clock.install();
   const app = page.frameLocator("iframe");
@@ -68,7 +60,4 @@ try {
   console.log(
     "Verified simulated host picture-in-picture, exact attempt refresh, completion, close, denied and absent modes, and a mismatched attempt.",
   );
-} finally {
-  await browser.close();
-  server.close();
-}
+});

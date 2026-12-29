@@ -309,8 +309,7 @@ export function RunApprovalPanel({
       <div className="d-card">
         <h2 style={{ margin: 0 }}>Review GitHub Actions run</h2>
         <p style={{ margin: 0, color: "var(--d-text-muted)" }}>
-          {preview.target.owner}/{preview.target.repo} ·{" "}
-          {preview.target.action}
+          {preview.target.owner}/{preview.target.repo} · {preview.target.action}
         </p>
         <div className="d-row">
           <Button

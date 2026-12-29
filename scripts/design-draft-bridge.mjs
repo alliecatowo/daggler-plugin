@@ -104,6 +104,16 @@ export function createDraftBridge() {
     async handle(req, res, local) {
       const owner = req.headers["x-daggler-fixture"];
       const origin = req.headers.origin;
+      const host = req.headers.host;
+      const localPort = req.socket.localPort;
+      const allowedHosts =
+        localPort !== undefined
+          ? new Set([`127.0.0.1:${localPort}`, `[::1]:${localPort}`])
+          : new Set();
+      const contentType = req.headers["content-type"] ?? "";
+      const isJson = /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(
+        contentType,
+      );
       if (
         req.method !== "POST" ||
         typeof owner !== "string" ||
@@ -113,8 +123,10 @@ export function createDraftBridge() {
         !["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
           req.socket.remoteAddress,
         ) ||
-        origin !== "http://" + req.headers.host ||
-        req.headers["content-type"] !== "application/json"
+        typeof host !== "string" ||
+        !allowedHosts.has(host) ||
+        origin !== "http://" + host ||
+        !isJson
       ) {
         res.writeHead(403).end();
         return;
@@ -124,34 +136,53 @@ export function createDraftBridge() {
       for await (const chunk of req) {
         length += chunk.length;
         if (length > 512 * 1024) {
-          res.writeHead(413).end();
+          res.writeHead(413, { connection: "close" }).end();
+          req.destroy();
           return;
         }
         chunks.push(chunk);
       }
       let params;
       try {
-        params = JSON.parse(Buffer.concat(chunks).toString());
+        params = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       } catch {
         res.writeHead(400).end();
         return;
       }
       if (
-        !allowed.has(params?.name) &&
-        !(local && environmentTools.has(params?.name))
+        !params ||
+        typeof params !== "object" ||
+        (!allowed.has(params.name) &&
+          !(local && environmentTools.has(params.name)))
       ) {
         res.writeHead(404).end();
         return;
       }
-      const result = await withClient(owner, local, (client) =>
-        client.callTool(params),
-      );
-      res
-        .writeHead(200, {
-          "content-type": "application/json",
-          "cache-control": "no-store",
-        })
-        .end(JSON.stringify(result));
+      const safeArgs =
+        params.arguments &&
+        typeof params.arguments === "object" &&
+        !Array.isArray(params.arguments)
+          ? params.arguments
+          : {};
+      try {
+        const result = await withClient(owner, local, (client) =>
+          client.callTool({ name: params.name, arguments: safeArgs }),
+        );
+        res
+          .writeHead(200, {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          })
+          .end(JSON.stringify(result));
+      } catch {
+        res
+          .writeHead(500, {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+          })
+          .end(JSON.stringify({ error: "Internal error" }));
+      }
     },
     close: () => store.close(),
   };

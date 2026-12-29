@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@12.18.0",
   "engines": {
-    "node": ">=24 <25"
+    "node": ">=24.2 <25"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

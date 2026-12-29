@@ -65,7 +65,7 @@ test("distinguishes unsupported YAML from unreadable input", () => {
   assert.match(unsupported.stdout, /Static inspection: unsupported/);
   const tooLong = run(["-"], "x".repeat(MAX_WORKFLOW_SOURCE_LENGTH + 1));
   assert.equal(tooLong.status, 2);
-  assert.match(tooLong.stderr, /YAML exceeds the \d+-character limit/);
+  assert.match(tooLong.stderr, /YAML exceeds the \d+-byte limit/);
   const notUtf8 = run(["-"], Buffer.from([0xff]));
   assert.equal(notUtf8.status, 2);
   assert.match(notUtf8.stderr, /utf-8/i);

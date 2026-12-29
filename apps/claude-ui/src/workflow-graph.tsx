@@ -11,10 +11,7 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import {
-  type WorkflowInspection,
-  type WorkflowJob,
-} from "@daggler/workflow";
+import { type WorkflowInspection, type WorkflowJob } from "@daggler/workflow";
 import { useMemo } from "react";
 import { Badge } from "./ui/primitives";
 

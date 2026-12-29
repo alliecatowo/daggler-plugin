@@ -39,7 +39,7 @@ async function readJson(path) {
   return JSON.parse(await readFile(path, "utf8"));
 }
 
-async function inspectPackage(path, expectedVersion) {
+export async function inspectPackage(path, expectedVersion) {
   const manifests = await Promise.all(
     manifestPaths.map((file) => readJson(join(path, file))),
   );
@@ -54,7 +54,8 @@ async function inspectPackage(path, expectedVersion) {
           item.repository === repository &&
           item.version === version,
       ) &&
-      manifests[1].mcpServers === "./.mcp.json",
+      manifests[1].mcpServers === "./.mcp.json" &&
+      manifests[1].skills === "./skills/",
     "The selected package does not match Daggler's name, origin and version.",
   );
   const configs = await Promise.all(
@@ -64,6 +65,7 @@ async function inspectPackage(path, expectedVersion) {
     const server = config.mcpServers?.[plugin];
     assert(
       Object.keys(config.mcpServers ?? {}).length === 1 &&
+        server?.command === "node" &&
         server?.cwd === "${PLUGIN_ROOT}" &&
         server.args?.length === 1 &&
         server.args[0] === "${PLUGIN_ROOT}/apps/mcp-server/dist/stdio.mjs",
@@ -91,12 +93,24 @@ async function installedPath(cache, version) {
   );
 }
 
-async function fingerprint(path) {
+export async function fingerprint(path) {
+  const baseReal = await realpath(path);
   const digest = createHash("sha256");
   for (const name of contentPaths) {
+    const filePath = join(path, name);
+    const stat = await lstat(filePath);
+    assert(
+      stat.isFile() && !stat.isSymbolicLink(),
+      `Unexpected non-regular file in plugin package: ${name}`,
+    );
+    const resolved = await realpath(filePath);
+    assert(
+      resolved.startsWith(baseReal + "/"),
+      `Package file escapes plugin root: ${name}`,
+    );
     digest.update(name);
     digest.update("\0");
-    digest.update(await readFile(join(path, name)));
+    digest.update(await readFile(resolved));
     digest.update("\0");
   }
   return digest.digest("hex");
@@ -176,7 +190,7 @@ async function selectSource(codex, codexHome) {
   return { source, cache, installed, listInstalled };
 }
 
-async function preserveEnvironment(path, ...packages) {
+export async function preserveEnvironment(path, ...packages) {
   const workspaceKey = "DAGGLER_LOCAL_WORKSPACE";
   const workspaces = new Set(
     packages
@@ -188,8 +202,9 @@ async function preserveEnvironment(path, ...packages) {
   const sharedWorkspace =
     workspaces.size === 1 ? workspaces.values().next().value : undefined;
   for (const [index, file] of configPaths.entries()) {
-    const config = packages[0].configs[index];
+    const config = structuredClone(packages[0].configs[index]);
     const server = config.mcpServers[plugin];
+    // Apply candidate defaults first so deployed/installed env entries take precedence.
     const old = packages.map(
       ({ configs }) => configs[index].mcpServers[plugin],
     );

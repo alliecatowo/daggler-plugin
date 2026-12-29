@@ -47,7 +47,10 @@ run = "pnpm -r check"
 [tasks.test]
 description = "Run workspace tests"
 depends = ["build"]
-run = ["pnpm -r test", "node --test scripts/publish-claude-review.test.mjs"]
+run = [
+  "pnpm -r test",
+  "node --test scripts/publish-claude-review.test.mjs scripts/design-draft-bridge.test.mjs scripts/refresh-local-plugin.test.mjs scripts/verify-remote-plugin.test.mjs",
+]
 
 [tasks.validate]
 description = "Validate workflow YAML from a local path or stdin"
