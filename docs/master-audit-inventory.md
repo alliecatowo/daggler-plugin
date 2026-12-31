@@ -8,35 +8,44 @@ Audited from synced `main` at commit `29fa8e2ab91ce7daac8eaa527deea49f529831a9` 
 
 ## Status Summary
 
-| Track                            | Scope                                                                                                                 | Items                     | Status                     | Commit(s)                       |
-| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------- | -------------------------- | ------------------------------- |
-| **CI / Review Harness**          | Sync `main`, PR #68 hardening, publisher security fixes & tests                                                       | `CI-01..06`               | Done (local)               | `5b4efc8`                       |
-| **Contracts & Workflow Engine**  | `packages/ci-contracts`, `packages/workflow`, POL010, AGENT001–003, Pwn Request, `edits.ts`, `simulation.ts`          | `WFL-01..24`              | Done (local)               | `b291f6c`, `8470e95`            |
-| **MCP Server & Local Security**  | `apps/mcp-server` auth, OAuth, events, publish, run-actions, GitHub, local, PR #110 live buffer, Claude mode          | `SRV-01..32`              | Done (local)               | `35e8818`                       |
-| **OpenAI / ChatGPT UI & CSS**    | `apps/chatgpt-ui` bugs, races, A11y, CSS consolidation, `@lezer/highlight` renderer, live buffer sync                 | `UI-01..14`, `CSS-01..10` | Done (local)               | `0d49ba4`, `8470e95`            |
-| **Claude Rich MCP UI Extension** | `apps/claude-ui` (pure `@modelcontextprotocol/ext-apps`, zero `@openai/*`), `.mcpb` bundle, Claude Code plugin, tests | `CLAUDE-01..08`           | Done (local)               | `479fcef`, `51e6e90`            |
-| **Scripts & Harness Hardening**  | `scripts/lib/design-harness.mjs`, security fixes across scripts, unit tests, `engines.node`                           | `SCR-01..07`              | Done (local)               | `a7dad39`                       |
-| **Static Re-Audit & Full CI**    | Zero `TODO`/`FIXME`/explicit `any`/`dangerouslySetInnerHTML`/`hljs`, zero OpenAI refs in Claude, full `mise run ci`   | `AUDIT-01..02`            | Done (local)               | `51e6e90` + final CI run (pass) |
-| **External / Live Host Gates**   | Issues `#1, #7, #8, #9, #10, #34, #36, #39–#45, #57, #61, #74, #101`                                                  | `HOST-01..10`             | Tracked (live host / hold) | —                               |
+| Track                            | Scope                                                                                                                                                               | Items                        | Status                     | Commit(s)                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- | -------------------------- | ------------------------------- |
+| **CI / Review Harness**          | Sync `main`, PR #68 hardening, publisher security fixes & tests                                                                                                     | `CI-01..06`                  | Done (local)               | `5b4efc8`                       |
+| **Contracts & Workflow Engine**  | `packages/ci-contracts`, `packages/workflow`, POL010, AGENT001–003, Pwn Request, `edits.ts`, `simulation.ts`                                                        | `WFL-01..24`                 | Done (local)               | `b291f6c`, `8470e95`            |
+| **MCP Server & Local Security**  | `apps/mcp-server` auth, OAuth, events, publish, run-actions, GitHub, local, PR #110 live buffer, Claude mode                                                        | `SRV-01..32`                 | Done (local)               | `35e8818`                       |
+| **OpenAI / ChatGPT UI & CSS**    | `apps/chatgpt-ui` bugs, races, A11y, CSS consolidation, `@lezer/highlight` renderer, live buffer sync                                                               | `UI-01..14`, `CSS-01..10`    | Done (local)               | `0d49ba4`, `8470e95`            |
+| **Claude Rich MCP UI Extension** | `apps/claude-ui` (pure `@modelcontextprotocol/ext-apps`, zero `@openai/*`), `.mcpb` bundle, Claude Code plugin, tests, Round 2 MCP protocol parity & full workspace | `CLAUDE-01..08`, `R2-CLAUDE` | Done (local)               | `479fcef`, `51e6e90`, `81944b4` |
+| **Scripts & Harness Hardening**  | `scripts/lib/design-harness.mjs`, security fixes across scripts, unit tests, `engines.node`, Round 2 hardening & graph evidence unit tests                          | `SCR-01..07`, `R2-SCR`       | Done (local)               | `a7dad39`, `c4bda19`, `d2e6a30` |
+| **Round 2 Cleanup & Hygiene**    | Removed dead `pairing` const, 10 dead CSS classes, dead `parseWorkflowDocument`, 15 unused intra-file exports; extracted `workflow-graph-evidence.test.ts`          | `R2-CLEAN`                   | Done (local)               | `c4bda19`, `d2e6a30`            |
+| **Published Launch & Site Docs** | Published-status `README.md`, `docs/hosting-evaluation.md` (`#101` HOLD), `docs/pricing-plan.md`, sibling site `/Users/allie/Develop/daggler` (`3e15cb6`)           | `SITE-01..04`                | Done (local, no push)      | docs commit + `3e15cb6`         |
+| **Static Re-Audit & Full CI**    | Zero `TODO`/`FIXME`/explicit `any`/`dangerouslySetInnerHTML`/`hljs`, zero OpenAI refs in Claude, zero dead CSS/unused exports, full `mise run ci`                   | `AUDIT-01..03`               | Done (local)               | `d2e6a30` + final CI run (pass) |
+| **External / Live Host Gates**   | Issues `#1, #7, #8, #9, #10, #34, #36, #39–#45, #57, #61, #74, #101`                                                                                                | `HOST-01..10`                | Tracked (live host / hold) | —                               |
 
 ---
 
 ## Latest Verification Snapshot
 
-Command: `mise run format:check && mise run ci` — **exit code 0 (41.99s)** on branch `codex/deep-audit-and-claude-extension` at `51e6e90`.
+Command: `mise run format:check && mise run ci` — **exit code 0 (48.36s)** on branch `codex/deep-audit-and-claude-extension` at `d2e6a30` (with updated `README.md`, `docs/hosting-evaluation.md`, and `docs/pricing-plan.md` verified clean by Prettier).
 
 - `mise run format:check`: **PASS**
-- `mise run build`: **PASS** (`packages/workflow`, `apps/chatgpt-ui` `1,934.12 kB`, `apps/claude-ui` `1,378.60 kB`, `apps/mcp-server`)
+- `mise run build`: **PASS** (`packages/workflow`, `apps/chatgpt-ui` `1,934.12 kB`, `apps/claude-ui` `1,422.37 kB` / gzip `423.12 kB`, `apps/mcp-server`)
 - `mise run typecheck`: **PASS** (0 errors across all 4 packages)
-- `mise run test`: **PASS — 184/184 tests**
+- `mise run test`: **PASS — 186/186 tests**
   - `@daggler/workflow`: **85/85**
   - `@daggler/mcp-server`: **78/78**
+  - `@daggler/chatgpt-ui`: **2/2** (`test/workflow-graph-evidence.test.ts`, extracted from `scripts/verify-graph-authoring.mjs`)
   - `scripts/*.test.mjs`: **21/21** (`publish-claude-review`, `design-draft-bridge`, `refresh-local-plugin`, `verify-remote-plugin`)
 - `mise run plugin:smoke`: **PASS** (packaged OpenAI stdio plugin + `dist/daggler.zip`)
 - `mise run claude:smoke`: **PASS** (manifest v0.3, `dist/daggler-claude.mcpb`, stdio MCP Apps server, `ui://daggler/claude/workflow.html`, `text/html;profile=mcp-app`, `validate_workflow`, `sync_open_workflow`, zero OpenAI/ChatGPT references)
-- `mise run browser:smoke`: **PASS** (`smoke-reviewer.mjs` + full `smoke-widget.mjs` against simulated host in Chromium)
-- `mise run claude:browser-smoke`: **PASS** (`smoke-claude-widget.mjs` against pure standard MCP Apps simulated host in Chromium, zero `window.openai`, Graph, Blocks, YAML, Fields, Simulate, Diff, Ask Claude, dark/light theme switching, zero console/page errors)
+- `mise run browser:smoke`: **PASS** (`smoke-reviewer.mjs` with pageerror/console checks & independent cleanup + full `smoke-widget.mjs` against simulated host in Chromium)
+- `mise run claude:browser-smoke`: **PASS** (`smoke-claude-widget.mjs` end-to-end against pure standard MCP Apps simulated host in Chromium: authoring, outline, live `actionlint`, typed fields w/ secret guard, local save & `act` runner, draft review, run approval, Back history, Ask Claude, dark/light themes, zero `window.openai`, zero console/page errors)
 - `mise run design:smoke`: **PASS** (all 8 scripts migrated onto `scripts/lib/design-harness.mjs`: `smoke-design`, `verify-graph-authoring`, `verify-workflow-fields`, `verify-component-library`, `verify-linked-draft`, `verify-repository-workspace`, `verify-file-actionlint`, `verify-run-monitor`)
+
+Sibling site verification (`/Users/allie/Develop/daggler`, branch `codex/published-site-claude-pricing`, commit `3e15cb6`):
+
+- Fast-forwarded `main` (`937df8c` → `027f620`) and updated `docs/public/plugin/index.html`, `docs/public/plugin/site.css`, `docs/.vitepress/config.ts`, and `docs/.vitepress/theme/DagHome.vue` (legal pages `privacy.html`, `terms.html`, `support.html` untouched).
+- VitePress build (`pnpm install --frozen-lockfile && pnpm build` in `docs/`): **PASS (2.03s)**.
+- Headless Chromium check serving `docs/.vitepress/dist`: **PASS** at `1280×900` and `390×844` (0 errors, 0 horizontal overflow, 0 local 404s, published copy verified, 3 install cards + 4 pricing cards rendered, walkthrough tabs working, home page links verified).
 
 Static cleanliness scan:
 
@@ -45,9 +54,11 @@ Static cleanliness scan:
 - `dangerouslySetInnerHTML`: **0**
 - `highlight.js` / `hljs` remnants: **0**
 - `@openai/*`, `window.openai`, `openai/*` (excluding `@daggler/workflow`'s `AGENT001–003` rule reference to `openai/codex-action`), `ChatGPT` in Claude surfaces: **0**
+- Dead CSS classes in `apps/chatgpt-ui/src/{styles,investigation,workflow-checks}.css` (excluding runtime React Flow, Lezer, and CodeMirror classes): **0**
+- Unused exports among previously flagged 17 symbols: **0** (`ClaudeAppView` remains exported and imported by `use-claude-app.ts`; `parseWorkflowDocument` removed; 15 intra-file exports made private)
 - Runtime circular imports: **0** (remaining 3 static cycles are type-only `import type` references)
 
-> **Evidence boundary:** All checks above ran locally against fixtures and simulated Chromium hosts. No live `ChatGPT Work`, `Codex Desktop`, `Dot`, `Claude Desktop`, or `Claude Code` host session was exercised, and no GitHub writes or deployments were made.
+> **Evidence boundary:** All checks above ran locally against fixtures and simulated Chromium hosts. No live `ChatGPT Work`, `Codex Desktop`, `Dot`, `Claude Desktop`, or `Claude Code` host session was exercised, and no `git push`, PR/issue edits, deployments, or live GitHub Actions writes were performed in either repository.
 
 ---
 
@@ -111,6 +122,18 @@ Static cleanliness scan:
 - [x] `SCR-05` Updated root `package.json` `engines.node` to `>=24.2 <25`; hardened `scripts/validate-workflow.mjs` UTF-8 byte-length limit (updated `packages/workflow/test/validate-cli.test.ts`).
 - [x] `SCR-06` Migrated `verify-component-library.mjs`, `verify-file-actionlint.mjs`, `verify-graph-authoring.mjs`, `verify-linked-draft.mjs`, `verify-repository-workspace.mjs`, `verify-run-monitor.mjs`, `verify-workflow-fields.mjs`, and `smoke-design.mjs` onto `scripts/lib/design-harness.mjs`.
 - [x] `SCR-07` Added `scripts/design-draft-bridge.test.mjs`, `scripts/refresh-local-plugin.test.mjs`, and `scripts/verify-remote-plugin.test.mjs`, wired into `mise.toml` `tasks.test` (**21/21 passing**).
+
+---
+
+## Round 2 · Claude Parity, Cleanup, Hardening & Published Launch (`81944b4`, `c4bda19`, `d2e6a30`, `3e15cb6`)
+
+- [x] `R2-CLAUDE` (`81944b4`) Fixed MCP tool protocol parity in `apps/claude-ui` (`_meta.source`/`_meta.workflowDocument`, `approvalToken`, `get_workflow_draft`, `sync_open_workflow` replacement handling) and shipped full authoring, YAML outline, live `actionlint`, local checkout/runner, and GitHub views. Reordered `scripts/smoke-claude-widget.mjs` to verify `Save file` before job removal and select `container.credentials`.
+- [x] `R2-CLEAN` (`c4bda19`) Removed unused `const pairing` in `apps/mcp-server/src/local/tools.ts`, removed 10 dead CSS classes across `apps/chatgpt-ui/src/{styles,investigation,workflow-checks}.css` (preserving React Flow, Lezer, and CodeMirror classes), removed dead `parseWorkflowDocument` (+ unused `LineCounter` import) in `packages/workflow/src/yaml-parse.ts`, and removed `export` from 15 intra-file declarations (kept `ClaudeAppView` exported).
+- [x] `R2-SCR` (`c4bda19`, `d2e6a30`) Hardened `scripts/verify-github-account.mjs` (ephemeral port, `timingSafeEqual` state, URL/owner/repo validation, `SIGINT`/`SIGTERM`, `closeAllConnections()`), `scripts/smoke-reviewer.mjs` (`pageerror`/console error checks, independent cleanup), and `apps/mcp-server/scripts/install-hosted-actionlint.mjs` (HTTPS final URL check, `--no-same-owner`, `lstat().isFile()`, `chmod 0o755`). Extracted `apps/chatgpt-ui/test/workflow-graph-evidence.test.ts` (wired into `mise run test`) and kept `file` fixture import in `scripts/verify-graph-authoring.mjs`.
+- [x] `SITE-01` Updated `README.md` for published ChatGPT Plugin Directory status, native Claude MCP Apps setup, pricing preview link, and links to `docs/claude-extension.md`, `docs/hosting-evaluation.md`, and `docs/pricing-plan.md`.
+- [x] `SITE-02` Added `docs/hosting-evaluation.md` documenting Render vs. Cloudflare Workers trade-offs (Issue `#101` remains **HOLD**).
+- [x] `SITE-03` Added `docs/pricing-plan.md` capturing the planned 4-tier "Coming Soon" hosted pricing model aligned with PolyForm Small Business 1.0.0.
+- [x] `SITE-04` Updated sibling site repo `/Users/allie/Develop/daggler` at commit `3e15cb6` on `codex/published-site-claude-pricing` (VitePress nav/CTA links, published plugin page, Claude & Codex install cards, Coming Soon pricing cards; legal pages untouched; built and verified in headless Chromium at 1280×900 and 390×844).
 
 ---
 

@@ -6,14 +6,14 @@
 </p>
 
 <p align="center">
-  <strong>GitHub Actions workflow inspection and live run debugging inside ChatGPT and Codex.</strong>
+  <strong>GitHub Actions workflow inspection and live run debugging inside ChatGPT, Codex, and Claude.</strong>
 </p>
 
 <p align="center">
   <img src="docs/design/components/captures/wide-dark-execution.png" alt="Daggler execution graph showing Run 89 Attempt 2 with step statuses and failed Typecheck step" width="820">
 </p>
 
-Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. It uses the official OpenAI Apps SDK UI components and MCP Extensions with the standard MCP Apps bridge.
+Daggler brings GitHub Actions workflow inspection into ChatGPT, Codex, and Claude. It shows real GitHub Actions run attempts and failed-job logs, opens workflow YAML at the run’s commit, and edits private or local workflow drafts with a source diff. The ChatGPT/Codex app uses the official OpenAI Apps SDK UI components and MCP Extensions; the Claude extension uses strictly `@modelcontextprotocol/ext-apps` and `@modelcontextprotocol/sdk` with zero OpenAI SDK dependencies.
 
 ## Visual tour
 
@@ -24,9 +24,30 @@ Daggler brings GitHub Actions workflow inspection into ChatGPT and Codex. It sho
 
 ## Use Daggler today
 
-**Daggler 0.1.5 is in marketplace review.** We’re targeting December 25, 2026 for a public listing, subject to approval. You can install the local Codex plugin now. Eligible ChatGPT workspaces can also try the hosted server.
+**Daggler is now published in the ChatGPT Plugin Directory.** Install directly in ChatGPT, pack the native Claude MCP Apps extension, or run the local Codex plugin without GitHub access.
 
-[Watch the 90-second demo](https://alliecatowo.github.io/daggler/plugin/#demo) or [try the interactive example](https://alliecatowo.github.io/daggler/plugin/#walkthrough) without connecting GitHub.
+[Watch the 90-second demo](https://alliecatowo.github.io/daggler/plugin/#demo) · [Try the interactive example](https://alliecatowo.github.io/daggler/plugin/#walkthrough) · [Hosted pricing (coming soon)](https://alliecatowo.github.io/daggler/plugin/#pricing)
+
+### Install from the ChatGPT Plugin Directory
+
+1. Open **Plugins** in the [ChatGPT sidebar](https://chatgpt.com/plugins), search for **Daggler**, and select it.
+2. Review the included apps and select **Install plugin** if shown.
+3. If prompted, select **Connect**, sign in with the GitHub account that has access to your repository, and review the requested permissions before authorizing.
+4. In a chat, mention **@Daggler**, paste a GitHub Actions run link, and ask “Which step failed in this attempt?”
+
+Availability depends on your plan, region, and workspace settings. See [OpenAI’s plugin guide](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) for setup details.
+
+### Use Daggler in Claude
+
+Daggler ships a native **Claude MCP Apps extension** (`apps/claude-ui`) built strictly on `@modelcontextprotocol/ext-apps` and `@modelcontextprotocol/sdk` with zero OpenAI SDK dependencies. See [docs/claude-extension.md](docs/claude-extension.md) for full details.
+
+```sh
+mise run claude:pack          # Build dist/daggler-claude.mcpb for Claude Desktop
+mise run claude:smoke         # Validate .mcpb manifest, stdio server, and zero OpenAI refs
+mise run claude:browser-smoke # Exercise the UI in Chromium against a simulated MCP Apps host
+```
+
+Open `dist/daggler-claude.mcpb` in Claude Desktop, or load the repository root in Claude Code via `.claude-plugin/plugin.json`.
 
 ### Install locally in Codex
 
@@ -60,34 +81,15 @@ This route is for Business admins and owners, plus Enterprise or Edu admins, own
 3. Select **Create as a plugin**, review the tools, and install it. In a new chat, type `@`, select Daggler, and ask “Open Daggler.”
 4. For live runs, choose **Browse GitHub** and follow **Continue to GitHub** with your own account. Review permissions before authorizing. You need access to a repository covered by the Daggler GitHub App installation.
 
-The hosted server passed public workspace, static validation, OAuth discovery, and sign-in challenge checks. We haven’t verified a personal GitHub sign-in through this custom connection. See [OpenAI’s connection guide](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+The hosted server passed public workspace, static validation, OAuth discovery, and sign-in challenge checks. See [OpenAI’s connection guide](https://developers.openai.com/plugins/deploy/connect-chatgpt).
 
-### After marketplace approval
+## Hosted pricing (coming soon)
 
-Once Daggler appears in your [ChatGPT plugin directory](https://chatgpt.com/plugins), follow these steps.
-
-1. Open **Plugins** in the ChatGPT sidebar, search for **Daggler**, and select it.
-2. Review the included apps and select **Install plugin** if shown.
-3. If prompted, select **Connect**, sign in with the GitHub account that has access to your repository, and review the requested permissions before authorizing.
-4. In a chat, mention **@Daggler**, paste a GitHub Actions run link, and ask “Which step failed in this attempt?”
-
-Availability depends on your plan, region, and workspace settings. See [OpenAI’s plugin guide](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) for setup details.
-
-## Use Daggler in Claude
-
-Daggler also ships a native **Claude MCP Apps extension** (`apps/claude-ui`) built strictly on `@modelcontextprotocol/ext-apps` and `@modelcontextprotocol/sdk` with zero OpenAI SDK dependencies. See [docs/claude-extension.md](docs/claude-extension.md) for full details.
-
-```sh
-mise run claude:pack          # Build dist/daggler-claude.mcpb for Claude Desktop
-mise run claude:smoke         # Validate .mcpb manifest, stdio server, and zero OpenAI refs
-mise run claude:browser-smoke # Exercise the UI in Chromium against a simulated MCP Apps host
-```
-
-Open `dist/daggler-claude.mcpb` in Claude Desktop, or load the repository root in Claude Code via `.claude-plugin/plugin.json`.
+Billing is not live yet. Planned hosted tiers share one account across ChatGPT, Codex, Claude Desktop, and Claude Code, while local tooling remains free for qualifying users under the [PolyForm Small Business License 1.0.0](LICENSE). See [docs/pricing-plan.md](docs/pricing-plan.md) and the [public pricing preview](https://alliecatowo.github.io/daggler/plugin/#pricing).
 
 ## Start developing
 
-[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [Platform capability inventory](docs/platform-capabilities.md) · [Dot and CI watches](docs/dot-ci.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
+[Canonical build spec](https://chatgpt.com/space/page_a08cfe443c288191b93e94d41ded47eb) · [Deployment and verification](docs/deployment.md) · [Claude extension](docs/claude-extension.md) · [Hosting evaluation](docs/hosting-evaluation.md) · [Pricing plan](docs/pricing-plan.md) · [Platform capability inventory](docs/platform-capabilities.md) · [Dot and CI watches](docs/dot-ci.md) · [OpenAI plugin build guide](https://developers.openai.com/plugins/build/plugins)
 
 From the [bootstrapped checkout](#install-locally-in-codex), start the development servers.
 
