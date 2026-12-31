@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { file } from "../docs/design/live/workflow-fixture.js";
 import { runDesignSession } from "./lib/design-harness.mjs";
 
 const edge = (app, from, to) =>
