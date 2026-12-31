@@ -2,12 +2,12 @@ import { yamlLanguage } from "@codemirror/lang-yaml";
 import { classHighlighter, highlightTree } from "@lezer/highlight";
 import type { ReactNode } from "react";
 
-export type HighlightSegment = {
+type HighlightSegment = {
   text: string;
   className?: string;
 };
 
-export function tokenizeYaml(source: string): HighlightSegment[] {
+function tokenizeYaml(source: string): HighlightSegment[] {
   if (!source) return [];
   const tree = yamlLanguage.parser.parse(source);
   const segments: HighlightSegment[] = [];

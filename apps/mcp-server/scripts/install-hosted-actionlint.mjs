@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,6 +36,8 @@ if (process.env.RENDER === "true") {
     `https://github.com/rhysd/actionlint/releases/download/v${version}/${archiveName}`,
     { signal: AbortSignal.timeout(60_000) },
   );
+  if (new URL(response.url).protocol !== "https:")
+    throw new Error("The hosted actionlint download redirected off HTTPS.");
   if (!response.ok)
     throw new Error(`Could not download actionlint (HTTP ${response.status}).`);
   const bytes = Buffer.from(await response.arrayBuffer());
@@ -41,9 +51,16 @@ if (process.env.RENDER === "true") {
     const archive = join(temporary, archiveName);
     const binary = join(temporary, "actionlint");
     await writeFile(archive, bytes);
-    execFileSync("tar", ["-xzf", archive, "-C", temporary, "actionlint"], {
-      timeout: 5_000,
-    });
+    execFileSync(
+      "tar",
+      ["-xzf", archive, "--no-same-owner", "-C", temporary, "actionlint"],
+      {
+        timeout: 5_000,
+      },
+    );
+    const binaryStats = await lstat(binary);
+    if (!binaryStats.isFile())
+      throw new Error("The extracted actionlint entry is not a regular file.");
     const reported = execFileSync(binary, ["-version"], {
       encoding: "utf8",
       timeout: 5_000,
@@ -52,8 +69,10 @@ if (process.env.RENDER === "true") {
       throw new Error(
         "The hosted actionlint binary reported an unexpected version.",
       );
+    const destination = new URL("../dist/actionlint-bin", import.meta.url);
     await mkdir(new URL("../dist/", import.meta.url), { recursive: true });
-    await copyFile(binary, new URL("../dist/actionlint-bin", import.meta.url));
+    await copyFile(binary, destination);
+    await chmod(destination, 0o755);
     console.log(`Verified hosted actionlint ${version} (${platform.name}).`);
   } finally {
     await rm(temporary, { recursive: true, force: true });

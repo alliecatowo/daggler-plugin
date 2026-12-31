@@ -1,65 +1,65 @@
 import assert from "node:assert/strict";
+import { timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import { createServer } from "node:http";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { auth } from "@modelcontextprotocol/sdk/client/auth.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 const [endpoint, repository, run] = process.argv.slice(2);
-const [owner, repo] = repository?.split("/") ?? [];
+const repoParts = repository?.split("/") ?? [];
+const [owner, repo] = repoParts;
+const segmentPattern = /^[A-Za-z0-9._-]+$/;
+const validSegment = (value) =>
+  Boolean(value) &&
+  value !== "." &&
+  value !== ".." &&
+  segmentPattern.test(value);
 const runId = Number(run);
-if (!endpoint || !owner || !repo || !Number.isSafeInteger(runId) || runId < 1) {
+let serverUrl;
+try {
+  serverUrl = endpoint ? new URL(endpoint) : undefined;
+} catch {
+  serverUrl = undefined;
+}
+if (
+  !serverUrl ||
+  serverUrl.protocol !== "https:" ||
+  repoParts.length !== 2 ||
+  !validSegment(owner) ||
+  !validSegment(repo) ||
+  !Number.isSafeInteger(runId) ||
+  runId < 1
+) {
   console.error(
-    "Usage: node scripts/verify-github-account.mjs <mcp-url> <owner/repo> <failed-run-id>",
+    "Usage: node scripts/verify-github-account.mjs <https-mcp-url> <owner/repo> <failed-run-id>",
   );
   process.exit(2);
 }
 
-const serverUrl = new URL(endpoint);
-assert.equal(serverUrl.protocol, "https:");
-const local = "http://127.0.0.1:8789";
-const redirectUrl = `${local}/callback`;
 const state = crypto.randomUUID();
+const stateBytes = Buffer.from(state, "utf8");
+const stateMatches = (candidate) => {
+  if (typeof candidate !== "string") return false;
+  const candidateBytes = Buffer.from(candidate, "utf8");
+  return (
+    candidateBytes.length === stateBytes.length &&
+    timingSafeEqual(candidateBytes, stateBytes)
+  );
+};
+let expectedHost;
+let local;
+let redirectUrl;
 let clientInformation;
 let tokens;
 let verifier;
 let authorization;
-
-const provider = {
-  redirectUrl,
-  clientMetadata: {
-    redirect_uris: [redirectUrl],
-    token_endpoint_auth_method: "none",
-  },
-  state: () => state,
-  clientInformation: () => clientInformation,
-  saveClientInformation(info) {
-    clientInformation = info;
-  },
-  tokens: () => tokens,
-  saveTokens(value) {
-    tokens = value;
-  },
-  codeVerifier: () => verifier,
-  saveCodeVerifier(value) {
-    verifier = value;
-  },
-  redirectToAuthorization(url) {
-    authorization = url;
-  },
-};
-const discovery = {
-  serverUrl,
-  resourceMetadataUrl: new URL(
-    "/.well-known/oauth-protected-resource/mcp",
-    serverUrl,
-  ),
-  scope: "ci:read",
-};
+let timeout;
 
 const server = createServer(async (request, response) => {
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Referrer-Policy", "no-referrer");
-  if (request.headers.host !== "127.0.0.1:8789" || request.method !== "GET") {
+  if (request.headers.host !== expectedHost || request.method !== "GET") {
     response.writeHead(403).end();
     return;
   }
@@ -71,7 +71,7 @@ const server = createServer(async (request, response) => {
   const code = url.searchParams.get("code");
   if (
     url.pathname !== "/callback" ||
-    url.searchParams.get("state") !== state ||
+    !stateMatches(url.searchParams.get("state")) ||
     url.searchParams.get("iss") !== `${serverUrl.origin}/` ||
     !code
   ) {
@@ -110,10 +110,63 @@ const server = createServer(async (request, response) => {
     process.exitCode = 1;
   } finally {
     tokens = undefined;
-    clearTimeout(timeout);
-    server.close();
+    shutdown();
   }
 });
+
+const shutdown = (exitCode) => {
+  if (exitCode !== undefined && process.exitCode === undefined) {
+    process.exitCode = exitCode;
+  }
+  clearTimeout(timeout);
+  process.removeListener("SIGINT", onSignal);
+  process.removeListener("SIGTERM", onSignal);
+  server.closeAllConnections?.();
+  server.close();
+};
+const onSignal = () => {
+  tokens = undefined;
+  console.error("Verification cancelled before completion.");
+  shutdown(1);
+};
+
+server.listen(0, "127.0.0.1");
+await once(server, "listening");
+expectedHost = `127.0.0.1:${server.address().port}`;
+local = `http://${expectedHost}`;
+redirectUrl = `${local}/callback`;
+
+const provider = {
+  redirectUrl,
+  clientMetadata: {
+    redirect_uris: [redirectUrl],
+    token_endpoint_auth_method: "none",
+  },
+  state: () => state,
+  clientInformation: () => clientInformation,
+  saveClientInformation(info) {
+    clientInformation = info;
+  },
+  tokens: () => tokens,
+  saveTokens(value) {
+    tokens = value;
+  },
+  codeVerifier: () => verifier,
+  saveCodeVerifier(value) {
+    verifier = value;
+  },
+  redirectToAuthorization(url) {
+    authorization = url;
+  },
+};
+const discovery = {
+  serverUrl,
+  resourceMetadataUrl: new URL(
+    "/.well-known/oauth-protected-resource/mcp",
+    serverUrl,
+  ),
+  scope: "ci:read",
+};
 
 async function verify() {
   const client = new Client({
@@ -212,8 +265,18 @@ async function verify() {
   }
 }
 
-assert.equal(await auth(provider, discovery), "REDIRECT");
-server.listen(8789, "127.0.0.1", () =>
-  console.log(`Open ${local} to link GitHub and verify the hosted plugin.`),
-);
-const timeout = setTimeout(() => server.close(), 10 * 60_000);
+process.on("SIGINT", onSignal);
+process.on("SIGTERM", onSignal);
+try {
+  assert.equal(await auth(provider, discovery), "REDIRECT");
+  console.log(`Open ${local} to link GitHub and verify the hosted plugin.`);
+  timeout = setTimeout(() => {
+    tokens = undefined;
+    console.error("Timed out waiting for the OAuth callback.");
+    shutdown(1);
+  }, 10 * 60_000);
+} catch (error) {
+  tokens = undefined;
+  shutdown(1);
+  throw error;
+}

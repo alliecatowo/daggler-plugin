@@ -91,15 +91,6 @@ type Run = {
   controller: AbortController;
 };
 
-const pairing = {
-  _meta: {
-    ui: {
-      resourceUri: "ui://daggler/workflow.html",
-      visibility: ["app"] as ["app"],
-    },
-  },
-};
-
 function failure(error: unknown): CallToolResult {
   return {
     isError: true,

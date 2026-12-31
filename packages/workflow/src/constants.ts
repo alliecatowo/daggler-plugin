@@ -3,11 +3,7 @@ import type { WorkflowDiagnostic } from "./schema.ts";
 export const MAX_WORKFLOW_SOURCE_LENGTH = 256 * 1024;
 export const MAX_STEP_INDEX = 9999;
 
-export const UNSAFE_IDENTIFIERS = new Set([
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
+const UNSAFE_IDENTIFIERS = new Set(["__proto__", "constructor", "prototype"]);
 
 export function isSafeIdentifier(value: string): boolean {
   return !UNSAFE_IDENTIFIERS.has(value);

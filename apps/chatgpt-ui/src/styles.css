@@ -76,8 +76,7 @@ body {
   font-size: 12px;
 }
 
-.workflow-icon,
-.job-tile-icon {
+.workflow-icon {
   display: grid;
   flex: 0 0 auto;
   place-items: center;
@@ -388,20 +387,6 @@ body {
   outline: 1px solid var(--color-text);
 }
 
-.job-tile-icon {
-  width: 31px;
-  height: 31px;
-  border-radius: 7px;
-}
-
-.job-tile-icon svg {
-  width: 16px;
-  height: 16px;
-}
-.job-tile-copy {
-  min-width: 0;
-}
-
 .job-tile strong,
 .job-tile span {
   display: block;
@@ -432,11 +417,6 @@ body {
   width: 12px;
   height: 12px;
   pointer-events: auto;
-}
-
-.job-tile-add {
-  flex: none;
-  margin-inline-start: auto;
 }
 
 .inspector {
@@ -653,10 +633,6 @@ body {
 .diagnostic-tray-summary [data-severity="info"] {
   color: light-dark(#1e40af, #93c5fd);
 }
-.diagnostic-tray-summary .lint-engine-status {
-  margin-inline-start: auto;
-  margin-block-start: 0;
-}
 .diagnostic-tray-body {
   max-height: min(34vh, 18rem);
   overflow: auto;
@@ -784,14 +760,6 @@ body {
   gap: 0.25rem;
 }
 
-.ci-failed-steps {
-  display: grid;
-  gap: 0.25rem;
-  padding-inline-start: 0.75rem;
-  border-inline-start: 1px solid var(--color-border-subtle);
-  font-size: 0.8125rem;
-}
-
 .ci-row-name {
   display: grid;
   gap: 0.2rem;
@@ -828,26 +796,6 @@ body {
 }
 [data-theme="dark"] .ci-status[data-status="success"] {
   color: var(--green-400, #78dbad);
-}
-
-.ci-log {
-  overflow: auto;
-  padding: 0.9rem;
-  max-height: 20rem;
-  margin: 0;
-  border: 1px solid var(--color-border);
-  border-radius: 0.65rem;
-  font-size: 0.75rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.ci-log small {
-  opacity: 0.55;
-  display: inline-block;
-  padding-inline-end: 0.75rem;
-  min-width: 3rem;
-  text-align: right;
 }
 
 .edit-form,
@@ -981,22 +929,6 @@ body {
   min-width: 0;
 }
 
-.inline-card-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: calc(var(--spacing) * 9);
-  height: calc(var(--spacing) * 9);
-  color: var(--color-text-secondary);
-  background: var(--color-surface-secondary);
-  border-radius: var(--radius-lg);
-}
-
-.inline-card-icon svg {
-  width: calc(var(--spacing) * 5);
-  height: calc(var(--spacing) * 5);
-}
-
 .inline-card-identity {
   flex: 1;
   min-width: 0;
@@ -1043,11 +975,6 @@ body {
   color: var(--color-text-danger);
 }
 
-.diagnostic-content {
-  flex: 1;
-  min-width: 0;
-}
-
 .diagnostic-heading {
   display: flex;
   flex-wrap: wrap;
@@ -1072,32 +999,6 @@ body {
 
 .inline-card-feedback {
   flex-basis: 100%;
-}
-
-.inline-log-evidence svg {
-  transition: rotate 120ms ease-out;
-}
-
-.inline-log-evidence [aria-expanded="true"] svg {
-  rotate: 180deg;
-}
-
-.inline-log-evidence pre {
-  margin: calc(var(--spacing) * 1) 0 0;
-  padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
-  border-inline-start: 2px solid var(--color-border-default);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-secondary);
-  font-size: var(--font-text-xs-size);
-  line-height: var(--font-text-xs-line-height);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.inline-log-evidence small {
-  display: block;
-  color: var(--color-text-secondary);
-  font-family: var(--font-sans);
 }
 
 .viewer[data-fullscreen="true"] .header-actions {
@@ -1130,12 +1031,6 @@ body {
   padding: calc(var(--spacing) * 2);
   background: var(--color-surface-secondary);
   color: var(--color-text);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .inline-log-evidence svg {
-    transition: none;
-  }
 }
 
 .yaml-editor {
@@ -1381,18 +1276,11 @@ body {
   border-color: var(--accent-ink);
   outline-color: var(--accent-ink);
 }
-.job-tile-icon {
-  background: var(--accent-wash);
-  color: var(--accent-ink);
-  border: 0;
-  border-radius: 10px;
-}
 .ci-view {
   background: var(--canvas);
   padding: clamp(14px, 3vw, 32px);
 }
 .ci-rows,
-.ci-log,
 .approval-details {
   background: var(--color-surface);
   border-radius: 16px;

@@ -28,7 +28,7 @@ import { WorkflowDraftStore, type DraftDocument } from "./store.ts";
 
 export { WorkflowDraftStore } from "./store.ts";
 
-export interface DraftToolsOptions {
+interface DraftToolsOptions {
   authorize(
     authInfo: AuthInfo | undefined,
   ): Promise<string | number | undefined>;

@@ -5,7 +5,7 @@ import {
   type ReactNode,
 } from "react";
 
-export type ButtonVariant =
+type ButtonVariant =
   "primary" | "outline" | "ghost" | "soft" | "danger" | "tab";
 
 export function Button({

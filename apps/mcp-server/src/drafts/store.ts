@@ -85,8 +85,8 @@ function fingerprint({ expectedRevision, commands }: DraftEdit) {
   return createHash("sha256").update(body).digest("hex");
 }
 
-export const MAX_DRAFTS_PER_OWNER = 200;
-export const MAX_REVISIONS_PER_DRAFT = 200;
+const MAX_DRAFTS_PER_OWNER = 200;
+const MAX_REVISIONS_PER_DRAFT = 200;
 
 export class WorkflowDraftStore {
   private readonly db: DatabaseSync;

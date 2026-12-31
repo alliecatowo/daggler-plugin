@@ -43,7 +43,7 @@ import {
   type RepositoryWorkflowOrigin,
 } from "@daggler/ci-contracts";
 
-export interface GitHubToolsOptions {
+interface GitHubToolsOptions {
   authorize(authInfo: AuthInfo | undefined): Promise<string | undefined>;
   resourceMetadataUrl: string;
   workflowResourceUri: string;

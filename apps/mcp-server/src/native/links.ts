@@ -45,7 +45,7 @@ export const referenceSchema = z.object({
   iosUrl: z.url().optional(),
 });
 
-export type GitHubReference = z.infer<typeof referenceSchema>;
+type GitHubReference = z.infer<typeof referenceSchema>;
 
 function appPath(target: ReferenceTarget): string {
   const base = `/repositories/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;

@@ -3,35 +3,11 @@ import {
   isMap,
   isScalar,
   isSeq,
-  LineCounter,
   parseDocument,
   visit,
   type Document,
 } from "yaml";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "./constants.ts";
-
-export function parseWorkflowDocument(
-  source: string,
-  options: {
-    keepSourceTokens?: boolean;
-    lineCounter?: LineCounter;
-    strict?: boolean;
-    version?: "1.2";
-  } = {},
-): Document | null {
-  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return null;
-  try {
-    return parseDocument(source, {
-      prettyErrors: false,
-      schema: "core",
-      ...options,
-    });
-  } catch (error) {
-    if (error instanceof ReferenceError || error instanceof RangeError)
-      return null;
-    throw error;
-  }
-}
 
 /**
  * Detect YAML constructs that diverge between JS YAML 1.2 core parsing and

@@ -12,7 +12,7 @@ export const githubId = z
   .int()
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
-export const githubHttpsUrl = z.url({
+const githubHttpsUrl = z.url({
   protocol: /^https$/,
   hostname: /^github\.com$/,
 });

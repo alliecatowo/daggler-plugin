@@ -137,7 +137,7 @@ export function LintStatus({
   );
 }
 
-export function ValidationSummary({
+function ValidationSummary({
   document,
   actionlintChecked,
 }: {

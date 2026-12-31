@@ -55,7 +55,7 @@ import {
   type YamlTextSelection,
 } from "./workflow-source-anchor";
 
-export type YamlRepair = NonNullable<ReturnType<typeof previewWorkflowRepair>>;
+type YamlRepair = NonNullable<ReturnType<typeof previewWorkflowRepair>>;
 export type YamlEditorActions = {
   applyRepair: (repair: YamlRepair) => boolean;
 };

@@ -1,4 +1,4 @@
-export const BEARER_TOKEN_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
+const BEARER_TOKEN_PATTERN = /^Bearer ([A-Za-z0-9_-]{43})$/i;
 
 export function extractBearerToken(
   authorization: string | undefined,
