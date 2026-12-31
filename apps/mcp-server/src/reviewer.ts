@@ -1,23 +1,48 @@
 import { WorkflowDraftStore } from "./drafts/store.ts";
 
-// Each verified OAuth connection gets its own SQLite database, discarded on expiry or restart.
+const MAX_REVIEWER_SESSIONS = 64;
+
+// Each verified OAuth connection gets its own SQLite database, discarded on expiry, revocation, or restart.
 export class ReviewerSessions {
   private sessions = new Map<
     string,
     { store: WorkflowDraftStore; timer: NodeJS.Timeout }
   >();
+  private closed = false;
+
   get(id: string) {
+    if (this.closed) {
+      throw new Error("Reviewer sessions are closed.");
+    }
     const current = this.sessions.get(id);
-    if (current) return current.store;
+    if (current) {
+      // Refresh LRU ordering.
+      this.sessions.delete(id);
+      this.sessions.set(id, current);
+      return current.store;
+    }
+    if (this.sessions.size >= MAX_REVIEWER_SESSIONS) {
+      const oldest = this.sessions.keys().next().value;
+      if (oldest) this.delete(oldest);
+    }
     const store = new WorkflowDraftStore(":memory:");
     const timer = setTimeout(() => {
-      store.close();
-      this.sessions.delete(id);
+      this.delete(id);
     }, 3600000).unref();
     this.sessions.set(id, { store, timer });
     return store;
   }
+
+  delete(id: string) {
+    const current = this.sessions.get(id);
+    if (!current) return;
+    clearTimeout(current.timer);
+    current.store.close();
+    this.sessions.delete(id);
+  }
+
   close() {
+    this.closed = true;
     for (const { store, timer } of this.sessions.values()) {
       clearTimeout(timer);
       store.close();
@@ -72,15 +97,26 @@ const job = {
 
 // This is a closed response table. No request is delegated to the network.
 export const reviewerFetch: typeof fetch = async (input, init) => {
-  const url = new URL(String(input));
-  if (url.href === logUrl && (init?.method ?? "GET") === "GET")
+  const rawUrl = input instanceof Request ? input.url : String(input);
+  const method = (
+    init?.method ?? (input instanceof Request ? input.method : "GET")
+  ).toUpperCase();
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  if (url.href === logUrl && method === "GET")
     return new Response("##[error]Check fixture exited with status 1.");
-  if (
-    url.origin !== "https://api.github.com" ||
-    (init?.method ?? "GET") !== "GET"
-  )
+  if (url.origin !== "https://api.github.com" || method !== "GET")
     return new Response(null, { status: 403 });
-  const pathname = decodeURIComponent(url.pathname);
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return new Response(null, { status: 400 });
+  }
   let data: unknown;
   switch (pathname) {
     case "/user":

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   actionlintJobKeyRepair,
@@ -10,6 +10,7 @@ import {
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { workflowSourceSchema } from "./crypto.ts";
 
 const options = {
   timeout: 5_000,
@@ -36,7 +37,15 @@ function invoke(binary: string, args: string[], input: string, cwd: string) {
     const child = execFile(
       binary,
       args,
-      { ...options, cwd, encoding: "utf8" },
+      {
+        ...options,
+        cwd,
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "/usr/bin:/bin",
+          HOME: cwd,
+        },
+      },
       (error, stdout) => {
         // Exit 1 carries structured lint findings. Operational failures have a different shape.
         if (error && (error.code !== 1 || error.killed))
@@ -74,14 +83,14 @@ async function findEngine(): Promise<Engine | undefined> {
   }
 }
 
-export function actionlintEngine() {
+function actionlintEngine() {
   if (!cached || Date.now() >= cached.until)
     cached = { until: Date.now() + 30_000, result: findEngine() };
   return cached.result;
 }
 
-export async function checkWithActionlint(source: string, revision: number) {
-  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH)
+async function checkWithActionlint(source: string, revision: number) {
+  if (Buffer.byteLength(source, "utf8") > MAX_WORKFLOW_SOURCE_LENGTH)
     throw new Error("Workflow exceeds the supported source size.");
   const engine = await actionlintEngine();
   if (!engine)
@@ -93,10 +102,14 @@ export async function checkWithActionlint(source: string, revision: number) {
   let cwd: string | undefined;
   try {
     cwd = await mkdtemp(join(tmpdir(), "daggler-lint-"));
+    const configFile = join(cwd, "actionlint.yaml");
+    await writeFile(configFile, "{}\n", { mode: 0o600 });
     const { code, stdout } = await invoke(
       engine.binary,
       [
         "-no-color",
+        "-config-file",
+        configFile,
         "-shellcheck",
         "",
         "-pyflakes",
@@ -132,7 +145,7 @@ export async function checkWithActionlint(source: string, revision: number) {
     );
   } finally {
     running--;
-    if (cwd) await rm(cwd, { recursive: true, force: true });
+    if (cwd) await rm(cwd, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -190,7 +203,7 @@ export function registerWorkflowEnvironment(
       description:
         "Check this revision of GitHub Actions YAML with the installed actionlint engine. Returns source positions for the supplied text.",
       inputSchema: z.object({
-        source: z.string().max(MAX_WORKFLOW_SOURCE_LENGTH),
+        source: workflowSourceSchema,
         revision: z.number().int().nonnegative(),
       }),
       annotations,

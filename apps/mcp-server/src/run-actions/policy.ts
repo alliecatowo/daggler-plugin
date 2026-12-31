@@ -51,13 +51,15 @@ export function parseSandboxRunAllowlist(
       .array(sandboxPolicySchema)
       .max(10)
       .parse(JSON.parse(raw));
-    const keys = policies.map(({ owner, repo, workflowId, ref }) =>
-      JSON.stringify([
-        owner.toLowerCase(),
-        repo.toLowerCase(),
-        workflowId,
-        ref,
-      ]),
+    const keys = policies.map(
+      ({ owner, repo, repositoryId, workflowId, ref }) =>
+        JSON.stringify([
+          owner.toLowerCase(),
+          repo.toLowerCase(),
+          repositoryId,
+          workflowId,
+          ref,
+        ]),
     );
     if (new Set(keys).size !== keys.length)
       throw new Error("Duplicate sandbox targets.");
@@ -67,6 +69,7 @@ export function parseSandboxRunAllowlist(
             JSON.stringify([
               policy.owner.toLowerCase(),
               policy.repo.toLowerCase(),
+              policy.repositoryId,
               policy.ref,
               policy.headSha,
               policy.dispatch.published.path,
@@ -77,9 +80,11 @@ export function parseSandboxRunAllowlist(
     if (new Set(publicationKeys).size !== publicationKeys.length)
       throw new Error("Duplicate publication dispatch policies.");
     return policies;
-  } catch {
+  } catch (error) {
+    const detail =
+      error instanceof Error && error.message ? ` (${error.message})` : "";
     throw new Error(
-      "DAGGLER_SANDBOX_RUN_ACTIONS must describe distinct exact GitHub sandbox repository, workflow and ref targets.",
+      `DAGGLER_SANDBOX_RUN_ACTIONS must describe distinct exact GitHub sandbox repository, workflow and ref targets.${detail}`,
     );
   }
 }

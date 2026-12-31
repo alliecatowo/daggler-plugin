@@ -1,7 +1,7 @@
 import { type GitHubView, type RunFilters } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { FileCode, ChevronRight } from "@openai/apps-sdk-ui/components/Icon";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export function runScopeLabel(filters?: RunFilters) {
   return [
@@ -23,16 +23,26 @@ export function ScopeForm({
 }) {
   const [branch, setBranch] = useState(filters.branch ?? "");
   const [pr, setPr] = useState(filters.pullRequestNumber?.toString() ?? "");
+  useEffect(() => {
+    setBranch(filters.branch ?? "");
+    setPr(filters.pullRequestNumber?.toString() ?? "");
+  }, [filters.branch, filters.pullRequestNumber]);
   return (
     <details className="browse-scope">
       <summary>Change run scope</summary>
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          const parsedPr = pr.trim() ? Number(pr.trim()) : undefined;
+          if (
+            parsedPr !== undefined &&
+            (!Number.isSafeInteger(parsedPr) || parsedPr <= 0)
+          )
+            return;
           onChange({
             ...filters,
             branch: branch.trim() || undefined,
-            pullRequestNumber: pr ? Number(pr) : undefined,
+            pullRequestNumber: parsedPr,
           });
         }}
       >

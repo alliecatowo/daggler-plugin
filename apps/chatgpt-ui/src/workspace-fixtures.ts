@@ -10,7 +10,7 @@ export const fixtureRefs = {
   branches: ["main", "develop", "release/v1"],
   tags: ["v1.1.0", "v1.0.0"],
 } as const;
-export type FixtureRef =
+type FixtureRef =
   | { kind: "branches"; name: (typeof fixtureRefs.branches)[number] }
   | { kind: "tags"; name: (typeof fixtureRefs.tags)[number] };
 export const fixturePaths = [

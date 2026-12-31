@@ -1,12 +1,21 @@
 import { execFile } from "node:child_process";
 import { readdir, realpath } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import {
+  basename,
+  delimiter,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { promisify } from "node:util";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { getResourcePath } from "@openai/mcp-extensions";
 import { z } from "zod";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
+import { workflowSourceSchema } from "../crypto.ts";
 import {
   createLocalWorkflowFiles,
   localWorkflowEtag,
@@ -37,8 +46,37 @@ const unavailable = () => ({
   ],
 });
 
-export function registerLocalCatalog(server: McpServer, workspace: string) {
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  return {
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_TERMINAL_PROMPT: "0",
+    PATH: (process.env.PATH ?? "/usr/bin:/bin")
+      .split(delimiter)
+      .filter(isAbsolute)
+      .join(delimiter),
+    ...(process.env.HOME && { HOME: process.env.HOME }),
+  };
+}
+
+export function registerLocalCatalog(
+  server: McpServer,
+  workspace: string,
+  {
+    resourceUri = "ui://daggler/workflow.html",
+    platform = "openai",
+  }: { resourceUri?: string; platform?: "openai" | "claude" } = {},
+) {
   const files = createLocalWorkflowFiles(workspace);
+  const toolOptions = {
+    annotations: { readOnlyHint: true },
+    _meta: {
+      ui: {
+        resourceUri,
+        visibility: ["app"] as ["app"],
+      },
+    },
+  };
   async function catalog(ref?: string) {
     const root = files.checkoutRoot();
     const git = async (...args: string[]) => {
@@ -48,6 +86,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
         ["--no-optional-locks", "--no-replace-objects", ...args],
         {
           cwd: root,
+          env: cleanGitEnv(),
           timeout: 4000,
           maxBuffer: MAX_WORKFLOW_SOURCE_LENGTH + 4096,
           encoding: "utf8",
@@ -56,7 +95,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
       files.checkoutRoot();
       return stdout;
     };
-    if ((await git("rev-parse", "--show-toplevel")).trim() !== root)
+    if (resolve((await git("rev-parse", "--show-toplevel")).trim()) !== root)
       throw new Error();
     const branch = (
       await git("symbolic-ref", "--quiet", "--short", "HEAD").catch(() => "")
@@ -76,7 +115,12 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
         (value) =>
           refSchema.safeParse(value).success && !value.endsWith("/HEAD"),
       );
-    if (ref && !branches.includes(ref)) throw new Error();
+    if (ref) {
+      const verified = await git("show-ref", "--verify", "--quiet", ref)
+        .then(() => true)
+        .catch(() => false);
+      if (!verified) throw new Error();
+    }
     const revision = (
       await git("rev-parse", "--verify", ref ?? "HEAD").catch(() => "")
     ).trim();
@@ -84,11 +128,13 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     let paths: string[];
     if (ref) {
       paths = (
-        await git("ls-tree", "-r", "-z", revision, "--", ".github/workflows")
+        await git("ls-tree", "-z", revision + ":.github/workflows").catch(
+          () => "",
+        )
       )
         .split("\0")
         .filter((entry) => /^100(?:644|755) blob /.test(entry))
-        .map((entry) => entry.split("\t")[1] ?? "");
+        .map((entry) => ".github/workflows/" + (entry.split("\t")[1] ?? ""));
     } else {
       const directory = join(root, ".github/workflows");
       const resolved = await realpath(directory).catch(() => undefined);
@@ -114,7 +160,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
   server.registerTool(
     "list_local_workflows",
     {
-      ...options,
+      ...toolOptions,
       title: "Browse paired checkout",
       inputSchema: { ref: refSchema.optional() },
     },
@@ -147,12 +193,21 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     server,
     "open_local_workflow",
     {
-      ...options,
+      ...toolOptions,
       title: "Open workflow from paired checkout",
       description:
         "When the user asks to open a workflow path in Daggler, open that exact YAML file under .github/workflows in the user-approved paired workspace. Omit ref to open the live working file, or provide a Git ref to inspect a read-only snapshot.",
-      _meta: { ui: { ...options._meta.ui, visibility: ["app", "model"] } },
+      _meta: { ui: { ...toolOptions._meta.ui, visibility: ["app", "model"] } },
       inputSchema: { ref: refSchema.optional(), path: localWorkflowPath },
+      outputSchema: {
+        sourceKind: z.literal("provided"),
+        path: localWorkflowPath,
+        localOrigin: z.object({
+          ref: z.string().nullable(),
+          branch: z.string().nullable(),
+          revision: z.string(),
+        }),
+      },
     },
     async ({ ref, path }) => {
       try {
@@ -165,9 +220,16 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
         if (Buffer.byteLength(source) > MAX_WORKFLOW_SOURCE_LENGTH)
           throw new Error();
         return {
-          content: [],
+          content: [
+            {
+              type: "text" as const,
+              text: ref
+                ? `Opened ${path} at ${ref}.`
+                : `Opened ${path} from the paired checkout.`,
+            },
+          ],
           structuredContent: {
-            sourceKind: "provided",
+            sourceKind: "provided" as const,
             path,
             localOrigin: { ref: ref ?? null, branch, revision },
           },
@@ -185,41 +247,43 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     },
   );
 
-  registerAppTool(
-    server,
-    "get_open_workflow_path",
-    {
-      ...options,
-      title: "Locate the host-selected workflow in the paired checkout",
-      inputSchema: z.strictObject({}),
-    },
-    async (_, { _meta }) => {
-      const opened = getResourcePath(_meta);
-      if (opened && isAbsolute(opened)) {
-        try {
-          const root = files.checkoutRoot();
-          for (const base of new Set([root, workspace])) {
-            const path = relative(base, opened).split(sep).join("/");
-            if (!localWorkflowPath.safeParse(path).success) continue;
-            const canonical = join(root, path);
-            if ((await realpath(opened)) === canonical) {
-              await files.read(path);
-              return { content: [], structuredContent: { path } };
+  if (platform === "openai") {
+    registerAppTool(
+      server,
+      "get_open_workflow_path",
+      {
+        ...toolOptions,
+        title: "Locate the host-selected workflow in the paired checkout",
+        inputSchema: z.strictObject({}),
+      },
+      async (_, { _meta }) => {
+        const opened = getResourcePath(_meta);
+        if (opened && isAbsolute(opened)) {
+          try {
+            const root = files.checkoutRoot();
+            for (const base of new Set([root, workspace])) {
+              const path = relative(base, opened).split(sep).join("/");
+              if (!localWorkflowPath.safeParse(path).success) continue;
+              const canonical = join(root, path);
+              if ((await realpath(opened)) === canonical) {
+                await files.read(path);
+                return { content: [], structuredContent: { path } };
+              }
             }
+          } catch {
+            // The native resource can still be viewed without a paired workspace path.
           }
-        } catch {
-          // The native resource can still be viewed without a paired workspace path.
         }
-      }
-      return { content: [], structuredContent: {} };
-    },
-  );
+        return { content: [], structuredContent: {} };
+      },
+    );
+  }
 
   registerAppTool(
     server,
     "read_local_workflow",
     {
-      ...options,
+      ...toolOptions,
       title: "Read the current paired workflow",
       inputSchema: z.strictObject({ path: localWorkflowPath }),
     },
@@ -241,7 +305,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
     server,
     "save_local_workflow",
     {
-      ...options,
+      ...toolOptions,
       title: "Overwrite the paired workflow at its reviewed file version",
       description:
         "Replace the existing local workflow with the reviewed YAML. A newer file version requires a fresh review.",
@@ -253,7 +317,7 @@ export function registerLocalCatalog(server: McpServer, workspace: string) {
       inputSchema: z.strictObject({
         path: localWorkflowPath,
         ifMatch: localWorkflowEtag,
-        source: z.string().max(MAX_WORKFLOW_SOURCE_LENGTH),
+        source: workflowSourceSchema,
       }),
     },
     async ({ path, ifMatch, source }) => {

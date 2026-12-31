@@ -21,11 +21,13 @@ import {
   type OpenAIMentionItem,
 } from "@openai/mcp-extensions";
 import type { z } from "zod";
+import { wwwAuthenticateHeader } from "../auth/challenges.ts";
 import {
   GitHubActions,
   githubAuthenticationExpired,
   githubErrorMessage,
   githubEventAccessRevoked,
+  GitHubRunFilterMismatch,
   GitHubToolError,
 } from "../github/client.ts";
 import {
@@ -94,7 +96,9 @@ function repositoryMention({ owner, name }: { owner: string; name: string }) {
 
 function qualifiedQuery(query: string) {
   const [, owner, repo, match] =
-    /^([^/\s]+)\/([^\s#]+)(?:[\s#]+(.+))?$/.exec(query) ?? [];
+    /^([^/\s]+)\/([^\s#]*)(?:[\s#]+(.*))?$/.exec(query) ?? [];
+  if (!owner) return undefined;
+  if (!repo) return { owner, repo: undefined, match: undefined };
   const result = repositoryInput.safeParse({ owner, repo });
   return result.success ? { ...result.data, match: match?.trim() } : undefined;
 }
@@ -102,9 +106,13 @@ function qualifiedQuery(query: string) {
 async function findMentions(github: GitHubActions, query: string) {
   const text = query.trim().toLowerCase();
   const qualified = qualifiedQuery(text);
-  if (qualified) {
+  if (qualified?.repo) {
     try {
-      return await findRunMentions(github, qualified, qualified.match);
+      return await findRunMentions(
+        github,
+        { owner: qualified.owner, repo: qualified.repo },
+        qualified.match,
+      );
     } catch (error) {
       if (
         githubAuthenticationExpired(error) ||
@@ -240,7 +248,7 @@ export function registerGitHubNativeExtensions(
     experimental: { [OPENAI_MENTIONS_CAPABILITY_KEY]: capability },
   });
 
-  function requireAuthentication(): CallToolResult {
+  function requireAuthentication(authInfo?: AuthInfo): CallToolResult {
     const text =
       "Connect your GitHub account to find your GitHub Actions repositories and runs.";
     return {
@@ -248,7 +256,12 @@ export function registerGitHubNativeExtensions(
       isError: true,
       _meta: {
         "mcp/www_authenticate": [
-          `Bearer resource_metadata="${metadataUrl}", error="insufficient_scope", error_description="${text}"`,
+          wwwAuthenticateHeader({
+            resourceMetadataUrl: metadataUrl,
+            scope: oauthScope,
+            error: authInfo ? "insufficient_scope" : "invalid_token",
+            description: text,
+          }),
         ],
       },
     };
@@ -269,9 +282,10 @@ export function registerGitHubNativeExtensions(
   ): Promise<CallToolResult> {
     try {
       const github = await githubClient(authInfo);
-      return github ? await action(github) : requireAuthentication();
+      return github ? await action(github) : requireAuthentication(authInfo);
     } catch (error) {
-      if (githubAuthenticationExpired(error)) return requireAuthentication();
+      if (githubAuthenticationExpired(error))
+        return requireAuthentication(authInfo);
       return {
         content: [{ type: "text", text: githubErrorMessage(error) }],
         isError: true,
@@ -354,7 +368,16 @@ export function registerGitHubNativeExtensions(
         ],
       };
     } catch (error) {
-      throw new McpError(authFailureCode, githubErrorMessage(error));
+      if (githubAuthenticationExpired(error)) {
+        throw new McpError(authFailureCode, githubErrorMessage(error));
+      }
+      if (
+        error instanceof GitHubRunFilterMismatch ||
+        error instanceof GitHubToolError
+      ) {
+        throw new McpError(ErrorCode.InvalidParams, githubErrorMessage(error));
+      }
+      throw new McpError(ErrorCode.InternalError, githubErrorMessage(error));
     }
   }
 

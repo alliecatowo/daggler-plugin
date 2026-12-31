@@ -189,7 +189,7 @@ export class GitHubActions {
       auth: token,
       userAgent: "daggler-plugin",
       request: {
-        fetch: ((input, init) => {
+        fetch: (async (input, init) => {
           const url = new URL(input instanceof Request ? input.url : input);
           if (
             url.origin !== "https://api.github.com" ||
@@ -198,11 +198,26 @@ export class GitHubActions {
           ) {
             throw new Error("GitHub returned an unexpected API destination.");
           }
-          return fetchFn(input, {
+          const signal = init?.signal
+            ? AbortSignal.any([
+                init.signal,
+                AbortSignal.timeout(requestTimeout),
+              ])
+            : AbortSignal.timeout(requestTimeout);
+          const response = await fetchFn(input, {
             ...init,
             redirect: "manual",
-            signal: init?.signal ?? AbortSignal.timeout(requestTimeout),
+            signal,
           });
+          if (
+            response.status >= 300 &&
+            response.status < 400 &&
+            !/\/actions\/jobs\/\d+(?:\/steps\/\d+)?\/logs$/.test(url.pathname)
+          ) {
+            await response.body?.cancel().catch(() => {});
+            throw new Error("GitHub returned an unexpected redirect.");
+          }
+          return response;
         }) satisfies typeof fetch,
       },
     });
@@ -219,27 +234,43 @@ export class GitHubActions {
       pageLimit = maxRepoPages,
     }: { purpose?: "read" | "run" | "publish"; pageLimit?: number } = {},
   ) {
-    const installations =
-      await this.#api.rest.apps.listInstallationsForAuthenticatedUser({
-        per_page: maxInstallations,
-      });
-    const matching = installations.data.installations.filter(
-      (installation) =>
-        !installation.suspended_at &&
-        (purpose === "publish"
-          ? installation.permissions.contents === "write" &&
-            installation.permissions.workflows === "write"
-          : installation.permissions.actions === "write" ||
-            (purpose === "read" &&
-              installation.permissions.actions === "read")) &&
-        (owner === undefined ||
-          (installation.account != null &&
-            "login" in installation.account &&
-            installation.account.login.toLowerCase() === owner.toLowerCase())),
-    );
+    let seen = 0;
+    const matching = [];
+    for await (const { data: installationsPage } of this.#api.paginate.iterator(
+      this.#api.rest.apps.listInstallationsForAuthenticatedUser,
+      { per_page: maxInstallations },
+    )) {
+      const installations = Array.isArray(installationsPage)
+        ? installationsPage
+        : ((
+            installationsPage as unknown as {
+              installations?: typeof installationsPage;
+            }
+          ).installations ?? []);
+      for (const installation of installations) {
+        if (++seen > maxInstallations) break;
+        if (
+          !installation.suspended_at &&
+          (purpose === "publish"
+            ? installation.permissions.contents === "write" &&
+              installation.permissions.workflows === "write"
+            : installation.permissions.actions === "write" ||
+              (purpose === "read" &&
+                installation.permissions.actions === "read")) &&
+          (owner === undefined ||
+            (installation.account != null &&
+              "login" in installation.account &&
+              installation.account.login.toLowerCase() === owner.toLowerCase()))
+        ) {
+          matching.push(installation);
+        }
+      }
+      if (seen >= maxInstallations) break;
+    }
 
     let pages = 0;
     for (const installation of matching) {
+      if (pages >= pageLimit) return;
       for await (const { data } of this.#api.paginate.iterator(
         this.#api.rest.apps.listInstallationReposForAuthenticatedUser,
         { installation_id: installation.id, per_page: 100 },
@@ -263,18 +294,20 @@ export class GitHubActions {
     limit: number,
     search?: { query: string; owner?: string },
   ) {
+    if (limit <= 0) return [];
+    const normalizedQuery = search?.query.toLowerCase();
     const repositories = [];
     for await (const repository of this.#repositories(search?.owner, {
       pageLimit:
-        search?.query && !search.owner
+        normalizedQuery && !search?.owner
           ? maxRepositorySearchPages
           : maxRepoPages,
     })) {
       if (
-        search?.query &&
+        normalizedQuery &&
         !`${repository.owner.login}/${repository.name}`
           .toLowerCase()
-          .includes(search.query)
+          .includes(normalizedQuery)
       )
         continue;
       repositories.push(summarizeRepo(repository));
@@ -369,7 +402,8 @@ export class GitHubActions {
       if (!job) continue;
       if (
         job.run_id === target.runId &&
-        job.head_sha === target.headSha &&
+        job.head_sha?.toLowerCase() === target.headSha.toLowerCase() &&
+        (job.run_attempt === undefined || job.run_attempt === target.attempt) &&
         job.status === "completed" &&
         hasFailureConclusion(job.conclusion)
       )
@@ -444,8 +478,7 @@ export class GitHubActions {
         "GitHub did not return a reviewable sandbox workflow tree.",
       );
 
-    let mode: "100644" | "100755" | undefined;
-    for (const entry of workflows) {
+    const validated = workflows.map((entry) => {
       if (
         entry.type !== "blob" ||
         (entry.mode !== "100644" && entry.mode !== "100755") ||
@@ -457,39 +490,63 @@ export class GitHubActions {
         throw new GitHubToolError(
           "The sandbox workflow is not a supported regular file.",
         );
+      return entry;
+    });
 
-      const { data: blob } = await this.#api.rest.git.getBlob({
-        ...target,
-        file_sha: entry.sha,
-      });
-      if (
-        blob.sha !== entry.sha ||
-        blob.encoding !== "base64" ||
-        blob.size !== entry.size
-      )
-        throw new GitHubToolError(
-          "GitHub did not return the reviewed workflow blob.",
-        );
-
-      const bytes = Buffer.from(blob.content, "base64");
-      if (bytes.byteLength !== entry.size)
-        throw new GitHubToolError(
-          "GitHub did not return complete workflow source.",
-        );
-      const baseSource = new TextDecoder("utf-8", { fatal: true }).decode(
-        bytes,
+    let mode: "100644" | "100755" | undefined;
+    const batchSize = 5;
+    for (let offset = 0; offset < validated.length; offset += batchSize) {
+      const batch = validated.slice(offset, offset + batchSize);
+      const blobs = await Promise.all(
+        batch.map(async (entry) => ({
+          entry,
+          blob: (
+            await this.#api.rest.git.getBlob({
+              ...target,
+              file_sha: entry.sha!,
+            })
+          ).data,
+        })),
       );
-      const baseTriggers = sandboxPublicationTriggers(baseSource, branch);
-      if (!baseTriggers)
-        throw new GitHubToolError(
-          "A workflow in the pinned sandbox tree has triggers that cannot be verified to exclude publication.",
-        );
-      if (entry.path === policy.path) {
-        if (!isDeepStrictEqual(baseTriggers, draftTriggers))
+      for (const { entry, blob } of blobs) {
+        if (
+          blob.sha !== entry.sha ||
+          blob.encoding !== "base64" ||
+          typeof blob.content !== "string" ||
+          blob.size !== entry.size
+        )
           throw new GitHubToolError(
-            "The draft changes the workflow triggers. Preserve the reviewed sandbox triggers before publishing.",
+            "GitHub did not return the reviewed workflow blob.",
           );
-        mode = entry.mode;
+
+        const bytes = Buffer.from(blob.content, "base64");
+        if (bytes.byteLength !== entry.size)
+          throw new GitHubToolError(
+            "GitHub did not return complete workflow source.",
+          );
+        let baseSource: string;
+        try {
+          baseSource = new TextDecoder("utf-8", {
+            fatal: true,
+            ignoreBOM: true,
+          }).decode(bytes);
+        } catch {
+          throw new GitHubToolError(
+            "The sandbox workflow is not valid UTF-8 text.",
+          );
+        }
+        const baseTriggers = sandboxPublicationTriggers(baseSource, branch);
+        if (!baseTriggers)
+          throw new GitHubToolError(
+            "A workflow in the pinned sandbox tree has triggers that cannot be verified to exclude publication.",
+          );
+        if (entry.path === policy.path) {
+          if (!isDeepStrictEqual(baseTriggers, draftTriggers))
+            throw new GitHubToolError(
+              "The draft changes the workflow triggers. Preserve the reviewed sandbox triggers before publishing.",
+            );
+          mode = entry.mode as "100644" | "100755";
+        }
       }
     }
     if (!mode)
@@ -557,7 +614,9 @@ export class GitHubActions {
         sha,
       });
       if (matches(data)) return true;
-    } catch {
+    } catch (error) {
+      const status = githubRequestStatus(error);
+      if (status === 401 || status === 403 || status === 429) throw error;
       // A lost receipt or a racing creation is resolved by checking the exact ref.
     }
     try {
@@ -566,7 +625,9 @@ export class GitHubActions {
         ref: `heads/${branch}`,
       });
       return matches(data);
-    } catch {
+    } catch (error) {
+      const status = githubRequestStatus(error);
+      if (status === 401 || status === 403 || status === 429) throw error;
       return false;
     }
   }
@@ -819,11 +880,13 @@ export class GitHubActions {
         throw error;
       });
       if (
-        request.workflowId !== undefined &&
-        data.workflow_id !== request.workflowId
+        (data.repository?.id !== undefined &&
+          data.repository.id !== repository.id) ||
+        (request.workflowId !== undefined &&
+          data.workflow_id !== request.workflowId)
       ) {
         throw new GitHubRunFilterMismatch(
-          "That GitHub run belongs to a different workflow.",
+          "That GitHub run belongs to a different repository or workflow.",
         );
       }
       if (
@@ -836,8 +899,9 @@ export class GitHubActions {
           data.conclusion !== request.conclusion) ||
         (request.headSha !== undefined &&
           (data.id !== request.runId ||
-            data.run_attempt !== request.attempt ||
-            data.head_sha !== request.headSha))
+            (request.attempt !== undefined &&
+              data.run_attempt !== request.attempt) ||
+            data.head_sha?.toLowerCase() !== request.headSha.toLowerCase()))
       ) {
         throw new GitHubRunFilterMismatch(
           "GitHub did not verify the pull request, conclusion or commit for this run attempt.",
@@ -1174,12 +1238,6 @@ export class GitHubActions {
     };
   }
 
-  async getFailedJobLog(
-    request: VerifiedRunTarget & { jobId: number; stepNumber?: number },
-  ) {
-    return this.getJobLog(request, true);
-  }
-
   async getJobLog(
     request: VerifiedRunTarget & { jobId: number; stepNumber?: number },
     failedOnly = false,
@@ -1405,6 +1463,7 @@ export class GitHubActions {
       Array.isArray(data) ||
       data.type !== "file" ||
       data.encoding !== "base64" ||
+      typeof data.content !== "string" ||
       data.path !== path ||
       data.size > MAX_WORKFLOW_SOURCE_LENGTH
     ) {
@@ -1421,8 +1480,14 @@ export class GitHubActions {
         "GitHub returned incomplete workflow YAML for this commit.",
       );
     }
-    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
-      bytes,
-    );
+    try {
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+        bytes,
+      );
+    } catch {
+      throw new GitHubToolError(
+        "The requested workflow file is not valid UTF-8 text.",
+      );
+    }
   }
 }

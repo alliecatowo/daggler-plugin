@@ -122,6 +122,7 @@ test("distinguishes literal remote refs from workspace, self, docker and reviewe
     ["ACTION_REF_REQUIRED", 6, "error"],
     ["ACTION_DYNAMIC_REF", 7, "error"],
     ["ACTION_SELF_REF", 8, "error"],
+    ["SEC_MUTABLE_REF", 11, "warning"],
     ["ACTION_REF_REQUIRED", 14, "error"],
   ]);
 });

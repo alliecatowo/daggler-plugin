@@ -9,21 +9,35 @@ import {
   join,
   relative,
   resolve,
+  sep,
 } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
-const [deployment, ...options] = process.argv.slice(2);
-const actionsWrite = options.includes("--actions-write");
-const [credentialPath, appName = "Daggler CI"] = options.filter(
-  (option) => option !== "--actions-write",
-);
-if (!deployment || deployment === "--help") {
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  strict: true,
+  options: {
+    "actions-write": { type: "boolean", default: false },
+    help: { type: "boolean", default: false },
+  },
+});
+const [deployment, credentialPath, appName = "Daggler CI"] = positionals;
+const actionsWrite = values["actions-write"];
+if (!deployment || values.help) {
   console.log(
     "Usage: node scripts/register-github-app.mjs <https-origin> [credentials-json] [app-name] [--actions-write]",
   );
-  process.exit(deployment ? 0 : 1);
+  process.exit(values.help ? 0 : 1);
 }
-const origin = new URL(deployment);
+let origin;
+try {
+  origin = new URL(deployment);
+} catch {
+  throw new Error(
+    "Supply a valid HTTPS origin for the deployed Daggler server.",
+  );
+}
 if (
   origin.protocol !== "https:" ||
   origin.pathname !== "/" ||
@@ -39,16 +53,28 @@ const configRoot = process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
 const requestedPath = resolve(
   credentialPath ?? join(configRoot, "daggler", "github-app.json"),
 );
+const repository = await realpath(
+  fileURLToPath(new URL("..", import.meta.url)),
+);
+const preCheckRel = relative(repository, requestedPath);
+if (
+  !isAbsolute(preCheckRel) &&
+  !preCheckRel.startsWith(`..${sep}`) &&
+  preCheckRel !== ".."
+) {
+  throw new Error("Choose a credentials file outside the workspace.");
+}
 await mkdir(dirname(requestedPath), { recursive: true, mode: 0o700 });
 const output = join(
   await realpath(dirname(requestedPath)),
   basename(requestedPath),
 );
-const repository = await realpath(
-  fileURLToPath(new URL("..", import.meta.url)),
-);
 const pathFromRepo = relative(repository, output);
-if (!isAbsolute(pathFromRepo) && !pathFromRepo.startsWith("../")) {
+if (
+  !isAbsolute(pathFromRepo) &&
+  !pathFromRepo.startsWith(`..${sep}`) &&
+  pathFromRepo !== ".."
+) {
   throw new Error("Choose a credentials file outside the workspace.");
 }
 
@@ -64,6 +90,7 @@ const server = createServer(async (request, response) => {
   response.setHeader("Referrer-Policy", "no-referrer");
   response.setHeader("X-Content-Type-Options", "nosniff");
   if (
+    !localOrigin ||
     request.headers.host !== new URL(localOrigin).host ||
     request.method !== "GET"
   ) {
@@ -112,7 +139,7 @@ const server = createServer(async (request, response) => {
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Register Daggler on GitHub</title>
 <h1>Register Daggler on GitHub</h1>
-<p>GitHub will show a private app with Actions ${actionsWrite ? "write" : "read"} permission, plus read access to contents, metadata, and checks. ${actionPermissionNote} Review the registration there and install the app only on repositories that should use these capabilities.</p>
+<p>GitHub will show a private app with Actions ${actionsWrite ? "write" : "read"} permission, plus read access to contents, metadata, checks, and pull requests. ${escapeHtml(actionPermissionNote)} Review the registration there and install the app only on repositories that should use these capabilities.</p>
 <form action="https://github.com/settings/apps/new?state=${state}" method="post">
 <textarea name="manifest" hidden>${escapeHtml(JSON.stringify(manifest))}</textarea>
 <button type="submit">Review on GitHub</button>
@@ -127,12 +154,18 @@ const server = createServer(async (request, response) => {
   const receivedState = url.searchParams.get("state");
   const code = url.searchParams.get("code");
   const expectedCookie = `daggler_manifest=${browserNonce}`;
+  const cookies = (request.headers.cookie ?? "").split(/; */);
+  const cookieMatched = cookies.some((entry) => {
+    const a = Buffer.from(entry);
+    const b = Buffer.from(expectedCookie);
+    return a.length === b.length && timingSafeEqual(a, b);
+  });
   if (
     exchanging ||
     !receivedState ||
     !/^[A-Za-z0-9_-]{32}$/.test(receivedState) ||
     !timingSafeEqual(Buffer.from(receivedState), Buffer.from(state)) ||
-    !request.headers.cookie?.split(/; */).includes(expectedCookie) ||
+    !cookieMatched ||
     !code ||
     !/^[A-Za-z0-9_-]{1,256}$/.test(code)
   ) {
@@ -214,17 +247,21 @@ function escapeHtml(value) {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
-function stop() {
+function stop(exitCode) {
+  if (exitCode !== undefined && !committed) process.exitCode = exitCode;
   clearTimeout(timeout);
+  server.closeAllConnections?.();
   server.close();
 }
 
-const timeout = setTimeout(stop, 20 * 60_000);
-process.once("SIGINT", stop);
-process.once("SIGTERM", stop);
+const timeout = setTimeout(() => stop(1), 20 * 60_000);
+process.once("SIGINT", () => stop(1));
+process.once("SIGTERM", () => stop(1));
 server.once("close", async () => {
   await file.close();
   if (!committed) await rm(output, { force: true });

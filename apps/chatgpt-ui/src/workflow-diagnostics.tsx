@@ -112,16 +112,12 @@ export function WorkflowDiagnostics({
   apply,
   onSelectDiagnostic,
   reveal,
-  engineStatus,
-  runRemote,
   lintPending,
 }: {
   document: WorkflowDocument;
   apply: ApplyRepair;
   onSelectDiagnostic: (diagnostic: WorkflowDiagnostic) => void;
   reveal: boolean;
-  engineStatus?: string;
-  runRemote?: () => void;
   lintPending: boolean;
 }) {
   const { diagnostics } = document.inspection;
@@ -132,7 +128,12 @@ export function WorkflowDiagnostics({
     if (reveal && tray.current) tray.current.open = true;
   }, [reveal]);
   return (
-    <details className="diagnostics" aria-label="Diagnostics" ref={tray}>
+    <details
+      className="diagnostics"
+      aria-label="Diagnostics"
+      aria-busy={lintPending || undefined}
+      ref={tray}
+    >
       <summary className="diagnostic-tray-summary">
         <strong>Diagnostics</strong>
         <span data-severity="error">
@@ -142,24 +143,8 @@ export function WorkflowDiagnostics({
           {counts.warning} {counts.warning === 1 ? "warning" : "warnings"}
         </span>
         <span data-severity="info">{counts.info} info</span>
-        {engineStatus && (
-          <small className="lint-engine-status" role="status">
-            {engineStatus}
-          </small>
-        )}
       </summary>
       <div className="diagnostic-tray-body">
-        {runRemote && (
-          <Button
-            size="sm"
-            color="secondary"
-            variant="outline"
-            disabled={lintPending}
-            onClick={runRemote}
-          >
-            Check with server actionlint
-          </Button>
-        )}
         {diagnostics.length ? (
           <ul>
             {diagnostics.map((diagnostic, index) => (

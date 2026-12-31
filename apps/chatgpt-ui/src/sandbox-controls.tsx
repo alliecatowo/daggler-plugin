@@ -15,6 +15,7 @@ export function SandboxDispatchControl({
 }) {
   const [editing, setEditing] = useState(initialOpen);
   const [selected, setSelected] = useState<Record<string, number>>({});
+  const [pending, setPending] = useState(false);
   if (!editing)
     return (
       <Button
@@ -31,14 +32,21 @@ export function SandboxDispatchControl({
       className="edit-form"
       onSubmit={(event) => {
         event.preventDefault();
-        prepare(
-          Object.fromEntries(
-            Object.entries(dispatch.choices).map(([name, choices]) => [
-              name,
-              choices[selected[name] ?? 0],
-            ]),
-          ),
-        );
+        if (pending) return;
+        setPending(true);
+        try {
+          prepare(
+            Object.fromEntries(
+              Object.entries(dispatch.choices).map(([name, choices]) => {
+                const idx = selected[name] ?? 0;
+                const clamped = Math.max(0, Math.min(idx, choices.length - 1));
+                return [name, choices[clamped]!];
+              }),
+            ),
+          );
+        } finally {
+          setPending(false);
+        }
       }}
     >
       <h3>Run on {dispatch.ref}</h3>
@@ -46,25 +54,35 @@ export function SandboxDispatchControl({
         GitHub will use the reviewed commit on this ref. Review the target
         before confirming.
       </p>
-      {Object.entries(dispatch.choices).map(([name, choices]) => (
-        <label key={name}>
-          {name}
-          <select
-            value={selected[name] ?? 0}
-            onChange={(event) =>
-              setSelected({ ...selected, [name]: Number(event.target.value) })
-            }
-          >
-            {choices.map((value, index) => (
-              <option key={index} value={index}>
-                {JSON.stringify(value)}
-              </option>
-            ))}
-          </select>
-        </label>
-      ))}
+      {Object.entries(dispatch.choices).map(([name, choices]) => {
+        const clamped = Math.max(
+          0,
+          Math.min(selected[name] ?? 0, Math.max(0, choices.length - 1)),
+        );
+        return (
+          <label key={name}>
+            {name}
+            <select
+              value={clamped}
+              disabled={pending}
+              onChange={(event) =>
+                setSelected((prev) => ({
+                  ...prev,
+                  [name]: Number(event.target.value),
+                }))
+              }
+            >
+              {choices.map((value, index) => (
+                <option key={index} value={index}>
+                  {JSON.stringify(value)}
+                </option>
+              ))}
+            </select>
+          </label>
+        );
+      })}
       <div className="ci-actions">
-        <Button type="submit" color="primary" size="sm">
+        <Button type="submit" color="primary" size="sm" disabled={pending}>
           Review dispatch
         </Button>
         <Button
@@ -72,6 +90,7 @@ export function SandboxDispatchControl({
           color="secondary"
           variant="ghost"
           size="sm"
+          disabled={pending}
           onClick={() => setEditing(false)}
         >
           Cancel

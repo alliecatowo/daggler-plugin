@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { chromium } from "playwright-core";
-import { createDesignServer } from "./preview-design.mjs";
+import { runDesignSession } from "./lib/design-harness.mjs";
 
 const capture = process.argv.includes("--capture");
 const directory = "docs/design/components/captures";
-const server = createDesignServer();
-const browser = await chromium.launch();
 
-async function baseline(base, path) {
+async function baseline(browser, base, path) {
   const source = await readFile(path);
   assert.equal(
     createHash("sha256").update(source).digest("hex"),
@@ -40,7 +36,7 @@ async function baseline(base, path) {
   }
 }
 
-async function verifyVariant(base, theme, narrow) {
+async function verifyVariant(browser, base, theme, narrow) {
   const layout = narrow ? "narrow" : "wide";
   const width = narrow ? 390 : 1160;
   const context = await browser.newContext({
@@ -272,19 +268,16 @@ async function verifyVariant(base, theme, narrow) {
     await context.close();
   }
 }
-try {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const base = "http://127.0.0.1:" + server.address().port;
+await runDesignSession(async ({ browser, url: base }) => {
   if (capture) await mkdir(directory, { recursive: true });
   const option = process.argv.indexOf("--baseline-widget");
   if (option >= 0) {
     assert.ok(capture && process.argv[option + 1]);
-    await baseline(base, process.argv[option + 1]);
+    await baseline(browser, base, process.argv[option + 1]);
   }
   for (const theme of ["light", "dark"])
     for (const narrow of [false, true]) {
-      await verifyVariant(base, theme, narrow);
+      await verifyVariant(browser, base, theme, narrow);
       console.log(
         "Passed " +
           theme +
@@ -292,14 +285,11 @@ try {
           (narrow ? "390px with touch" : "1160px with keyboard and pointer"),
       );
     }
-  await verifyGallery(base);
-  await verifyPinRepair(base);
-} finally {
-  await browser.close();
-  server.close();
-}
+  await verifyGallery(browser, base);
+  await verifyPinRepair(browser, base);
+});
 
-async function verifyGallery(base) {
+async function verifyGallery(browser, base) {
   const page = await browser.newPage({
     viewport: { width: 1260, height: 900 },
     deviceScaleFactor: 1.25,
@@ -346,7 +336,7 @@ async function verifyGallery(base) {
   }
 }
 
-async function verifyPinRepair(base) {
+async function verifyPinRepair(browser, base) {
   const page = await browser.newPage({
     viewport: { width: 1160, height: 900 },
   });

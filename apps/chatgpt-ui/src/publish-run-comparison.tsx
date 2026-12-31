@@ -5,8 +5,9 @@ import {
   type PublishReceipt,
 } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { CheckList } from "./check-list";
+import { parseGitHubUrl } from "./github-url";
 import type { WorkflowTool } from "./workflow-lint";
 import "./publish-run-comparison.css";
 
@@ -83,6 +84,7 @@ function Outcome({
   openLink: (url: string) => void;
 }) {
   const { run, jobs, jobsTruncated, checks } = value;
+  const safeUrl = parseGitHubUrl(run.url);
   return (
     <section className="publication-outcome" aria-label={title}>
       <h4>{title}</h4>
@@ -90,14 +92,16 @@ function Outcome({
         <code>{run.headSha}</code>
       </p>
       <p>{(run.conclusion ?? run.status).replaceAll("_", " ")}</p>
-      <Button
-        size="sm"
-        color="secondary"
-        variant="outline"
-        onClick={() => openLink(run.url)}
-      >
-        GitHub run {run.id} · attempt {run.attempt} ↗
-      </Button>
+      {safeUrl && (
+        <Button
+          size="sm"
+          color="secondary"
+          variant="outline"
+          onClick={() => openLink(safeUrl)}
+        >
+          GitHub run {run.id} · attempt {run.attempt} ↗
+        </Button>
+      )}
       <h5>Jobs in this attempt</h5>
       {jobs.length ? (
         <ul>
@@ -133,6 +137,7 @@ export function PublishRunComparison({
   const [result, setResult] = useState<PublicationComparison>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const requestSeq = useRef(0);
   const { owner, repo, repositoryId, path, baseSha } = receipt.target;
   const { commitSha } = receipt;
 
@@ -140,6 +145,7 @@ export function PublishRunComparison({
     baseline: NonNullable<ReturnType<typeof matchedSelection>>;
     changed: NonNullable<ReturnType<typeof matchedSelection>>;
   }) {
+    const seq = ++requestSeq.current;
     setBusy(true);
     setError("");
     try {
@@ -152,6 +158,7 @@ export function PublishRunComparison({
         commitSha,
         ...selection,
       });
+      if (seq !== requestSeq.current) return;
       if (response.isError) {
         const entry = response.content.find((entry) => entry.type === "text");
         throw new Error(entry?.text ?? "GitHub evidence is unavailable.");
@@ -162,8 +169,8 @@ export function PublishRunComparison({
       if (
         data.repositoryId !== repositoryId ||
         data.path !== path ||
-        data.baseSha !== baseSha ||
-        data.commitSha !== commitSha
+        data.baseSha.toLowerCase() !== baseSha.toLowerCase() ||
+        data.commitSha.toLowerCase() !== commitSha.toLowerCase()
       )
         throw new Error(
           "GitHub returned evidence for a different publication.",
@@ -171,8 +178,8 @@ export function PublishRunComparison({
       if (
         selection &&
         (data.kind !== "github-publication-run-comparison" ||
-          data.baseline.run.headSha !== baseSha ||
-          data.changed.run.headSha !== commitSha ||
+          data.baseline.run.headSha.toLowerCase() !== baseSha.toLowerCase() ||
+          data.changed.run.headSha.toLowerCase() !== commitSha.toLowerCase() ||
           data.baseline.run.id !== selection.baseline.runId ||
           data.baseline.run.attempt !== selection.baseline.attempt ||
           data.changed.run.id !== selection.changed.runId ||
@@ -181,13 +188,15 @@ export function PublishRunComparison({
         throw new Error("GitHub returned different run attempts.");
       setResult(data);
     } catch (issue) {
-      setError(
-        issue instanceof Error && issue.name !== "ZodError"
-          ? issue.message
-          : "GitHub returned unreadable comparison evidence.",
-      );
+      if (seq === requestSeq.current) {
+        setError(
+          issue instanceof Error && issue.name !== "ZodError"
+            ? issue.message
+            : "GitHub returned unreadable comparison evidence.",
+        );
+      }
     } finally {
-      setBusy(false);
+      if (seq === requestSeq.current) setBusy(false);
     }
   }
 

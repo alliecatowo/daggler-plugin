@@ -1,7 +1,6 @@
 import { type GitHubView } from "@daggler/ci-contracts";
 import {
   BLANK_WORKFLOW,
-  createWorkflowDiff,
   readFieldValues,
   readWorkflowStep,
   valueAtPath,
@@ -57,7 +56,9 @@ import { WorkflowYamlWorkspace } from "./workflow-yaml-workspace";
 import { WorkflowFields } from "./workflow-fields";
 import { ComposerSpaceHint } from "./composer-layout";
 import { AddJob, EditJob, EditStep } from "./workflow-controls";
-import { WorkflowDiagnostics, WorkflowDiff } from "./workflow-diagnostics";
+import { WorkflowDiagnostics } from "./workflow-diagnostics";
+import { DraftReviewPanel } from "./workspace/draft-review-panel";
+import { ExternalFileConflict } from "./workspace/external-file-conflict";
 import {
   isRepositorySnapshot,
   type DraftDecision,
@@ -190,6 +191,7 @@ function WorkflowContent({
     null,
   );
   const [reviewing, setReviewing] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
   const [staleRevision, setStaleRevision] = useState<number | null>(null);
   const [discardRevision, setDiscardRevision] = useState<number | null>(null);
   const staleReview = staleRevision === document.revision;
@@ -529,8 +531,7 @@ function WorkflowContent({
           return;
         }
         if (view === "source" && yamlEditable && yamlActions.current) {
-          yamlActions.current.applyRepair(repair);
-          setLintOpen(false);
+          if (yamlActions.current.applyRepair(repair)) setLintOpen(false);
         } else if (await commit(repair.command)) {
           setLintOpen(false);
           setView("diff");
@@ -539,20 +540,30 @@ function WorkflowContent({
     />
   );
 
+  const effectiveView: View =
+    view === "fields" && kind !== "workflow"
+      ? "source"
+      : view === "cloud" && !(dispatch && cloudOrigin)
+        ? "graph"
+        : view === "local" && !localFile
+          ? "graph"
+          : view;
+  const showJobs = effectiveView === "graph";
+
   return (
     <>
       <div
         className="viewer-toolbar"
         data-blank-layout={blankDraft || undefined}
       >
-        {blankDraft && view === "graph" && <ComposerSpaceHint />}
+        {blankDraft && showJobs && <ComposerSpaceHint />}
         <div className="workspace-view-controls">
           <div className="view-switch" role="group" aria-label="Workflow view">
             <Button
               color="secondary"
-              variant={view === "graph" ? "soft" : "ghost"}
+              variant={effectiveView === "graph" ? "soft" : "ghost"}
               size="sm"
-              aria-pressed={view === "graph"}
+              aria-pressed={effectiveView === "graph"}
               onClick={() => setView("graph")}
             >
               <Branch aria-hidden="true" /> Graph
@@ -560,9 +571,9 @@ function WorkflowContent({
             {kind === "workflow" && (
               <Button
                 color="secondary"
-                variant={view === "fields" ? "soft" : "ghost"}
+                variant={effectiveView === "fields" ? "soft" : "ghost"}
                 size="sm"
-                aria-pressed={view === "fields"}
+                aria-pressed={effectiveView === "fields"}
                 onClick={() => setView("fields")}
               >
                 Fields
@@ -570,9 +581,9 @@ function WorkflowContent({
             )}
             <Button
               color="secondary"
-              variant={view === "source" ? "soft" : "ghost"}
+              variant={effectiveView === "source" ? "soft" : "ghost"}
               size="sm"
-              aria-pressed={view === "source"}
+              aria-pressed={effectiveView === "source"}
               onClick={() => {
                 setSourceTarget(undefined);
                 setView("source");
@@ -580,12 +591,12 @@ function WorkflowContent({
             >
               <Code aria-hidden="true" /> YAML
             </Button>
-            {(document.diff || view === "diff") && (
+            {(document.diff || effectiveView === "diff") && (
               <Button
                 color="secondary"
-                variant={view === "diff" ? "soft" : "ghost"}
+                variant={effectiveView === "diff" ? "soft" : "ghost"}
                 size="sm"
-                aria-pressed={view === "diff"}
+                aria-pressed={effectiveView === "diff"}
                 onClick={() => setView("diff")}
               >
                 Diff
@@ -678,16 +689,23 @@ function WorkflowContent({
               Refresh revision
             </Button>
           )}
-          {view === "diff" &&
+          {effectiveView === "diff" &&
             document.diff &&
             document.hostFile &&
             !document.externalFile && (
               <Button
                 color="primary"
                 size="sm"
-                onClick={() => void onSave().then(setFeedback)}
+                disabled={savingFile}
+                onClick={() => {
+                  if (savingFile) return;
+                  setSavingFile(true);
+                  void onSave()
+                    .then(setFeedback)
+                    .finally(() => setSavingFile(false));
+                }}
               >
-                Save file
+                {savingFile ? "Saving…" : "Save file"}
               </Button>
             )}
           {document.newFile &&
@@ -697,12 +715,19 @@ function WorkflowContent({
               <Button
                 color="primary"
                 size="sm"
-                onClick={() => void onCreateFile().then(setFeedback)}
+                disabled={savingFile}
+                onClick={() => {
+                  if (savingFile) return;
+                  setSavingFile(true);
+                  void onCreateFile()
+                    .then(setFeedback)
+                    .finally(() => setSavingFile(false));
+                }}
               >
-                Create file
+                {savingFile ? "Creating…" : "Create file"}
               </Button>
             )}
-          {editable && view === "graph" && (
+          {editable && showJobs && (
             <Button
               color="secondary"
               variant="outline"
@@ -767,46 +792,20 @@ function WorkflowContent({
           {feedback}
         </p>
       )}
-      {document.externalFile && (view === "diff" || view === "source") && (
-        <section className="file-conflict" aria-label="External file change">
-          <h2>File changed outside Daggler</h2>
-          <p>Compare the latest file with your unsaved buffer.</p>
-          <WorkflowDiff
-            label="Latest file to current buffer"
-            compact
-            diff={createWorkflowDiff(
-              document.externalFile.source,
-              document.source,
-              document.path ?? undefined,
-            )}
-          />
-          <div className="edit-actions">
-            <Button
-              size="sm"
-              color="secondary"
-              variant="outline"
-              onClick={() => {
-                onResolveFile("buffer");
-                setView("diff");
-                setFeedback("Review your changes against the latest file.");
-              }}
-            >
-              Keep my buffer
-            </Button>
-            <Button
-              size="sm"
-              color="secondary"
-              variant="ghost"
-              onClick={() => {
-                onResolveFile("file");
-                setView("source");
-                setFeedback("Loaded the latest file.");
-              }}
-            >
-              Use latest file
-            </Button>
-          </div>
-        </section>
+      {document.externalFile && (
+        <ExternalFileConflict
+          document={document}
+          onKeepBuffer={() => {
+            onResolveFile("buffer");
+            setView("diff");
+            setFeedback("Review your changes against the latest file.");
+          }}
+          onUseLatest={() => {
+            onResolveFile("file");
+            setView("source");
+            setFeedback("Loaded the latest file.");
+          }}
+        />
       )}
       {view === "cloud" && dispatch && cloudOrigin && (
         <section className="workflow-check" aria-label="Cloud run">
@@ -846,10 +845,10 @@ function WorkflowContent({
         </div>
       )}
       {simulated && (
-        <div hidden={view !== "simulate"}>
+        <div hidden={effectiveView !== "simulate"}>
           <WorkflowSimulation
-            active={view === "simulate"}
-            document={document}
+            active={effectiveView === "simulate"}
+            document={diagnosed}
             onValidate={() => setLintOpen(true)}
             onJob={(id) => {
               focusJob.current = id;
@@ -923,7 +922,8 @@ function WorkflowContent({
             diagnostics={diagnostics}
             actions={yamlActions}
             revision={document.revision}
-            visible={view === "source"}
+            chatEditRevision={document.chatEditRevision}
+            visible={effectiveView === "source"}
             anchor={anchor}
             onEdit={onEditYaml}
             onSelectionChange={setYamlSelection}
@@ -938,106 +938,21 @@ function WorkflowContent({
           )
         )}
       </WorkflowYamlWorkspace>
-      {view === "diff" && (
-        <section
-          aria-labelledby="draft-review-heading"
-          className="draft-review"
-        >
-          <div className="draft-review-header">
-            <div>
-              <h2 id="draft-review-heading">Review draft</h2>
-              <p>
-                Base revision {document.baseRevision} · Draft revision{" "}
-                {document.revision}
-              </p>
-            </div>
-            <div className="edit-actions">
-              {document.accepted && <strong>Accepted</strong>}
-              {document.sourceKind === "draft" && (
-                <Button
-                  size="sm"
-                  color="secondary"
-                  variant="ghost"
-                  disabled={reviewing}
-                  onClick={() => void refreshReview()}
-                >
-                  Refresh diff
-                </Button>
-              )}
-            </div>
-          </div>
-          {document.diff ? (
-            <>
-              <WorkflowDiff diff={document.diff} />
-              {!document.accepted && (
-                <div className="draft-review-actions">
-                  <div className="edit-actions">
-                    <Button
-                      size="sm"
-                      color="primary"
-                      disabled={reviewing || staleReview || confirmDiscard}
-                      onClick={() => void review("accept")}
-                    >
-                      Accept draft
-                    </Button>
-                    <Button
-                      ref={discardButton}
-                      size="sm"
-                      color="secondary"
-                      variant="outline"
-                      aria-expanded={confirmDiscard}
-                      disabled={reviewing || staleReview}
-                      onClick={() =>
-                        setDiscardRevision(
-                          confirmDiscard ? null : document.revision,
-                        )
-                      }
-                    >
-                      Discard all draft changes
-                    </Button>
-                  </div>
-                  {confirmDiscard && (
-                    <>
-                      <p>
-                        Restore the original YAML and discard all changes since
-                        the draft was created?
-                      </p>
-                      <div className="edit-actions">
-                        <Button
-                          size="sm"
-                          color="secondary"
-                          variant="outline"
-                          onClick={() => {
-                            setDiscardRevision(null);
-                            discardButton.current?.focus();
-                          }}
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          size="sm"
-                          color="danger"
-                          disabled={reviewing || staleReview}
-                          onClick={() => void review("discard")}
-                        >
-                          Restore original YAML
-                        </Button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-            </>
-          ) : (
-            <p className="viewer-message">
-              This revision has no source changes.
-            </p>
-          )}
-        </section>
+      {effectiveView === "diff" && (
+        <DraftReviewPanel
+          document={document}
+          reviewing={reviewing}
+          staleReview={staleReview}
+          confirmDiscard={confirmDiscard}
+          discardButton={discardButton}
+          onRefresh={() => void refreshReview()}
+          onReview={(decision) => void review(decision)}
+          onToggleDiscard={setDiscardRevision}
+        />
       )}
 
       <div
-        hidden={view !== "graph"}
+        hidden={!showJobs}
         className="graph-workspace"
         data-blank-layout={blankDraft || undefined}
       >
@@ -1105,11 +1020,7 @@ function WorkflowContent({
               }
             />
             {(addingJob || selectedJob) && (
-              <aside
-                className="inspector"
-                aria-label="Job details"
-                aria-live="polite"
-              >
+              <aside className="inspector" aria-label="Job details">
                 {addingJob ? (
                   <AddJob
                     key={JSON.stringify([
@@ -1771,9 +1682,11 @@ export function WorkflowViewer() {
                     ? `${github.repository.owner}/${github.repository.name}`
                     : runAction
                       ? `${runAction.target.owner}/${runAction.target.repo}`
-                      : document?.path?.split("/").pop() ||
-                        document?.inspection.name ||
-                        (home ? "Daggler" : "Workflow")}
+                      : publish
+                        ? `${publish.target.owner}/${publish.target.repo}`
+                        : document?.path?.split("/").pop() ||
+                          document?.inspection.name ||
+                          (home ? "Daggler" : "Workflow")}
               </h1>
             )}
             <div className="fixture-workflow-meta">

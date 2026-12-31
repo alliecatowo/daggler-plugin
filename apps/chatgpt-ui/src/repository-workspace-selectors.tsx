@@ -209,7 +209,6 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
         expectedRepositoryId:
           runs?.expectedRepositoryId ?? expectedRepositoryId,
         workflowId,
-        pullRequestNumber,
         headSha,
       },
       { runHistory: runs },
@@ -361,7 +360,25 @@ function RepositorySelectors({ context, readTool, openTool }: Props) {
           className="workspace-selector-panel"
           role="region"
           aria-label={`Choose ${menuLabel.toLowerCase()}`}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              setMenu(undefined);
+            }
+          }}
         >
+          <div className="workspace-selector-panel-header">
+            <span>{menuLabel}</span>
+            <Button
+              size="sm"
+              color="secondary"
+              variant="ghost"
+              aria-label={`Close ${menuLabel.toLowerCase()}`}
+              onClick={() => setMenu(undefined)}
+            >
+              Close
+            </Button>
+          </div>
           {menu === "pullRequest" && (
             <form
               onSubmit={(event) => {

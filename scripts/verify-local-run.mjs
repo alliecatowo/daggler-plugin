@@ -123,7 +123,14 @@ try {
     uri: prepare._meta.ui.resourceUri,
   });
   const widget = contents[0].text;
-  assert.match(widget, /"transport":"stdio"/);
+  const envMeta = widget.match(
+    /<meta name="daggler-environment" content="([^"]+)">/,
+  );
+  assert.ok(envMeta, "Expected daggler-environment meta tag");
+  assert.equal(
+    JSON.parse(envMeta[1].replaceAll("&quot;", '"')).transport,
+    "stdio",
+  );
   const file = { name: path, resourceUri: uri };
   const entrypoint = await client.callTool({
     name: "open_workflow_file",

@@ -1,4 +1,22 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "./server.ts";
 
-await createMcpServer({ local: true }).connect(new StdioServerTransport());
+const server = createMcpServer({ local: true });
+const transport = new StdioServerTransport();
+
+let closing = false;
+const shutdown = () => {
+  if (closing) return;
+  closing = true;
+  void server.close().finally(() => process.exit(0));
+};
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);
+transport.onclose = () => {
+  if (!closing) {
+    closing = true;
+    void server.close();
+  }
+};
+
+await server.connect(transport);

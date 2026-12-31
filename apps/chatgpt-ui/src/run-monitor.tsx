@@ -19,6 +19,7 @@ export type RunMonitorHost = {
 export type TrackedRun = Extract<GitHubView, { kind: "github-run" }>;
 
 const refreshInterval = 15_000;
+const maxRefreshInterval = 60_000;
 
 export function RunMonitor({
   owner,
@@ -38,15 +39,33 @@ export function RunMonitor({
 }) {
   const [tracking, setTracking] = useState(false);
   const [pending, setPending] = useState(false);
+  const [completed, setCompleted] = useState(run.status === "completed");
   const [notice, setNotice] = useState<string>();
   const [issue, setIssue] = useState<string>();
   const [retry, setRetry] = useState(0);
   const { id, attempt, headSha } = run;
 
   useEffect(() => {
-    if (!tracking || !readTool) return;
+    setCompleted(run.status === "completed");
+  }, [run.status]);
+
+  useEffect(() => {
+    if (!tracking || !readTool || completed) return;
     let cancelled = false;
+    let failures = 0;
     let timer: number | undefined;
+
+    function schedule(delayMs: number) {
+      if (cancelled) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (document.visibilityState === "hidden") {
+          schedule(delayMs);
+          return;
+        }
+        void refresh(readTool!);
+      }, delayMs);
+    }
 
     async function refresh(read: WorkflowTool) {
       try {
@@ -59,9 +78,18 @@ export function RunMonitor({
         if (cancelled) return;
         const parsed = runDetailsSchema.safeParse(result.structuredContent);
         if (result.isError || !parsed.success) {
+          failures += 1;
           setIssue(
             "Couldn’t refresh this attempt. Its last confirmed status is shown.",
           );
+          if (failures <= 4) {
+            schedule(
+              Math.min(
+                maxRefreshInterval,
+                refreshInterval * 2 ** (failures - 1),
+              ),
+            );
+          }
           return;
         }
 
@@ -79,16 +107,29 @@ export function RunMonitor({
           return;
         }
 
+        failures = 0;
         setIssue(undefined);
         onRefresh(next);
-        if (next.run.status !== "completed") {
-          timer = window.setTimeout(() => void refresh(read), refreshInterval);
+        if (next.run.status === "completed") {
+          setCompleted(true);
+          setTracking(false);
+        } else {
+          schedule(refreshInterval);
         }
       } catch {
         if (!cancelled) {
+          failures += 1;
           setIssue(
             "Couldn’t refresh this attempt. Its last confirmed status is shown.",
           );
+          if (failures <= 4) {
+            schedule(
+              Math.min(
+                maxRefreshInterval,
+                refreshInterval * 2 ** (failures - 1),
+              ),
+            );
+          }
         }
       }
     }
@@ -99,7 +140,18 @@ export function RunMonitor({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [attempt, headSha, id, onRefresh, owner, readTool, repo, retry, tracking]);
+  }, [
+    attempt,
+    completed,
+    headSha,
+    id,
+    onRefresh,
+    owner,
+    readTool,
+    repo,
+    retry,
+    tracking,
+  ]);
 
   async function start() {
     setPending(true);
@@ -130,8 +182,7 @@ export function RunMonitor({
     }
   }
 
-  if (!readTool || (!tracking && !isPinned && run.status === "completed"))
-    return null;
+  if (!readTool || (!tracking && !isPinned && completed)) return null;
 
   if (!tracking && !isPinned) {
     return (

@@ -165,7 +165,9 @@ export function JobNodeCard({
             </small>
           )}
           {job.steps.length === 0 && (
-            <small>{job.runsOn ? "0 steps" : "Reusable workflow"}</small>
+            <small>
+              {job.uses || !job.runsOn ? "Reusable workflow" : "0 steps"}
+            </small>
           )}
         </div>
       )}

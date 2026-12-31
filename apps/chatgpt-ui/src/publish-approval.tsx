@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { WorkflowDiff } from "./workflow-diff";
 import type { PublishPreview, PublishReceipt } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
+import { parseGitHubUrl } from "./github-url";
 import { PublishRunComparison } from "./publish-run-comparison";
 import { SandboxDispatchControl } from "./sandbox-controls";
 import type { WorkflowTool } from "./workflow-lint";
@@ -25,6 +27,30 @@ export function PublishApproval({
   const preview = view.kind === "github-publish-preview";
   const dispatch =
     !preview && view.status === "published" ? view.dispatch : undefined;
+  const [submitted, setSubmitted] = useState(false);
+  const expiresMs = preview ? Date.parse(view.expiresAt) : NaN;
+  const [expired, setExpired] = useState(
+    () => preview && Number.isFinite(expiresMs) && expiresMs <= Date.now(),
+  );
+
+  useEffect(() => {
+    setSubmitted(false);
+    if (!preview || !Number.isFinite(expiresMs)) {
+      setExpired(false);
+      return;
+    }
+    const remaining = expiresMs - Date.now();
+    if (remaining <= 0) {
+      setExpired(true);
+      return;
+    }
+    setExpired(false);
+    const timer = window.setTimeout(() => setExpired(true), remaining);
+    return () => window.clearTimeout(timer);
+  }, [preview, expiresMs, view]);
+
+  const safeBranchUrl = !preview ? parseGitHubUrl(view.url) : undefined;
+
   return (
     <section className="ci-view" aria-label="Sandbox workflow publication">
       <header className="ci-section-title">
@@ -67,12 +93,22 @@ export function PublishApproval({
       {preview ? (
         <>
           <WorkflowDiff diff={view.diff} />
+          {expired && (
+            <p className="edit-feedback" role="alert">
+              This publication approval expired. Prepare a fresh preview.
+            </p>
+          )}
           <Button
             color="primary"
             size="sm"
-            onClick={() => confirm(view.approvalToken)}
+            disabled={submitted || expired}
+            onClick={() => {
+              if (submitted || expired) return;
+              setSubmitted(true);
+              confirm(view.approvalToken);
+            }}
           >
-            Confirm publication
+            {submitted ? "Publishing…" : "Confirm publication"}
           </Button>
         </>
       ) : (
@@ -85,17 +121,16 @@ export function PublishApproval({
           <p>
             Commit <code>{view.commitSha}</code>
           </p>
-          <Button
-            color="secondary"
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              const url = new URL(view.url);
-              if (url.origin === "https://github.com") openLink(url.href);
-            }}
-          >
-            Open branch on GitHub
-          </Button>
+          {safeBranchUrl && (
+            <Button
+              color="secondary"
+              variant="outline"
+              size="sm"
+              onClick={() => openLink(safeBranchUrl)}
+            >
+              Open branch on GitHub
+            </Button>
+          )}
           {dispatch && openTool && (
             <SandboxDispatchControl
               dispatch={dispatch}

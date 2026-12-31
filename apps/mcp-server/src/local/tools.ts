@@ -1,29 +1,27 @@
+import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import {
   chmod,
   mkdir,
   mkdtemp,
-  open,
   realpath,
   rm,
-  stat,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { MAX_WORKFLOW_SOURCE_LENGTH } from "@daggler/workflow";
 import { registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { localWorkflowPath } from "./files.ts";
+import { createLocalWorkflowFiles, localWorkflowPath } from "./files.ts";
 import { formatActLog, parseActLog, type LocalRunLog } from "./logs.ts";
 import { maxCommandOutput, runCommand } from "./process.ts";
 import { LocalRunError, localWorkflow } from "./workflow.ts";
 
 const defaultImage = "node:24-bookworm-slim";
-const socket = "unix:///var/run/docker.sock";
 const approvalMs = 5 * 60_000;
 const runtimeMs = 120_000;
 const maxArchiveBytes = 128 * 1024 * 1024;
@@ -31,6 +29,32 @@ const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const sign = () => randomBytes(32).toString("base64url");
 const digest = (bytes: Buffer) =>
   createHash("sha256").update(bytes).digest("hex");
+
+function resolveDockerHost(): string {
+  const configured = process.env.DAGGLER_DOCKER_HOST ?? process.env.DOCKER_HOST;
+  if (configured) {
+    if (configured.startsWith("unix://") || configured.startsWith("npipe://")) {
+      return configured;
+    }
+    throw new LocalRunError(
+      "Only local unix:// or npipe:// Docker sockets are allowed for local runs.",
+    );
+  }
+  const home = homedir();
+  const candidates = [
+    join(home, ".docker/run/docker.sock"),
+    join(home, ".colima/default/docker.sock"),
+    join(home, ".orbstack/run/docker.sock"),
+    ...(process.env.XDG_RUNTIME_DIR
+      ? [join(process.env.XDG_RUNTIME_DIR, "docker.sock")]
+      : []),
+    "/var/run/docker.sock",
+  ];
+  for (const path of candidates) {
+    if (existsSync(path)) return `unix://${path}`;
+  }
+  return "unix:///var/run/docker.sock";
+}
 
 type RunTarget = ReturnType<typeof localWorkflow> & {
   path: string;
@@ -67,15 +91,6 @@ type Run = {
   controller: AbortController;
 };
 
-const pairing = {
-  _meta: {
-    ui: {
-      resourceUri: "ui://daggler/workflow.html",
-      visibility: ["app"] as ["app"],
-    },
-  },
-};
-
 function failure(error: unknown): CallToolResult {
   return {
     isError: true,
@@ -103,27 +118,112 @@ function guarded<T>(
   };
 }
 
-export async function workflowBytes(root: string, path: string) {
-  const file = join(root, path);
-  if ((await realpath(file).catch(() => undefined)) !== file)
-    throw new LocalRunError(
-      "Use a regular workflow file in the paired checkout.",
+async function archiveRevision(
+  root: string,
+  revision: string,
+  archivePath: string,
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal,
+) {
+  await new Promise<void>((resolvePromise, rejectPromise) => {
+    if (signal.aborted) {
+      resolvePromise();
+      return;
+    }
+    const child = spawn(
+      "git",
+      [
+        "--no-optional-locks",
+        "--no-replace-objects",
+        "archive",
+        "--format=tar",
+        revision,
+      ],
+      { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] },
     );
-  const handle = await open(
-    file,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  );
+    const out = createWriteStream(archivePath, { mode: 0o600 });
+    let total = 0;
+    let settled = false;
+    const finish = (err?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+      out.destroy();
+      if (err) rejectPromise(err);
+      else resolvePromise();
+    };
+    const onAbort = () => {
+      child.kill("SIGKILL");
+      finish();
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish(
+        new LocalRunError(
+          "The selected Git revision could not be copied within the local run limits.",
+        ),
+      );
+    }, 20_000);
+    signal.addEventListener("abort", onAbort, { once: true });
+    child.stdout.on("data", (chunk: Buffer) => {
+      total += chunk.byteLength;
+      if (total > maxArchiveBytes) {
+        child.kill("SIGKILL");
+        finish(
+          new LocalRunError(
+            "The selected Git revision exceeds the 128 MiB archive limit.",
+          ),
+        );
+        return;
+      }
+      if (!out.write(chunk)) {
+        child.stdout.pause();
+        out.once("drain", () => child.stdout.resume());
+      }
+    });
+    child.stderr.resume();
+    child.on("error", () =>
+      finish(
+        new LocalRunError(
+          "The selected Git revision could not be copied within the local run limits.",
+        ),
+      ),
+    );
+    out.on("error", () => {
+      child.kill("SIGKILL");
+      finish(
+        new LocalRunError(
+          "The selected Git revision could not be written for local execution.",
+        ),
+      );
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      if (code !== 0) {
+        finish(
+          new LocalRunError(
+            "The selected Git revision could not be copied within the local run limits.",
+          ),
+        );
+        return;
+      }
+      out.end(() => finish());
+    });
+  });
+}
+
+async function readLocalWorkflowBytes(root: string, path: string) {
   try {
-    const fileStat = await handle.stat();
-    if (!fileStat.isFile() || fileStat.size > MAX_WORKFLOW_SOURCE_LENGTH)
-      throw new LocalRunError("Use a regular workflow file under 256 KiB.");
-    const bytes = Buffer.alloc(MAX_WORKFLOW_SOURCE_LENGTH + 1);
-    const { bytesRead } = await handle.read(bytes, 0, bytes.length, 0);
-    if (bytesRead > MAX_WORKFLOW_SOURCE_LENGTH)
-      throw new LocalRunError("Use a workflow file under 256 KiB.");
-    return bytes.subarray(0, bytesRead);
-  } finally {
-    await handle.close();
+    const files = createLocalWorkflowFiles(root);
+    const snapshot = await files.read(path);
+    return Buffer.from(snapshot.source, "utf8");
+  } catch (error) {
+    throw new LocalRunError(
+      error instanceof Error && error.message.includes("256 KiB")
+        ? "Use a workflow file under 256 KiB."
+        : "Use a regular workflow file in the paired checkout.",
+    );
   }
 }
 
@@ -139,10 +239,16 @@ function appendLog(run: Run, log: LocalRunLog) {
   let size = logSize(log);
   if (size > maxCommandOutput) {
     run.truncated = true;
-    const tail = Buffer.from(formatActLog(log)).subarray(
-      -(maxCommandOutput - 6),
-    );
-    log = { level: log.level, text: "… " + tail.toString("utf8") };
+    const raw = Buffer.from(formatActLog(log), "utf8");
+    const keep = Math.max(0, maxCommandOutput - 16);
+    let offset = Math.max(0, raw.byteLength - keep);
+    while (offset < raw.byteLength && (raw[offset]! & 0xc0) === 0x80) {
+      offset++;
+    }
+    log = {
+      level: log.level,
+      text: "… " + raw.subarray(offset).toString("utf8"),
+    };
     size = logSize(log);
   }
   run.logs.push(log);
@@ -181,8 +287,17 @@ export function registerLocalRunTools(
   {
     workspaceRoot,
     image = defaultImage,
-  }: { workspaceRoot: string; image?: string },
+    resourceUri = "ui://daggler/workflow.html",
+  }: { workspaceRoot: string; image?: string; resourceUri?: string },
 ) {
+  const pairingMeta = {
+    _meta: {
+      ui: {
+        resourceUri,
+        visibility: ["app"] as ["app"],
+      },
+    },
+  };
   let approval: Approval | undefined;
   let currentRun: Run | undefined;
   let previousRun: Run | undefined;
@@ -194,7 +309,7 @@ export function registerLocalRunTools(
       XDG_CACHE_HOME: join(home, "cache"),
       XDG_CONFIG_HOME: join(home, "config"),
       DOCKER_CONFIG: join(home, "docker"),
-      DOCKER_HOST: socket,
+      DOCKER_HOST: resolveDockerHost(),
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_TERMINAL_PROMPT: "0",
@@ -266,7 +381,8 @@ export function registerLocalRunTools(
       temporary = await mkdtemp(join(await realpath(tmpdir()), "daggler-act-"));
       const env = environment(temporary);
       const source =
-        draftBytes ?? (await workflowBytes(target.workspace, target.path));
+        draftBytes ??
+        (await readLocalWorkflowBytes(target.workspace, target.path));
       if (
         digest(source) !== target.sha256 ||
         (await revision(target.workspace, env)) !== target.revision
@@ -287,21 +403,14 @@ export function registerLocalRunTools(
       await mkdir(checkout);
       await writeFile(workflow, source);
       await writeFile(empty, "");
-      const copied = await runCommand(
-        "git",
-        ["archive", "--format=tar", "--output", archive, target.revision],
-        {
-          cwd: target.workspace,
-          env,
-          signal,
-          timeoutMs: 20_000,
-        },
+      await archiveRevision(
+        target.workspace,
+        target.revision,
+        archive,
+        env,
+        signal,
       );
       if (signal.aborted) return;
-      if (copied.code !== 0 || (await stat(archive)).size > maxArchiveBytes)
-        throw new LocalRunError(
-          "The selected Git revision could not be copied within the local run limits.",
-        );
       const extracted = await runCommand(
         "tar",
         ["-xf", archive, "-C", checkout],
@@ -312,6 +421,7 @@ export function registerLocalRunTools(
           timeoutMs: 20_000,
         },
       );
+      await rm(archive, { force: true }).catch(() => {});
       if (signal.aborted) return;
       if (extracted.code !== 0)
         throw new LocalRunError(
@@ -337,6 +447,26 @@ export function registerLocalRunTools(
 
       run.status = "running";
       let completedJob = false;
+      const runLabel = `daggler.run=${run.handle}`;
+      const stopContainers = () => {
+        void runCommand(
+          "docker",
+          ["ps", "-q", "--filter", `label=${runLabel}`],
+          { cwd: temporary!, env, timeoutMs: 4000 },
+        )
+          .then((res) => {
+            const ids = res.output
+              .split(/\s+/)
+              .filter((id) => /^[a-f0-9]{12,64}$/.test(id));
+            if (ids.length === 0) return;
+            return runCommand("docker", ["rm", "-f", ...ids], {
+              cwd: temporary!,
+              env,
+              timeoutMs: 5000,
+            });
+          })
+          .catch(() => {});
+      };
       const result = await runCommand(
         "act",
         [
@@ -360,6 +490,8 @@ export function registerLocalRunTools(
           "-",
           "--container-options-policy",
           "restrict",
+          "--container-options",
+          `--label ${runLabel}`,
           "--network",
           "none",
           "--concurrent-jobs",
@@ -378,6 +510,7 @@ export function registerLocalRunTools(
           env,
           signal,
           timeoutMs: runtimeMs,
+          onForceKill: stopContainers,
           onLine: (line, clipped) => {
             if (clipped) {
               appendLog(run, {
@@ -387,8 +520,8 @@ export function registerLocalRunTools(
               run.truncated = true;
               return;
             }
-            const { log, completedJob: succeeded } = parseActLog(line);
-            completedJob ||= succeeded;
+            const { log, completedJob: finished } = parseActLog(line);
+            completedJob ||= finished;
             appendLog(run, log);
           },
         },
@@ -423,7 +556,7 @@ export function registerLocalRunTools(
     server,
     "prepare_local_run",
     {
-      ...pairing,
+      ...pairingMeta,
       title: "Review local workflow execution",
       inputSchema: {
         path: localWorkflowPath,
@@ -449,7 +582,9 @@ export function registerLocalRunTools(
         const displayed = Buffer.from(source);
         if (displayed.byteLength > MAX_WORKFLOW_SOURCE_LENGTH)
           throw new LocalRunError("Use a workflow file under 256 KiB.");
-        const bytes = draft ? displayed : await workflowBytes(workspace, path);
+        const bytes = draft
+          ? displayed
+          : await readLocalWorkflowBytes(workspace, path);
         if (!bytes.equals(displayed))
           throw new LocalRunError(
             "The displayed workflow differs from the paired checkout. Open the matching local file to review execution.",
@@ -497,7 +632,7 @@ export function registerLocalRunTools(
     server,
     "execute_local_run",
     {
-      ...pairing,
+      ...pairingMeta,
       title: "Run reviewed workflow locally",
       inputSchema: { approvalToken: tokenSchema },
       annotations: {
@@ -549,7 +684,7 @@ export function registerLocalRunTools(
     server,
     "get_local_run",
     {
-      ...pairing,
+      ...pairingMeta,
       title: "Read local run evidence",
       inputSchema: { runHandle: tokenSchema },
       annotations: { readOnlyHint: true },
@@ -561,7 +696,7 @@ export function registerLocalRunTools(
     server,
     "cancel_local_run",
     {
-      ...pairing,
+      ...pairingMeta,
       title: "Cancel local workflow execution",
       inputSchema: { runHandle: tokenSchema },
       annotations: {

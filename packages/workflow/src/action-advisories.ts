@@ -1,5 +1,8 @@
-import type { Report } from "./inspection-rules.ts";
-import { reviewedActionReleaseCommits } from "./schema.ts";
+import type { Report } from "./constants.ts";
+import {
+  additionalReviewedActionPins,
+  reviewedActionReleaseCommits,
+} from "./schema.ts";
 
 type ActionMetadata = {
   majors: readonly number[];
@@ -16,6 +19,32 @@ type ActionMetadata = {
 // A deliberately small index of upstream action.yml descriptions. Entries apply
 // to known release lines only. Immutable pins must be mapped to a reviewed release.
 const catalog: Record<string, ActionMetadata> = {
+  "actions/checkout": {
+    majors: [4, 5, 6, 7],
+    known: [
+      "repository",
+      "ref",
+      "token",
+      "ssh-key",
+      "ssh-known-hosts",
+      "ssh-strict",
+      "ssh-user",
+      "persist-credentials",
+      "path",
+      "clean",
+      "filter",
+      "sparse-checkout",
+      "sparse-checkout-cone-mode",
+      "fetch-depth",
+      "fetch-tags",
+      "show-progress",
+      "lfs",
+      "submodules",
+      "set-safe-directory",
+      "github-server-url",
+    ],
+    outputs: ["ref", "commit"],
+  },
   "actions/setup-node": {
     majors: [4, 5, 6, 7],
     known: [
@@ -91,26 +120,29 @@ const catalog: Record<string, ActionMetadata> = {
   },
 };
 
-const reviewedPins = new Map(
+const reviewedPins = new Map<string, string>(
   Object.entries(reviewedActionReleaseCommits).map(([release, sha]) => [
-    `${release.split("@")[0]}@${sha}`,
+    `${release.split("@")[0].toLowerCase()}@${sha.toLowerCase()}`,
     release.split("@")[1],
   ]),
 );
-reviewedPins.set(
-  "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",
-  "v7.0.0",
-);
+for (const [pinned, tag] of Object.entries(additionalReviewedActionPins)) {
+  reviewedPins.set(pinned.toLowerCase(), tag);
+}
 
 function actionMetadata(value: unknown) {
   if (typeof value !== "string") return;
-  const reference = /^([\w.-]+\/[\w.-]+)@([^@\s]+)$/.exec(value.toLowerCase());
+  const trimmed = value.trim();
+  const reference = /^([\w.-]+\/[\w.-]+(?:\/[^@\s]+)?)@([^@\s]+)$/.exec(
+    trimmed.toLowerCase(),
+  );
   if (!reference) return;
   const [, action, suppliedRef] = reference;
   if (!Object.hasOwn(catalog, action)) return;
   const metadata = catalog[action];
   const ref = reviewedPins.get(`${action}@${suppliedRef}`) ?? suppliedRef;
-  const major = Number(/^v(\d+)(?:\.\d+){0,2}$/.exec(ref)?.[1]);
+  const majorMatch = /^v(\d+)(?:\.\d+){0,2}(?:-[A-Za-z0-9.-]+)?$/.exec(ref);
+  const major = majorMatch ? Number(majorMatch[1]) : NaN;
   return { action, suppliedRef, metadata, ref, major };
 }
 
@@ -120,6 +152,13 @@ export function inspectActionInputs(
   path: (string | number)[],
   report: Report,
 ) {
+  if (withValue != null && !(withValue instanceof Map)) {
+    report("STEP_WITH_MAPPING", "The step with field must be a YAML mapping.", [
+      ...path,
+      "with",
+    ]);
+    return;
+  }
   const match = actionMetadata(value);
   if (!match) return;
   const { action, suppliedRef, metadata, ref, major } = match;
@@ -133,12 +172,17 @@ export function inspectActionInputs(
     );
   }
   if (!metadata.majors.includes(major)) return;
-  if (withValue != null && !(withValue instanceof Map)) return;
-  const inputs = new Map<string, { key: string; value: unknown }>();
+  const inputs = new Map<
+    string,
+    { key: string | number | boolean; value: unknown }
+  >();
   if (withValue instanceof Map) {
     for (const [key, input] of withValue) {
-      if (typeof key !== "string") continue;
-      inputs.set(key.toLowerCase(), { key, value: input });
+      const textKey = String(key);
+      inputs.set(textKey.toLowerCase(), {
+        key: typeof key === "string" || typeof key === "number" ? key : textKey,
+        value: input,
+      });
     }
   }
 
@@ -160,7 +204,10 @@ export function inspectActionInputs(
       report(
         "ACT003",
         `${action} requires a value for with.${required}.`,
-        input ? [...path, "with", input.key] : usesPath,
+        input &&
+          (typeof input.key === "string" || typeof input.key === "number")
+          ? [...path, "with", input.key]
+          : usesPath,
         { severity: "warning" },
       );
     }
@@ -169,11 +216,18 @@ export function inspectActionInputs(
   if (!metadata.known) return;
   const knownInputs = [...metadata.known, ...extraInputs];
   for (const [input, { key }] of inputs) {
-    if (knownInputs.includes(input) || !/^[\w-]{1,80}$/.test(key)) continue;
+    if (knownInputs.includes(input)) continue;
+    const displayKey = String(key)
+      .slice(0, 80)
+      .replace(/[\x00-\x1f\x7f]/g, "");
+    const anchorPath =
+      typeof key === "string" || typeof key === "number"
+        ? [...path, "with", key]
+        : [...path, "with"];
     report(
       "ACT004",
-      `Check with.${key} against the inputs supported by ${action}@${ref}.`,
-      [...path, "with", key],
+      `Check with.${displayKey} against the inputs supported by ${action}@${ref}.`,
+      anchorPath,
       { severity: exactExtraInputs ? "warning" : "info" },
     );
   }

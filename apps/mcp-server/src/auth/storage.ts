@@ -1,13 +1,13 @@
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  randomBytes,
-} from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { randomBytes } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/sdk/shared/auth.js";
+import {
+  assertAes256Key,
+  sealJson,
+  sha256Base64Url,
+  unsealJson,
+} from "../crypto.ts";
+import { openDatabase, safeRollback } from "../db.ts";
 
 export type ScopedGrant = {
   scopes?: string[];
@@ -51,6 +51,7 @@ type Records = {
   client: OAuthClientInformationFull;
   pending: Pending;
   code: AuthorizationCode;
+  usedCode: GrantReference;
   access: GrantReference;
   refresh: GrantReference;
   usedRefresh: GrantReference;
@@ -62,7 +63,7 @@ export function now() {
 }
 
 export function digest(value: string) {
-  return createHash("sha256").update(value).digest("base64url");
+  return sha256Base64Url(value);
 }
 
 export function opaque() {
@@ -75,14 +76,9 @@ export class AuthStore {
   private lastCleanup = 0;
 
   constructor(path: string, encryptionKey: Buffer) {
-    this.encryptionKey = encryptionKey;
-    if (path !== ":memory:") {
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-    }
-    this.db = new DatabaseSync(path);
+    this.encryptionKey = assertAes256Key(encryptionKey);
+    this.db = openDatabase(path);
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS oauth_records (
         kind TEXT NOT NULL,
         lookup TEXT NOT NULL,
@@ -112,31 +108,11 @@ export class AuthStore {
   }
 
   private seal(lookup: string, value: unknown) {
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.encryptionKey, iv);
-    cipher.setAAD(Buffer.from(lookup));
-    const encoded = Buffer.concat([
-      cipher.update(JSON.stringify(value), "utf8"),
-      cipher.final(),
-    ]);
-    return Buffer.concat([iv, cipher.getAuthTag(), encoded]);
+    return sealJson(this.encryptionKey, lookup, value);
   }
 
   private unseal<T>(lookup: string, payload: Uint8Array): T {
-    const bytes = Buffer.from(payload);
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      this.encryptionKey,
-      bytes.subarray(0, 12),
-    );
-    decipher.setAAD(Buffer.from(lookup));
-    decipher.setAuthTag(bytes.subarray(12, 28));
-    return JSON.parse(
-      Buffer.concat([
-        decipher.update(bytes.subarray(28)),
-        decipher.final(),
-      ]).toString("utf8"),
-    ) as T;
+    return unsealJson<T>(this.encryptionKey, lookup, payload);
   }
 
   private cleanup() {
@@ -185,6 +161,35 @@ export class AuthStore {
         )
         .run(this.seal(lookup, value), kind, lookup, now()).changes === 1
     );
+  }
+
+  getWithExpiry<K extends keyof Records>(
+    kind: K,
+    key: string,
+  ): { value: Records[K]; expires: number } | undefined {
+    const lookup = this.lookup(kind, key);
+    const row = this.db
+      .prepare(
+        "SELECT payload, expires FROM oauth_records WHERE kind = ? AND lookup = ? AND expires > ?",
+      )
+      .get(kind, lookup, now()) as
+      { payload: Uint8Array; expires: number } | undefined;
+    return (
+      row && {
+        value: this.unseal<Records[K]>(lookup, row.payload),
+        expires: row.expires,
+      }
+    );
+  }
+
+  take<K extends keyof Records>(kind: K, key: string): Records[K] | undefined {
+    const lookup = this.lookup(kind, key);
+    const row = this.db
+      .prepare(
+        "DELETE FROM oauth_records WHERE kind = ? AND lookup = ? AND expires > ? RETURNING payload",
+      )
+      .get(kind, lookup, now()) as { payload: Uint8Array } | undefined;
+    return row && this.unseal<Records[K]>(lookup, row.payload);
   }
 
   delete(kind: keyof Records, key: string) {
@@ -260,7 +265,7 @@ export class AuthStore {
       this.db.exec("COMMIT");
       return result;
     } catch (error) {
-      this.db.exec("ROLLBACK");
+      safeRollback(this.db);
       throw error;
     }
   }

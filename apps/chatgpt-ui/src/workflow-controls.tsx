@@ -547,18 +547,25 @@ export function EditJob({
   commit: Commit;
 }) {
   const [adding, setAdding] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [selectedNeed, setSelectedNeed] = useState("");
   const otherJobs = availableJobs.filter(
     (id) => id !== jobId && !prerequisites.includes(id),
   );
+  const activeNeed = otherJobs.includes(selectedNeed) ? selectedNeed : "";
   return (
     <div className="edit-form">
       <form
         onSubmit={(event) => {
           event.preventDefault();
+          if (saving) return;
           const runsOn = String(
             new FormData(event.currentTarget).get("runner"),
           ).trim();
-          void commit({ type: "job.setRunner", jobId, runsOn });
+          setSaving(true);
+          void commit({ type: "job.setRunner", jobId, runsOn }).finally(() =>
+            setSaving(false),
+          );
         }}
       >
         <label>
@@ -568,10 +575,17 @@ export function EditJob({
             name="runner"
             defaultValue={runner ?? ""}
             maxLength={256}
+            disabled={saving}
             required
           />
         </label>
-        <Button type="submit" color="secondary" variant="soft" size="sm">
+        <Button
+          type="submit"
+          color="secondary"
+          variant="soft"
+          size="sm"
+          disabled={saving}
+        >
           Set runner
         </Button>
       </form>
@@ -579,13 +593,28 @@ export function EditJob({
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            const need = String(new FormData(event.currentTarget).get("need"));
-            void commit({ type: "job.addNeed", jobId, need });
+            if (saving || !activeNeed) return;
+            setSaving(true);
+            void commit({
+              type: "job.addNeed",
+              jobId,
+              need: activeNeed,
+            })
+              .then((ok) => {
+                if (ok) setSelectedNeed("");
+              })
+              .finally(() => setSaving(false));
           }}
         >
           <label>
             Add prerequisite
-            <select name="need" defaultValue="" required>
+            <select
+              name="need"
+              value={activeNeed}
+              disabled={saving}
+              onChange={(event) => setSelectedNeed(event.currentTarget.value)}
+              required
+            >
               <option value="" disabled>
                 Select a job
               </option>
@@ -596,7 +625,13 @@ export function EditJob({
               ))}
             </select>
           </label>
-          <Button type="submit" color="secondary" variant="soft" size="sm">
+          <Button
+            type="submit"
+            color="secondary"
+            variant="soft"
+            size="sm"
+            disabled={saving || !activeNeed}
+          >
             Connect
           </Button>
         </form>
@@ -607,7 +642,14 @@ export function EditJob({
           color="secondary"
           variant="ghost"
           size="sm"
-          onClick={() => void commit({ type: "job.removeNeed", jobId, need })}
+          disabled={saving}
+          onClick={() => {
+            if (saving) return;
+            setSaving(true);
+            void commit({ type: "job.removeNeed", jobId, need }).finally(() =>
+              setSaving(false),
+            );
+          }}
         >
           Disconnect {need}
         </Button>
@@ -616,6 +658,7 @@ export function EditJob({
         color="secondary"
         variant="soft"
         size="sm"
+        disabled={saving}
         onClick={() => setAdding(!adding)}
         aria-expanded={adding}
       >
@@ -625,23 +668,39 @@ export function EditJob({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+            if (saving) return;
             const run = String(
               new FormData(event.currentTarget).get("run"),
             ).trim();
+            setSaving(true);
             void commit({
               type: "step.add",
               jobId,
               step: { type: "run", run },
-            }).then((success) => {
-              if (success) setAdding(false);
-            });
+            })
+              .then((success) => {
+                if (success) setAdding(false);
+              })
+              .finally(() => setSaving(false));
           }}
         >
           <label>
             Command
-            <Textarea name="run" required rows={2} maxLength={16384} />
+            <Textarea
+              name="run"
+              required
+              rows={2}
+              maxLength={16384}
+              disabled={saving}
+            />
           </label>
-          <Button type="submit" color="secondary" variant="soft" size="sm">
+          <Button
+            type="submit"
+            color="secondary"
+            variant="soft"
+            size="sm"
+            disabled={saving}
+          >
             Add step
           </Button>
         </form>
@@ -732,7 +791,17 @@ export function EditStep({
   }
 
   return (
-    <form className="edit-form" onSubmit={(event) => void submit(event)}>
+    <form
+      className="edit-form"
+      onSubmit={(event) => void submit(event)}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !saving) {
+          event.preventDefault();
+          event.stopPropagation();
+          close();
+        }
+      }}
+    >
       <fieldset className="min-w-0">
         <legend className="mb-1 text-xs">Step type</legend>
         <Select

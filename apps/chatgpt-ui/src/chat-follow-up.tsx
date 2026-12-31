@@ -50,7 +50,7 @@ function draftEditInstructions() {
   return "If I ask for changes, apply them to this exact private draft at the stated revision, then show its diff. If this message names competing targets, ask which one to use. If the revision changed, ask me to reopen the draft and review it before retrying.";
 }
 
-export function editDraftPrompt(document: WorkflowDocument) {
+function editDraftPrompt(document: WorkflowDocument) {
   const context = draftChatContext(document);
   return context
     ? `${context} ${draftEditInstructions()}\n\nMy request: `
@@ -409,6 +409,12 @@ export function AskChatGPTAction({
           error: true,
         });
       }
+    } catch {
+      setReceipt({
+        prompt,
+        text: "Couldn’t reach chat. Copy the prompt below to send it manually.",
+        error: true,
+      });
     } finally {
       requestPending.current = false;
       setPending(false);

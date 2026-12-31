@@ -112,32 +112,9 @@
 .node-outline {
   padding: 8px 14px 10px;
 }
-.node-step {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  min-width: 0;
-}
-.node-step svg {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  color: var(--color-text-secondary);
-}
-.job-tile .node-step span,
 .node-outline small {
   font-size: 11px;
   color: var(--color-text-secondary);
-}
-.graph .job-tile-add {
-  position: absolute;
-  inset-inline-end: 6px;
-  top: 5px;
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-subtle);
-}
-.job-tile:has(.job-tile-add) .node-heading {
-  padding-right: 36px;
 }
 .excerpt-line,
 .failed-step-row {

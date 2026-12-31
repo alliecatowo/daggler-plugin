@@ -2,7 +2,7 @@
 export type FieldScalar = string | number | boolean | null;
 export type FieldMap = Record<string, FieldScalar>;
 export type FieldValue = FieldScalar | FieldScalar[] | FieldMap | FieldMap[];
-export type FieldControl =
+type FieldControl =
   | "tokens"
   | "multi"
   | "typedList"
@@ -170,6 +170,10 @@ for (const [key, value, where] of [
   ["branches-ignore", "archive/**", "pull_request"],
   ["paths", "src/**", "pull_request"],
   ["paths-ignore", "docs/**", "pull_request"],
+  ["branches", "main", "push"],
+  ["branches-ignore", "archive/**", "push"],
+  ["paths", "src/**", "push"],
+  ["paths-ignore", "docs/**", "push"],
   ["tags", "v*", "push"],
   ["tags-ignore", "preview-*", "push"],
 ]) {
@@ -382,6 +386,13 @@ runner(
   "Choose an eligible runner inside the group.",
 );
 runner(
+  "runs-on.labels",
+  "Group labels",
+  "tokens",
+  ["self-hosted", "linux-x64"],
+  "All labels must match a runner inside the group.",
+);
+runner(
   "snapshot",
   "Image snapshot",
   "text",
@@ -480,7 +491,7 @@ step(
   "uses",
   "Action reference",
   "reference",
-  "actions/checkout@v7",
+  "actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683",
   "Choose a local path, remote action with ref, or Docker reference.",
 );
 step(
@@ -676,3 +687,4 @@ add(
   "Forward accessible caller secrets to an eligible workflow.",
   ["inherit"],
 );
+Object.freeze(workflowFields);

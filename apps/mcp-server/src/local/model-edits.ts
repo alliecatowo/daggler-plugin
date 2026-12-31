@@ -149,6 +149,8 @@ export function registerLocalModelEdits(server: McpServer, files: Files) {
           nextSource = edit.source;
         }
         const changed = nextSource !== current.source;
+        if (Buffer.byteLength(nextSource, "utf8") > MAX_WORKFLOW_SOURCE_LENGTH)
+          return rejected("The resulting workflow exceeds the 256 KiB limit.");
         const { outcome, snapshot } = await files.save(
           path,
           expectedVersion,

@@ -114,11 +114,23 @@ export function WorkspaceJobSelectors({
 }: JobSelectorProps) {
   const [menu, setMenu] = useState<"rerun" | "jobs">();
   const [history, setHistory] = useState<History>();
+  const activeMenuRef = useRef<"rerun" | "jobs" | undefined>(undefined);
   const group = useRef<HTMLDivElement>(null);
   const rerunTrigger = useRef<HTMLButtonElement>(null);
   const jobsTrigger = useRef<HTMLButtonElement>(null);
   const popover = useRef<HTMLDivElement>(null);
   const id = useId();
+  const scopeKey = scope
+    ? "runId" in scope
+      ? `run:${scope.owner}/${scope.repo}:${scope.runId}:${scope.attempt}`
+      : `repo:${scope.owner}/${scope.repo}:${scope.expectedRepositoryId}:${scope.workflowId}:${scope.ref}`
+    : "";
+  useEffect(() => {
+    setHistory(undefined);
+  }, [scopeKey]);
+  useEffect(() => {
+    activeMenuRef.current = menu;
+  }, [menu]);
   const attemptScope = scope && "runId" in scope ? scope : undefined;
   const latest = history?.kind === "attempts" ? history.latest : undefined;
   const lastAttempt = latest?.attempt ?? attemptScope?.attempt ?? 0;
@@ -144,8 +156,8 @@ export function WorkspaceJobSelectors({
       )
         setMenu(undefined);
     };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [menu]);
 
   useEffect(() => {
@@ -165,7 +177,10 @@ export function WorkspaceJobSelectors({
   }, [menu, scope, readTool]);
 
   function choose(action: () => void) {
-    (menu === "rerun" ? rerunTrigger : jobsTrigger).current?.focus();
+    (activeMenuRef.current === "rerun"
+      ? rerunTrigger
+      : jobsTrigger
+    ).current?.focus();
     setMenu(undefined);
     action();
   }

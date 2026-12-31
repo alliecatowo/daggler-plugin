@@ -24,6 +24,16 @@
   overflow: auto;
   padding: 6px;
 }
+.workspace-selector-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 6px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
 .workspace-selector-panel p {
   margin: 6px;
 }

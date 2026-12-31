@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import {
   boundRunActionSchema,
   type BoundRunAction,
@@ -7,6 +7,7 @@ import {
 } from "@daggler/ci-contracts";
 
 import { ApprovalStore, APPROVAL_RETENTION_MS } from "../approvals/store.ts";
+import { openDatabase } from "../db.ts";
 
 type RerunTarget = Extract<BoundRunAction, { action: "rerun" }>;
 
@@ -15,11 +16,8 @@ export class RunActionStore {
   readonly #approvals: ApprovalStore<BoundRunAction>;
 
   constructor(path: string) {
-    this.#db = new DatabaseSync(path);
+    this.#db = openDatabase(path);
     this.#db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
-
       CREATE TABLE IF NOT EXISTS ci_run_rerun_claims (
         repository_id INTEGER NOT NULL,
         run_id INTEGER NOT NULL,
@@ -28,6 +26,8 @@ export class RunActionStore {
         claimed_at INTEGER NOT NULL,
         PRIMARY KEY (repository_id, run_id, attempt)
       ) STRICT;
+      CREATE INDEX IF NOT EXISTS ci_run_rerun_claims_at
+        ON ci_run_rerun_claims (claimed_at);
     `);
     this.#approvals = new ApprovalStore(this.#db, "run", (target) =>
       boundRunActionSchema.parse(target),

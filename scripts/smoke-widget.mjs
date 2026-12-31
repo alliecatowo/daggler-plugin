@@ -2147,7 +2147,10 @@ try {
     /- name: Check formatting/,
   );
   assert.ok(
-    (await sourceAnchor.locator("xpath=..").locator(".hljs-attr").count()) > 0,
+    (await sourceAnchor
+      .locator("xpath=..")
+      .locator(".tok-propertyName")
+      .count()) > 0,
   );
   assert.equal(
     await sourceAnchor.evaluate(

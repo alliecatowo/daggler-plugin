@@ -1,5 +1,10 @@
 import { parseDocument, stringify } from "yaml";
 import { z } from "zod";
+import {
+  isSafeIdentifier,
+  MAX_STEP_INDEX,
+  MAX_WORKFLOW_SOURCE_LENGTH,
+} from "./constants.ts";
 import { workflowJobIdSchema } from "./schema.ts";
 import {
   workflowFields,
@@ -9,12 +14,19 @@ import {
 
 const atom = z.union([
   z.string().max(16_384),
-  z.number().finite(),
+  z.number(),
   z.boolean(),
   z.null(),
 ]);
 const fieldMap = z
-  .record(z.string().min(1).max(256), atom)
+  .record(
+    z
+      .string()
+      .min(1)
+      .max(256)
+      .refine(isSafeIdentifier, "Reserved key rejected."),
+    atom,
+  )
   .refine((value) => Object.keys(value).length <= 128);
 export const workflowFieldValue = z.union([
   atom,
@@ -31,12 +43,13 @@ export const workflowFieldCommandSchema = z.strictObject({
     .max(200)
     .refine((id) => registry.has(id), "Unknown workflow field."),
   jobId: workflowJobIdSchema.optional(),
-  stepIndex: z.number().int().min(0).max(9999).optional(),
+  stepIndex: z.number().int().min(0).max(MAX_STEP_INDEX).optional(),
   binding: z
     .string()
     .min(1)
     .max(100)
     .regex(/^[A-Za-z_][A-Za-z0-9_-]*$/)
+    .refine(isSafeIdentifier, "Reserved binding rejected.")
     .optional(),
   value: workflowFieldValue,
 });
@@ -86,11 +99,21 @@ export function lookupField(id: string) {
 export function isRegistrySecretReference(value: unknown) {
   return (
     typeof value === "string" &&
-    /^\s*\$\{\{\s*secrets(?:\.[A-Za-z_][A-Za-z0-9_]*|\[(['"])[A-Za-z_][A-Za-z0-9_]*\1\])\s*\}\}\s*$/.test(
+    /^\s*\$\{\{\s*secrets(?:\.[A-Za-z_][A-Za-z0-9_]*|\['[A-Za-z_][A-Za-z0-9_]*'\])\s*\}\}\s*$/.test(
       value,
     )
   );
 }
+
+function isWholeExpression(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    /^\s*\$\{\{\s*[\s\S]*\S[\s\S]*\}\}\s*$/.test(value) &&
+    !/\}\}[\s\S]*\S/.test(value.replace(/\}\}\s*$/, ""))
+  );
+}
+
+const cronPattern = /^[\d*,/-]+(?:\s+[\d*,/-]+){4}$/;
 
 export function fieldValueError(
   spec: FieldSpec,
@@ -112,10 +135,22 @@ export function fieldValueError(
       valid = typeof value === "string" && spec.options.includes(value);
       break;
     case "tokens":
-    case "multi":
       valid =
         Array.isArray(value) &&
         value.every((v) => typeof v === "string" && v.trim()) &&
+        value.length > 0;
+      break;
+    case "multi":
+      valid =
+        Array.isArray(value) &&
+        value.every(
+          (v) =>
+            typeof v === "string" &&
+            v.trim() &&
+            (spec.path.endsWith(".needs") ||
+              spec.options.length === 0 ||
+              spec.options.includes(v)),
+        ) &&
         (spec.path.endsWith(".needs") || value.length > 0);
       break;
     case "typedList":
@@ -132,8 +167,13 @@ export function fieldValueError(
     case "objects":
       valid =
         Array.isArray(value) &&
+        value.length > 0 &&
         value.every(
-          (v) => v !== null && typeof v === "object" && !Array.isArray(v),
+          (v) =>
+            v !== null &&
+            typeof v === "object" &&
+            !Array.isArray(v) &&
+            Object.keys(v).length > 0,
         );
       break;
     case "map":
@@ -161,12 +201,21 @@ export function fieldValueError(
       valid = true;
       break;
     case "scalar":
-      valid = value !== null && typeof value !== "object";
+      valid =
+        value !== null &&
+        typeof value !== "object" &&
+        (typeof value !== "string" || value.trim().length > 0);
       break;
     default:
       valid = typeof value === "string" && !!value.trim();
   }
   if (!valid) return "Choose a value supported by this field.";
+  if (
+    spec.path.endsWith(".cron") &&
+    (typeof value !== "string" || !cronPattern.test(value.trim()))
+  ) {
+    return "Use a valid five-field cron expression.";
+  }
   if (
     spec.type === "permissions" &&
     typeof value === "object" &&
@@ -203,25 +252,33 @@ export function fieldValueError(
   }
   if (
     spec.path.endsWith(".credentials.password") &&
-    !(typeof value === "string" && /^\$\{\{\s*secrets(?:\.|\[)/.test(value))
+    !isRegistrySecretReference(value)
   )
-    return "Use a GitHub secret reference for the registry password.";
+    return "Use a named GitHub secret reference for the registry password.";
   if (
     spec.scope === "Workflow call" &&
     spec.type === "map" &&
     spec.path.endsWith(".secrets") &&
     Object.values(value as Record<string, unknown>).some(
-      (v) => typeof v !== "string" || !/^\$\{\{/.test(v),
+      (v) =>
+        !isWholeExpression(v) ||
+        /^\s*\$\{\{\s*(?:'(?:''|[^'])*'|"[^"]*"|\d+|true|false|null)\s*\}\}\s*$/i.test(
+          String(v),
+        ),
     )
   )
-    return "Bind each secret name to an expression.";
+    return "Bind each secret name to a secret expression.";
 }
 
 export function readFieldValues(source: string): Record<string, unknown> {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return {};
   try {
     const doc = parseDocument(source, { prettyErrors: false, schema: "core" });
     if (doc.errors.length) return {};
-    return doc.toJS({ maxAliasCount: 32 }) ?? {};
+    const parsed: unknown = doc.toJS({ maxAliasCount: 32 });
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
   } catch {
     return {};
   }
@@ -233,8 +290,14 @@ export function valueAtPath(
 ): unknown {
   let value = model;
   for (const key of path) {
-    if (!value || typeof value !== "object" || !Object.hasOwn(value, key))
-      return undefined;
+    if (!value || typeof value !== "object") return undefined;
+    if (Array.isArray(value)) {
+      if (typeof key !== "number" || key < 0 || key >= value.length)
+        return undefined;
+      value = value[key];
+      continue;
+    }
+    if (!Object.hasOwn(value, key)) return undefined;
     value = (value as Record<string | number, unknown>)[key];
   }
   return value;

@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
+import { assertAes256Key, sealJson, unsealJson } from "../crypto.ts";
+import { openDatabase, safeRollback } from "../db.ts";
 import {
   ciEventSchema,
   type CiEvent,
@@ -41,6 +42,7 @@ interface EncryptedRow {
 }
 
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1_000;
+const CLAIM_LEASE_MS = 30_000;
 const MAX_ATTEMPTS = 5;
 const MAX_ACTIVE_PER_USER = 50;
 
@@ -49,15 +51,9 @@ export class EventStore {
   readonly #key: Buffer;
 
   constructor(path: string, encryptionKey: Buffer) {
-    if (encryptionKey.byteLength !== 32)
-      throw new Error("Event storage requires a 32-byte key.");
-    this.#key = Buffer.from(encryptionKey);
-    this.#db = new DatabaseSync(path);
+    this.#key = assertAes256Key(encryptionKey);
+    this.#db = openDatabase(path);
     this.#db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA busy_timeout = 5000;
-      PRAGMA foreign_keys = ON;
-
       CREATE TABLE IF NOT EXISTS ci_event_receipts (
         event_id TEXT PRIMARY KEY,
         delivery_id TEXT NOT NULL UNIQUE,
@@ -72,10 +68,13 @@ export class EventStore {
 
       CREATE INDEX IF NOT EXISTS ci_receipt_run
         ON ci_event_receipts (repo_id, run_id, attempt, name);
+      CREATE INDEX IF NOT EXISTS ci_receipt_received_at
+        ON ci_event_receipts (received_at);
 
       CREATE TABLE IF NOT EXISTS ci_event_subscriptions (
         id TEXT PRIMARY KEY,
         user_id INTEGER NOT NULL,
+        grant_id TEXT,
         repo_id INTEGER NOT NULL,
         event TEXT NOT NULL,
         workflow_id INTEGER,
@@ -89,6 +88,8 @@ export class EventStore {
 
       CREATE INDEX IF NOT EXISTS ci_subscription_repo
         ON ci_event_subscriptions (repo_id, event, expires);
+      CREATE INDEX IF NOT EXISTS ci_subscription_user
+        ON ci_event_subscriptions (user_id, expires);
 
       CREATE TABLE IF NOT EXISTS ci_event_deliveries (
         event_id TEXT NOT NULL REFERENCES ci_event_receipts(event_id) ON DELETE CASCADE,
@@ -133,9 +134,17 @@ export class EventStore {
           "ALTER TABLE ci_event_subscriptions ADD COLUMN conclusion TEXT",
         );
       }
+      if (!columns.some(({ name }) => name === "grant_id")) {
+        this.#db.exec(
+          "ALTER TABLE ci_event_subscriptions ADD COLUMN grant_id TEXT",
+        );
+      }
+      this.#db.exec(
+        "CREATE INDEX IF NOT EXISTS ci_subscription_grant ON ci_event_subscriptions (grant_id)",
+      );
       this.#db.exec("COMMIT");
     } catch (error) {
-      this.#db.exec("ROLLBACK");
+      safeRollback(this.#db);
       throw error;
     }
   }
@@ -226,7 +235,7 @@ export class EventStore {
       this.#db.exec("COMMIT");
       return true;
     } catch (error) {
-      this.#db.exec("ROLLBACK");
+      safeRollback(this.#db);
       throw error;
     }
   }
@@ -237,44 +246,51 @@ export class EventStore {
       .get(id) as EncryptedRow | undefined;
     if (!row) return undefined;
 
-    const bytes = Buffer.from(row.secret_value);
-    const iv = bytes.subarray(0, 12);
-    const tag = bytes.subarray(12, 28);
-    const decipher = createDecipheriv("aes-256-gcm", this.#key, iv);
-    decipher.setAAD(Buffer.from(`ci-event:${id}`));
-    decipher.setAuthTag(tag);
-    const text = Buffer.concat([
-      decipher.update(bytes.subarray(28)),
-      decipher.final(),
-    ]).toString("utf8");
-    return JSON.parse(text) as Subscription;
+    return unsealJson<Subscription>(
+      this.#key,
+      `ci-event:${id}`,
+      row.secret_value,
+    );
+  }
+
+  canCreateSubscription(id: string, userId: number, now: number): boolean {
+    const row = this.#db
+      .prepare(
+        `
+      SELECT (
+        EXISTS (SELECT 1 FROM ci_event_subscriptions WHERE id = ? AND expires > ?)
+        OR (SELECT count(*) FROM ci_event_subscriptions WHERE user_id = ? AND expires > ?) < ?
+      ) AS allowed
+    `,
+      )
+      .get(id, now, userId, now, MAX_ACTIVE_PER_USER) as
+      { allowed: number } | undefined;
+    return row?.allowed === 1;
   }
 
   setSubscription(subscription: Subscription, now: number): boolean {
-    const { id, userId, repositoryId, event, expires, args } = subscription;
-    const iv = randomBytes(12);
-    const cipher = createCipheriv("aes-256-gcm", this.#key, iv);
-    cipher.setAAD(Buffer.from(`ci-event:${id}`));
-    const ciphertext = Buffer.concat([
-      cipher.update(JSON.stringify(subscription)),
-      cipher.final(),
-    ]);
-    const value = Buffer.concat([iv, cipher.getAuthTag(), ciphertext]);
+    const { id, userId, grantId, repositoryId, event, expires, args } =
+      subscription;
+    const value = sealJson(this.#key, `ci-event:${id}`, subscription);
     const { changes } = this.#db
       .prepare(
         `
       INSERT INTO ci_event_subscriptions
-        (id, user_id, repo_id, event, workflow_id, run_id, attempt, pull_request_number, conclusion, expires, secret_value)
-      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE
-        EXISTS (SELECT 1 FROM ci_event_subscriptions WHERE id = ?)
+        (id, user_id, grant_id, repo_id, event, workflow_id, run_id, attempt, pull_request_number, conclusion, expires, secret_value)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE
+        EXISTS (SELECT 1 FROM ci_event_subscriptions WHERE id = ? AND expires > ?)
         OR (SELECT count(*) FROM ci_event_subscriptions WHERE user_id = ? AND expires > ?) < ?
       ON CONFLICT(id) DO UPDATE SET
-        repo_id = excluded.repo_id, expires = excluded.expires, secret_value = excluded.secret_value
+        grant_id = excluded.grant_id,
+        repo_id = excluded.repo_id,
+        expires = excluded.expires,
+        secret_value = excluded.secret_value
     `,
       )
       .run(
         id,
         userId,
+        grantId,
         repositoryId,
         event,
         args.workflowId ?? null,
@@ -285,6 +301,7 @@ export class EventStore {
         expires,
         value,
         id,
+        now,
         userId,
         now,
         MAX_ACTIVE_PER_USER,
@@ -296,6 +313,18 @@ export class EventStore {
     this.#db.prepare("DELETE FROM ci_event_subscriptions WHERE id = ?").run(id);
   }
 
+  deleteSubscriptionsForGrant(grantId: string) {
+    this.#db
+      .prepare("DELETE FROM ci_event_subscriptions WHERE grant_id = ?")
+      .run(grantId);
+  }
+
+  deleteSubscriptionsForUser(userId: number) {
+    this.#db
+      .prepare("DELETE FROM ci_event_subscriptions WHERE user_id = ?")
+      .run(userId);
+  }
+
   claim(
     now: number,
   ): { subscriptionId: string; event: CiEvent; attempt: number } | undefined {
@@ -303,7 +332,7 @@ export class EventStore {
       .prepare(
         `
       UPDATE ci_event_deliveries SET attempts = attempts + 1,
-        next_at = ? + min(60000, 1000 << attempts)
+        next_at = ? + ?
       WHERE (event_id, subscription_id) = (
         SELECT deliveries.event_id, deliveries.subscription_id
         FROM ci_event_deliveries deliveries
@@ -314,7 +343,8 @@ export class EventStore {
       ) RETURNING *, (SELECT payload FROM ci_event_receipts WHERE event_id = ci_event_deliveries.event_id) AS payload
     `,
       )
-      .get(now, now, MAX_ATTEMPTS, now) as DeliveryRow | undefined;
+      .get(now, CLAIM_LEASE_MS, now, MAX_ATTEMPTS, now) as
+      DeliveryRow | undefined;
     return (
       row && {
         subscriptionId: row.subscription_id,
@@ -322,6 +352,20 @@ export class EventStore {
         attempt: row.attempts,
       }
     );
+  }
+
+  reschedule(
+    eventId: string,
+    subscriptionId: string,
+    attempt: number,
+    now: number,
+  ) {
+    const delayMs = Math.min(60_000, 1_000 * 2 ** Math.min(attempt, 6));
+    this.#db
+      .prepare(
+        "UPDATE ci_event_deliveries SET next_at = ? WHERE event_id = ? AND subscription_id = ?",
+      )
+      .run(now + delayMs, eventId, subscriptionId);
   }
 
   hasDelivery(eventId: string, subscriptionId: string) {
@@ -339,7 +383,30 @@ export class EventStore {
     subscription: Subscription,
     status: number,
     now: number,
+    attempt?: number,
   ) {
+    if (attempt !== undefined) {
+      this.#db
+        .prepare(
+          `
+        INSERT INTO ci_event_callback_receipts
+          (event_id, subscription_id, user_id, http_status, observed_at, attempts)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (event_id, subscription_id) DO UPDATE SET
+          http_status = excluded.http_status, observed_at = excluded.observed_at,
+          attempts = excluded.attempts
+      `,
+        )
+        .run(
+          eventId,
+          subscription.id,
+          subscription.userId,
+          status,
+          now,
+          attempt,
+        );
+      return;
+    }
     this.#db
       .prepare(
         `

@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { z } from "zod";
+import { redactLogLine } from "../github/logs.ts";
 
 const localRunLogSchema = z.object({
   level: z.enum(["info", "warning", "error"]),
@@ -26,6 +27,10 @@ function severity(level?: string): LocalRunLog["level"] {
   return "info";
 }
 
+function sanitize(text: string): string {
+  return redactLogLine(stripVTControlCharacters(text)).replace(/\r?\n$/, "");
+}
+
 export function parseActLog(line: string): {
   log: LocalRunLog;
   completedJob: boolean;
@@ -43,22 +48,24 @@ export function parseActLog(line: string): {
     const job = record.job || record.jobID;
     const context = [job, record.step]
       .filter((part): part is string => Boolean(part))
-      .map(stripVTControlCharacters)
+      .map(sanitize)
       .join(" · ");
-    const text = stripVTControlCharacters(record.msg).replace(/\r?\n$/, "");
+    const text = sanitize(record.msg);
+    const finished =
+      record.jobResult === "success" ||
+      record.jobResult === "failure" ||
+      record.jobResult === "cancelled";
     return {
       log: {
         level: severity(record.level),
         ...(context ? { context } : {}),
         text: record.raw_output ? "| " + text : text,
       },
-      completedJob: Boolean(
-        job && !record.raw_output && record.jobResult === "success",
-      ),
+      completedJob: Boolean(job && !record.raw_output && finished),
     };
   }
 
-  const text = stripVTControlCharacters(line);
+  const text = sanitize(line);
   const level = /^(?:time="[^"]*" )?level=(\w+)\s/.exec(text)?.[1];
   return { log: { level: severity(level), text }, completedJob: false };
 }

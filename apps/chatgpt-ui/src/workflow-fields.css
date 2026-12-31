@@ -115,6 +115,7 @@
 }
 .field-binding {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin: 14px 24px 0;
@@ -224,7 +225,7 @@
     min-height: 82px;
   }
   .field-binding {
-    margin-left: 15px;
+    margin-inline-start: 15px;
   }
   .location-node {
     max-width: 43%;

@@ -294,6 +294,31 @@ function FieldControl({
   matrixKey?: string;
 }) {
   const [raw, setRaw] = useState(() => JSON.stringify(value, null, 2));
+  const [scalarText, setScalarText] = useState(() =>
+    value === null
+      ? ""
+      : typeof value === "string" ||
+          typeof value === "number" ||
+          typeof value === "boolean"
+        ? displayScalar(value)
+        : String(value),
+  );
+  // Keep scalar draft text intact while the user types partial JSON literals (e.g. quotes or digits).
+  const isScalar = spec.type === "scalar";
+  useEffect(() => {
+    if (!isScalar) return;
+    const formatted =
+      value === null
+        ? ""
+        : typeof value === "string" ||
+            typeof value === "number" ||
+            typeof value === "boolean"
+          ? displayScalar(value)
+          : String(value);
+    setScalarText((current) =>
+      typed(current) === value ? current : formatted,
+    );
+  }, [isScalar, value]);
   const selected = Array.isArray(value) ? value : [];
   switch (spec.type) {
     case "toggle":
@@ -435,29 +460,29 @@ function FieldControl({
         <label className="atlas-field-control">
           <span>{spec.label}</span>
           <input
-            type={
-              spec.path.endsWith(".credentials.password") &&
-              registryPasswordIsLiteral(value)
-                ? "password"
-                : spec.type === "integer"
-                  ? "number"
-                  : "text"
-            }
+            type={spec.type === "integer" ? "number" : "text"}
             min={spec.type === "integer" ? 1 : undefined}
             spellCheck={
               spec.type === "expression" || spec.type === "reference"
                 ? false
                 : undefined
             }
-            value={value === null ? "" : String(value)}
+            value={
+              spec.type === "scalar"
+                ? scalarText
+                : value === null
+                  ? ""
+                  : String(value)
+            }
             onChange={(e) => {
               const next = e.currentTarget.value;
+              if (spec.type === "scalar") {
+                setScalarText(next);
+                change(typed(next));
+                return;
+              }
               change(
-                spec.type === "integer" && next !== ""
-                  ? Number(next)
-                  : spec.type === "scalar"
-                    ? typed(next)
-                    : next,
+                spec.type === "integer" && next !== "" ? Number(next) : next,
               );
             }}
           />
@@ -473,7 +498,7 @@ function FieldDraft({
   document,
   onEdit,
   onSource,
-  renderPlacement,
+  onMatrixPreview,
 }: {
   spec: FieldSpec;
   target: FieldTarget;
@@ -481,7 +506,7 @@ function FieldDraft({
   document: WorkflowDocument;
   onEdit: Props["onEdit"];
   onSource: () => void;
-  renderPlacement: (matrix?: string[]) => ReactNode;
+  onMatrixPreview: (matrix?: string[]) => void;
 }) {
   const path = resolveFieldPath(spec, target);
   const existing = valueAtPath(model, path);
@@ -592,14 +617,19 @@ function FieldDraft({
   const matrixKey = matrixList ? target.binding : undefined;
   const matrixHelpId = useId();
   const showMatrixHelp = matrixList && onEdit;
-  const matrixPreview =
-    !existingIssue && matrixList && Array.isArray(value)
-      ? value.map((v) => displayScalar(v as FieldScalar))
-      : undefined;
+  const matrixPreview = useMemo(
+    () =>
+      !existingIssue && matrixList && Array.isArray(value)
+        ? value.map((v) => displayScalar(v as FieldScalar))
+        : undefined,
+    [existingIssue, matrixList, value],
+  );
+  useEffect(() => {
+    onMatrixPreview(matrixPreview);
+  }, [matrixPreview, onMatrixPreview]);
   const hidesDiff = useMemo(() => hasLiteralRegistryPassword(model), [model]);
   return (
     <>
-      {renderPlacement(matrixPreview)}
       <FieldPanel
         path={pathText}
         title={fieldLabel(spec, matrixKey)}
@@ -699,6 +729,7 @@ export function WorkflowFields({
   const [search, setSearch] = useState("");
   const [index, setIndex] = useState(0);
   const [binding, setBinding] = useState<string>();
+  const [matrixPreview, setMatrixPreview] = useState<string[] | undefined>();
   const bindingId = useId();
   const spec = workflowFields.find((f) => f.id === fieldId)!;
   const defaultBinding = fieldBinding(spec);
@@ -860,7 +891,15 @@ export function WorkflowFields({
             type="search"
             value={search}
             placeholder="Name or YAML key"
-            onChange={(e) => filter("All", e.currentTarget.value)}
+            onChange={(e) => {
+              const nextTerm = e.currentTarget.value;
+              const nextScope =
+                nextTerm.trim() &&
+                !workflowFields.some((f) => match(f, scope, nextTerm))
+                  ? "All"
+                  : scope;
+              filter(nextScope, nextTerm);
+            }}
           />
         </label>
         <label>
@@ -892,6 +931,7 @@ export function WorkflowFields({
       <div className="field-detail">
         {results.length > 0 ? (
           <>
+            {renderPlacement(targetValid ? matrixPreview : undefined)}
             {targetValid ? (
               <FieldDraft
                 key={JSON.stringify([spec.id, target])}
@@ -901,26 +941,27 @@ export function WorkflowFields({
                 document={document}
                 onEdit={onEdit}
                 onSource={onSource}
-                renderPlacement={renderPlacement}
+                onMatrixPreview={setMatrixPreview}
               />
             ) : (
-              <>
-                {renderPlacement()}
-                <p className="field-empty">
-                  {invalidBinding
-                    ? "Use a name that starts with a letter or underscore."
-                    : spec.scope === "Workflow call"
-                      ? "This workflow has no reusable workflow call."
-                      : "Choose a job with an eligible step."}{" "}
-                  <button onClick={onSource}>Open YAML</button>
-                </p>
-              </>
+              <p className="field-empty">
+                {invalidBinding
+                  ? "Use a name that starts with a letter or underscore."
+                  : spec.scope === "Workflow call"
+                    ? "This workflow has no reusable workflow call."
+                    : "Choose a job with an eligible step."}{" "}
+                <button type="button" onClick={onSource}>
+                  Open YAML
+                </button>
+              </p>
             )}
           </>
         ) : (
           <div className="field-empty">
             No matching fields.{" "}
-            <button onClick={() => filter("All", "")}>Clear search</button>
+            <button type="button" onClick={() => filter("All", "")}>
+              Clear search
+            </button>
           </div>
         )}
       </div>

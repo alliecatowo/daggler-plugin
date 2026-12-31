@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { preferredLogErrorIndex, type GitHubView } from "@daggler/ci-contracts";
 import { Button } from "@openai/apps-sdk-ui/components/Button";
 import { Search } from "@openai/apps-sdk-ui/components/Icon";
@@ -40,13 +40,29 @@ function LogText({ text, needle }: { text: string; needle: string }) {
 export function LogReader({ view }: { view: JobLog }) {
   const searchId = useId();
   const [query, setQuery] = useState("");
+  const pendingJump = useRef<number | null>(null);
   const needle = query.trim().toLowerCase();
   const { log, job } = view;
-  const matches = log.lines.filter((line) =>
-    line.text.toLowerCase().includes(needle),
+  const matches = useMemo(
+    () =>
+      needle
+        ? log.lines.filter((line) => line.text.toLowerCase().includes(needle))
+        : log.lines,
+    [log.lines, needle],
   );
-  const errorLine =
-    log.lines[preferredLogErrorIndex(log.lines.map(({ text }) => text))];
+  const errorLine = useMemo(
+    () => log.lines[preferredLogErrorIndex(log.lines.map(({ text }) => text))],
+    [log.lines],
+  );
+  useEffect(() => {
+    if (pendingJump.current === null || query !== "") return;
+    const target = document.getElementById(
+      searchId + "-" + pendingJump.current,
+    );
+    pendingJump.current = null;
+    target?.focus();
+    target?.scrollIntoView({ block: "center" });
+  }, [query, searchId, matches]);
   const title =
     log.scope === "step"
       ? (job.steps.find((step) => step.number === log.stepNumber)?.name ??
@@ -87,12 +103,17 @@ export function LogReader({ view }: { view: JobLog }) {
                 color="secondary"
                 variant="ghost"
                 onClick={() => {
-                  setQuery("");
-                  requestAnimationFrame(() =>
-                    document
-                      .getElementById(searchId + "-" + errorLine.number)
-                      ?.focus(),
-                  );
+                  pendingJump.current = errorLine.number;
+                  if (query !== "") {
+                    setQuery("");
+                  } else {
+                    const target = document.getElementById(
+                      searchId + "-" + errorLine.number,
+                    );
+                    pendingJump.current = null;
+                    target?.focus();
+                    target?.scrollIntoView({ block: "center" });
+                  }
                 }}
               >
                 Jump to error

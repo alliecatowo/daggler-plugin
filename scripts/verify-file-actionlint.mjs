@@ -1,14 +1,7 @@
 import assert from "node:assert/strict";
-import { once } from "node:events";
-import { chromium } from "playwright-core";
-import { createDesignServer } from "./preview-design.mjs";
+import { runDesignSession } from "./lib/design-harness.mjs";
 
-const server = createDesignServer();
-const browser = await chromium.launch();
-try {
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const page = await browser.newPage();
+await runDesignSession(async ({ server, page }) => {
   page.setDefaultTimeout(8000);
   const revisions = [];
   page.on("response", async (response) => {
@@ -200,8 +193,4 @@ try {
   console.log(
     "Compiled file editor and real MCP actionlint verified on unsaved YAML, including line 6, column 5, navigation, automatic lint, live cache advisories, clean host refresh, and preserving unsaved edits across an external change.",
   );
-} finally {
-  await browser.close();
-  server.closeAllConnections();
-  server.close();
-}
+});

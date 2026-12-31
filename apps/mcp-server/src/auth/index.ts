@@ -8,14 +8,20 @@ import {
   mcpAuthRouter,
 } from "@modelcontextprotocol/sdk/server/auth/router.js";
 import type { AuthInfo } from "@modelcontextprotocol/sdk/server/auth/types.js";
-import express from "express";
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
+import { isLoopbackHostname } from "../crypto.ts";
 import {
   parseSandboxRunAllowlist,
   type SandboxRunPolicy,
 } from "../run-actions/policy.ts";
 import { parseSandboxPublishPolicy } from "../publish/policy.ts";
+import { extractBearerToken } from "./challenges.ts";
 import { createGitHubOAuth } from "./github-oauth.ts";
-import { DagglerOAuthProvider } from "./provider.ts";
+import { DagglerOAuthProvider, type RevocationEvent } from "./provider.ts";
 import { AuthStore, type RepositoryPreference } from "./storage.ts";
 
 export {
@@ -46,7 +52,7 @@ function publicOrigin(origin: string) {
 }
 
 function isLoopback(url: URL) {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  return isLoopbackHostname(url.hostname);
 }
 
 function validateRedirect(value: string) {
@@ -61,7 +67,32 @@ function validateRedirect(value: string) {
     throw new Error(
       "OAuth redirect allowlist entries must use HTTPS or HTTP loopback.",
     );
-  return value;
+  return url.href;
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const key = req.ip ?? req.socket.remoteAddress ?? "unknown";
+    const ts = Date.now();
+    let bucket = buckets.get(key);
+    if (!bucket || bucket.resetAt <= ts) {
+      if (buckets.size > 2048) {
+        for (const [k, v] of buckets) {
+          if (v.resetAt <= ts) buckets.delete(k);
+        }
+      }
+      bucket = { count: 0, resetAt: ts + windowMs };
+      buckets.set(key, bucket);
+    }
+    bucket.count += 1;
+    if (bucket.count > maxRequests) {
+      res.set("Retry-After", String(Math.ceil((bucket.resetAt - ts) / 1000)));
+      res.status(429).send("Too many requests. Retry shortly.");
+      return;
+    }
+    next();
+  };
 }
 
 export function createDagglerAuth({
@@ -75,6 +106,7 @@ export function createDagglerAuth({
   publishPolicy,
   reviewerPasswordHash,
   proxyHops = 0,
+  onRevoke,
   request,
 }: {
   origin: string;
@@ -87,6 +119,7 @@ export function createDagglerAuth({
   publishPolicy?: SandboxPublishPolicy;
   reviewerPasswordHash?: string;
   proxyHops?: number;
+  onRevoke?: (event: RevocationEvent) => void;
   request?: typeof fetch;
 }) {
   const issuer = publicOrigin(origin);
@@ -110,6 +143,8 @@ export function createDagglerAuth({
     redirectUri: callbackUrl.href,
     request,
   });
+  const revocationListeners = new Set<(event: RevocationEvent) => void>();
+  if (onRevoke) revocationListeners.add(onRevoke);
   const provider = new DagglerOAuthProvider(
     store,
     github,
@@ -119,6 +154,18 @@ export function createDagglerAuth({
     sandboxRunAllowlist,
     publishPolicy,
     reviewerPasswordHash,
+    (event) => {
+      for (const listener of revocationListeners) {
+        try {
+          listener(event);
+        } catch (error) {
+          console.error(
+            "Daggler revocation listener failed",
+            error instanceof Error ? error.name : "Error",
+          );
+        }
+      }
+    },
   );
   const options = {
     provider,
@@ -141,22 +188,30 @@ export function createDagglerAuth({
     res.set("X-Frame-Options", "DENY");
     next();
   });
+  const oauthLimit = createRateLimiter(60, 60_000);
   app.post(
     "/oauth/consent",
+    oauthLimit,
     express.urlencoded({ extended: false, limit: "4kb" }),
     (req, res) => {
       provider.consent(req, res);
     },
   );
-  app.get(githubCallback, async (req, res) => {
+  app.all("/oauth/consent", (_req, res) => {
+    res.set("Allow", "POST").status(405).send("Method Not Allowed");
+  });
+  app.get(githubCallback, oauthLimit, async (req, res) => {
     await provider.callback(req, res);
+  });
+  app.all(githubCallback, (_req, res) => {
+    res.set("Allow", "GET").status(405).send("Method Not Allowed");
   });
   // The SDK sends authorization errors to the registered client. Include RFC 9207
   // issuer identification in those responses as well as our success redirects.
   app.use("/authorize", (_req, res, next) => {
     const location = res.location.bind(res);
     res.location = (target) => {
-      const destination = new URL(target);
+      const destination = new URL(target, issuer);
       destination.searchParams.set("iss", issuer.href);
       return location(destination.href);
     };
@@ -187,6 +242,24 @@ export function createDagglerAuth({
     next();
   });
   app.use(mcpAuthRouter(options));
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) return;
+    const status =
+      typeof (err as { status?: unknown })?.status === "number"
+        ? (err as { status: number }).status
+        : 500;
+    res.set(
+      "Content-Security-Policy",
+      "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+    );
+    res
+      .status(status >= 400 && status < 600 ? status : 500)
+      .send(
+        status === 400 || status === 413
+          ? "Invalid OAuth request."
+          : "OAuth request failed.",
+      );
+  });
 
   const routes = new Set([
     "/authorize",
@@ -216,6 +289,15 @@ export function createDagglerAuth({
     githubRunIdentity(auth: AuthInfo | undefined) {
       return provider.githubRunIdentity(auth);
     },
+    githubRunGrant(auth: AuthInfo | undefined) {
+      return provider.githubRunGrant(auth);
+    },
+    onRevoke(listener: (event: RevocationEvent) => void) {
+      revocationListeners.add(listener);
+      return () => {
+        revocationListeners.delete(listener);
+      };
+    },
     githubPublishGrant(auth: AuthInfo | undefined) {
       return provider.githubPublishGrant(auth);
     },
@@ -235,7 +317,7 @@ export function createDagglerAuth({
       return store.setRepositoryPreference(grantId, value);
     },
     async authenticate(header: string | undefined) {
-      const token = /^Bearer ([A-Za-z0-9_-]{43})$/i.exec(header ?? "")?.[1];
+      const token = extractBearerToken(header);
       if (!token) return undefined;
       try {
         return await provider.githubIdentity(
@@ -277,6 +359,12 @@ export function createDagglerAuthFromEnv(
       "DAGGLER_AUTH_KEY must be 32 random bytes encoded as base64url.",
     );
   }
+  const rawProxyHops = env.DAGGLER_TRUST_PROXY_HOPS ?? "0";
+  if (!/^(?:0|[1-9]\d*)$/.test(rawProxyHops)) {
+    throw new Error(
+      "DAGGLER_TRUST_PROXY_HOPS must be a nonnegative base-10 integer.",
+    );
+  }
   return createDagglerAuth({
     origin,
     clientId,
@@ -290,7 +378,7 @@ export function createDagglerAuthFromEnv(
       .map((redirect) => redirect.trim())
       .filter(Boolean),
     reviewerPasswordHash: env.DAGGLER_REVIEWER_PASSWORD_SHA256,
-    proxyHops: Number(env.DAGGLER_TRUST_PROXY_HOPS ?? "0"),
+    proxyHops: Number.parseInt(rawProxyHops, 10),
     sandboxRunAllowlist: parseSandboxRunAllowlist(
       env.DAGGLER_SANDBOX_RUN_ACTIONS,
     ),

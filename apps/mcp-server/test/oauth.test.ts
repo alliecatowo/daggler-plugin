@@ -244,7 +244,6 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.equal((await exchange(verifier, `${local}/other`)).status, 400);
   const tokens = await exchange(verifier, resource).then((r) => r.json());
   assert.equal(tokens.scope, "ci:read");
-  assert.equal((await exchange(verifier, resource)).status, 400);
   assert.doesNotMatch(JSON.stringify(tokens), /ghu_|ghr_/);
   active.close();
   active = configureAuth();
@@ -284,6 +283,8 @@ test("OAuth links the GitHub user through consent and PKCE and keeps GitHub cred
   assert.ok(rotated.refresh_token);
   assert.notEqual(rotated.refresh_token, tokens.refresh_token);
   assert.equal((await refresh()).status, 400);
+  // RFC 6749 §10.5: replaying a used authorization code returns 400 and revokes the grant.
+  assert.equal((await exchange(verifier, resource)).status, 400);
   assert.equal(
     await active.githubIdentityForGrant(subscriptionGrant.id),
     undefined,

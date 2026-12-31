@@ -5,9 +5,9 @@ export type JobDefinition = Extract<WorkflowEditCommand, { type: "job.add" }>;
 
 export function stepValue(step: WorkflowEditStep) {
   const name = step.name ? { name: step.name } : {};
-  return step.type === "run"
-    ? { ...name, run: step.run }
-    : { ...name, uses: step.uses, ...(step.with && { with: step.with }) };
+  if (step.type === "run") return { ...name, run: step.run };
+  const hasWith = step.with && Object.keys(step.with).length > 0;
+  return { ...name, uses: step.uses, ...(hasWith && { with: step.with }) };
 }
 
 export function jobValue(job: JobDefinition) {
@@ -36,13 +36,20 @@ export function workflowYaml(
   trigger: "workflow_dispatch" | "pull_request" | "push",
   jobs: JobDefinition[],
 ) {
+  const jobEntries = new Map<string, ReturnType<typeof jobValue>>();
+  for (const job of jobs) {
+    if (jobEntries.has(job.jobId)) {
+      throw new Error(`Duplicate job ID "${job.jobId}".`);
+    }
+    jobEntries.set(job.jobId, jobValue(job));
+  }
   return stringify(
     {
       name,
       on: trigger,
       permissions: { contents: "read" },
-      jobs: Object.fromEntries(jobs.map((job) => [job.jobId, jobValue(job)])),
+      jobs: Object.fromEntries(jobEntries),
     },
-    { lineWidth: 0 },
+    { lineWidth: 0, blockQuote: false },
   );
 }

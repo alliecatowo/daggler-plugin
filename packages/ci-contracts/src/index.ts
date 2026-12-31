@@ -1,7 +1,9 @@
 import { z } from "zod";
 
-export const githubOwner = z.string().regex(/^[A-Za-z\d][A-Za-z\d-]{0,38}$/);
-export const githubRepository = z
+const githubOwner = z
+  .string()
+  .regex(/^[A-Za-z\d](?:[A-Za-z\d]|-(?=[A-Za-z\d])){0,38}$/);
+const githubRepository = z
   .string()
   .regex(/^[A-Za-z\d_.-]{1,100}$/)
   .refine((name) => name !== "." && name !== "..");
@@ -10,6 +12,11 @@ export const githubId = z
   .int()
   .positive()
   .max(Number.MAX_SAFE_INTEGER);
+const githubHttpsUrl = z.url({
+  protocol: /^https$/,
+  hostname: /^github\.com$/,
+});
+const gitCommitSha = z.string().regex(/^[a-f\d]{40}$/i);
 
 export const repositorySchema = z.object({
   owner: githubOwner,
@@ -27,10 +34,7 @@ export const runInput = repositoryInput.extend({
 export const runDetailsInputSchema = runInput.extend({
   expectedRepositoryId: githubId.optional(),
   workflowId: githubId.optional(),
-  headSha: z
-    .string()
-    .regex(/^[a-f\d]{40}$/i)
-    .optional(),
+  headSha: gitCommitSha.optional(),
 });
 
 export const repositoryWorkflowPath = z
@@ -42,7 +46,7 @@ export const runWorkflowSourceInputSchema = runDetailsInputSchema.extend({
 });
 export const runWorkflowOriginSchema = runWorkflowSourceInputSchema.extend({
   attempt: githubId,
-  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+  headSha: gitCommitSha,
 });
 export type RunWorkflowOrigin = z.infer<typeof runWorkflowOriginSchema>;
 
@@ -50,9 +54,10 @@ const repositoryWorkflowRef = z
   .string()
   .min(1)
   .max(255)
-  .regex(/^[^\s~^:?*\[\\]+$/)
+  .regex(/^[^\x00-\x1f\x7f\s~^:?*\[\\]+$/)
   .refine(
     (ref) =>
+      ref !== "@" &&
       !ref.includes("..") &&
       !ref.includes("@{") &&
       !ref.includes("//") &&
@@ -75,7 +80,7 @@ export const repositoryWorkflowInput = repositoryInput.extend({
 export const repositoryWorkflowOriginSchema = repositoryWorkflowInput.extend({
   expectedRepositoryId: githubId,
   ref: repositoryWorkflowRef,
-  headSha: z.string().regex(/^[a-f\d]{40}$/i),
+  headSha: gitCommitSha,
   path: repositoryWorkflowPath,
 });
 
@@ -91,9 +96,7 @@ export const repositoryBranchesSchema = z.object({
   repository: repositorySchema,
   expectedRepositoryId: githubId,
   defaultBranch: z.string().optional(),
-  branches: z.array(
-    z.object({ name: z.string(), headSha: z.string().regex(/^[a-f\d]{40}$/i) }),
-  ),
+  branches: z.array(z.object({ name: z.string(), headSha: gitCommitSha })),
   page: z.number().int().positive(),
   hasNextPage: z.boolean(),
 });
@@ -123,31 +126,31 @@ export const liveRunSchema = z.object({
   conclusion: z.string().nullable(),
   attempt: githubId,
   branch: z.string().nullable(),
-  headSha: z.string(),
+  headSha: gitCommitSha,
   startedAt: z.string().nullable(),
   updatedAt: z.string(),
-  url: z.string(),
+  url: githubHttpsUrl,
 });
 
-export const liveStepSchema = z.object({
+const liveStepSchema = z.object({
   number: githubId,
   name: z.string(),
   status: z.string(),
   conclusion: z.string().nullable(),
 });
 
-export const liveJobSchema = z.object({
+const liveJobSchema = z.object({
   id: githubId,
   name: z.string(),
   status: z.string(),
   conclusion: z.string().nullable(),
   startedAt: z.string().nullable(),
   completedAt: z.string().nullable(),
-  url: z.string().nullable(),
+  url: githubHttpsUrl.nullable(),
   steps: z.array(liveStepSchema),
 });
 
-export const liveLogSchema = z.object({
+const liveLogSchema = z.object({
   lines: z.array(z.object({ number: githubId, text: z.string() })),
   truncated: z.boolean(),
   scope: z.enum(["step", "job"]),
@@ -205,7 +208,7 @@ export function preferredLogErrorIndex(lines: readonly string[]) {
     const line = lines[index];
     if (!line.includes("##[error]")) continue;
     if (
-      !/##\[error\]\s*Process completed with exit code \d+\.?\s*$/i.test(line)
+      !/##\[error\]\s*Process completed with exit code -?\d+\.?\s*$/i.test(line)
     )
       return index;
     if (footer === -1) footer = index;
@@ -304,6 +307,11 @@ export const runActionRefName = z
       !ref.includes("//") &&
       !ref.endsWith("/") &&
       !ref.endsWith(".") &&
+      ref
+        .split("/")
+        .every(
+          (segment) => !segment.startsWith(".") && !segment.endsWith(".lock"),
+        ) &&
       !/^[a-f\d]{40}$/i.test(ref),
     "Use the exact configured branch or tag name.",
   );
@@ -314,7 +322,7 @@ export const runActionInputKey = z
   .refine((key) => !["__proto__", "constructor", "prototype"].includes(key));
 export const runActionInputValue = z.union([
   z.string().max(120),
-  z.number().finite(),
+  z.number(),
   z.boolean(),
 ]);
 export const sandboxControlsSchema = z.object({
@@ -323,10 +331,9 @@ export const sandboxControlsSchema = z.object({
     .object({
       workflowId: githubId,
       ref: runActionRefName,
-      choices: z.record(
-        runActionInputKey,
-        z.array(runActionInputValue).min(1).max(10),
-      ),
+      choices: z
+        .record(runActionInputKey, z.array(runActionInputValue).min(1).max(10))
+        .refine((choices) => Object.keys(choices).length <= 25),
     })
     .optional(),
 });
@@ -363,7 +370,7 @@ export const repositoryListSchema = z.object({
       id: githubId,
       private: z.boolean(),
       defaultBranch: z.string(),
-      url: z.string(),
+      url: githubHttpsUrl,
     }),
   ),
 });
@@ -378,10 +385,7 @@ export const commitChecksSchema = z.object({
       name: z.string(),
       app: z.string().nullable(),
       startedAt: z.string().nullable().optional(),
-      url: z
-        .url({ protocol: /^https$/, hostname: /^github\.com$/ })
-        .nullable()
-        .optional(),
+      url: githubHttpsUrl.nullable().optional(),
       status: z.string(),
       conclusion: z.string().nullable(),
     }),
@@ -470,7 +474,7 @@ export const receiptSchema = z.object({
   githubStatus: z.number().int().min(100).max(599).nullable(),
   runId: githubId.nullable(),
   attempt: githubId.optional(),
-  url: z.url(),
+  url: githubHttpsUrl,
   observedAt: z.iso.datetime(),
   message: z.string(),
 });
@@ -482,7 +486,7 @@ export const sandboxPublishPolicySchema = repositoryInput.strict().extend({
   repositoryId: githubId,
   baseBranch: runActionRefName,
   baseSha: runActionReviewedSha,
-  path: z.string().regex(/^\.github\/workflows\/[A-Za-z0-9_.-]{1,150}\.ya?ml$/),
+  path: repositoryWorkflowPath,
 });
 export type SandboxPublishPolicy = z.infer<typeof sandboxPublishPolicySchema>;
 
@@ -490,11 +494,18 @@ export const preparePublishSchema = z.strictObject({
   draftId: z.uuid(),
   expectedRevision: z.number().int().positive(),
 });
-export const publishTargetSchema = sandboxPublishPolicySchema.extend({
-  branch: z.string().regex(/^daggler\/publish\/[a-f0-9-]{36}-[1-9]\d*$/),
-  draftId: z.uuid(),
-  revision: z.number().int().positive(),
-});
+export const publishTargetSchema = sandboxPublishPolicySchema
+  .extend({
+    branch: z.string().regex(/^daggler\/publish\/[a-fA-F0-9-]{36}-[1-9]\d*$/),
+    draftId: z.uuid(),
+    revision: z.number().int().positive(),
+  })
+  .refine(
+    ({ branch, draftId, revision }) =>
+      branch.toLowerCase() ===
+      `daggler/publish/${draftId.toLowerCase()}-${revision}`,
+    "Publication branch must match draft ID and revision.",
+  );
 export const publishPreviewSchema = z.object({
   kind: z.literal("github-publish-preview"),
   approvalId: z.uuid(),
@@ -507,16 +518,16 @@ export const publishReceiptSchema = z.object({
   target: publishTargetSchema,
   status: z.enum(["published", "unknown"]),
   commitSha: runActionReviewedSha,
-  url: z.url(),
+  url: githubHttpsUrl,
   dispatchEligible: z.literal(true).optional(),
   dispatch: sandboxControlsSchema.shape.dispatch,
 });
 export type PublishPreview = z.infer<typeof publishPreviewSchema>;
 export type PublishReceipt = z.infer<typeof publishReceiptSchema>;
 
-const publicationComparisonTarget = repositoryInput.extend({
+const publicationComparisonTarget = repositoryInput.strict().extend({
   repositoryId: githubId,
-  path: sandboxPublishPolicySchema.shape.path,
+  path: repositoryWorkflowPath,
   baseSha: runActionReviewedSha,
   commitSha: runActionReviewedSha,
 });

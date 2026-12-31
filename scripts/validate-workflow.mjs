@@ -10,13 +10,15 @@ const [file, ...extra] = process.argv.slice(2);
 async function readSource(input) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   let source = "";
+  let bytes = 0;
   for await (const chunk of input) {
-    source += decoder.decode(chunk, { stream: true });
-    if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > MAX_WORKFLOW_SOURCE_LENGTH) {
       throw new Error(
-        `YAML exceeds the ${MAX_WORKFLOW_SOURCE_LENGTH}-character limit.`,
+        `YAML exceeds the ${MAX_WORKFLOW_SOURCE_LENGTH}-byte limit.`,
       );
     }
+    source += decoder.decode(chunk, { stream: true });
   }
   return source + decoder.decode();
 }

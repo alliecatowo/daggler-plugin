@@ -25,11 +25,14 @@ import {
 } from "yaml";
 import { z } from "zod";
 import {
-  inspectWorkflow,
+  isSafeIdentifier,
+  KNOWN_VALID_JOB_KEYS,
+  MAX_STEP_INDEX,
   MAX_WORKFLOW_SOURCE_LENGTH,
-  type WorkflowDiagnostic,
-  type WorkflowInspection,
-} from "./index.ts";
+} from "./constants.ts";
+import { inspectWorkflow } from "./inspect.ts";
+import { cycleSafeEqual, hasNewlineRecursive } from "./yaml-parse.ts";
+import type { WorkflowDiagnostic, WorkflowInspection } from "./schema.ts";
 
 import {
   actionlintJobKeyRepair,
@@ -49,7 +52,7 @@ const nonEmpty = (max: number) =>
 const runnerLabel = nonEmpty(256).refine((value) => !/[\r\n]/.test(value));
 const actionReference = nonEmpty(512).refine((value) => !/\s/.test(value));
 const runCommand = nonEmpty(16_384);
-const stepIndex = z.number().int().nonnegative().max(10_000);
+const stepIndex = z.number().int().nonnegative().max(MAX_STEP_INDEX);
 const stepName = nonEmpty(256).optional();
 const actionInput = z.union([z.string().max(4096), z.number(), z.boolean()]);
 const stepSchema = z.discriminatedUnion("type", [
@@ -62,7 +65,17 @@ const stepSchema = z.discriminatedUnion("type", [
     type: z.literal("uses"),
     name: stepName,
     uses: actionReference,
-    with: z.record(z.string().min(1).max(100), actionInput).optional(),
+    with: z
+      .record(
+        z
+          .string()
+          .min(1)
+          .max(100)
+          .refine(isSafeIdentifier, "Reserved input key rejected."),
+        actionInput,
+      )
+      .refine((record) => Object.keys(record).length <= 128)
+      .optional(),
   }),
 ]);
 
@@ -80,14 +93,14 @@ export const workflowStepConversionSchema = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("uses"),
     uses: actionReference.refine((value) =>
-      /^(?:\.\/[^\s]+|docker:\/\/[^\s]+|[\w.-]+\/[\w.-]+(?:\/[^@\s]+)?@[^@\s]+)$/.test(
+      /^(?:\.\/[^\s]+|\$\/[^\s@]+|docker:\/\/[^\s]+|[\w.-]+\/[\w.-]+(?:\/[^@\s]+)?@[^@\s]+)$/.test(
         value,
       ),
     ),
   }),
 ]);
 
-export const workflowEditCommandSchema = z.discriminatedUnion("type", [
+const workflowEditCommandSchema = z.discriminatedUnion("type", [
   yamlScalarEdit,
   workflowFieldCommandSchema,
   z.strictObject({
@@ -155,7 +168,7 @@ type EditCode =
   | "STEP_CONVERSION_CONFLICT"
   | "VALIDATION_FAILED";
 
-export type WorkflowEditResult =
+type WorkflowEditResult =
   | {
       ok: true;
       source: string;
@@ -211,12 +224,87 @@ function requireDirect(node: Node) {
   if (("anchor" in node && node.anchor) || node.tag) unsupported();
 }
 
+function padEmptyScalar(
+  source: string,
+  start: number,
+  end: number,
+  replacement: string,
+) {
+  const before =
+    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
+  const after = start === end && source[end] === "#" ? " " : "";
+  return before + replacement + after;
+}
+
+function removeFlowCollectionItem(
+  source: string,
+  collection: YAMLMap | YAMLSeq,
+  index: number,
+  start: number,
+  end: number,
+  nextStart?: number,
+): string {
+  const token = collection.srcToken;
+  if (token?.type !== "flow-collection") return unsupported();
+  const comma = [token.items[index], token.items[index + 1]]
+    .flatMap((entry) => entry?.start ?? [])
+    .find((part) => part.type === "comma");
+  if (!comma) return unsupported();
+  if (comma.offset < start) {
+    if (/^[ \t]*$/.test(source.slice(comma.offset + 1, start))) {
+      return replace(source, comma.offset, end, "");
+    }
+    return replace(
+      replace(source, start, end, ""),
+      comma.offset,
+      comma.offset + 1,
+      "",
+    );
+  }
+  if (nextStart !== undefined) {
+    if (/^[ \t]*,[ \t]*$/.test(source.slice(end, nextStart))) {
+      return replace(source, start, nextStart, "");
+    }
+    if (
+      /^[ \t]*$/.test(source.slice(end, comma.offset)) &&
+      /^[ \t]*$/.test(source.slice(comma.offset + 1, nextStart))
+    ) {
+      return replace(source, start, nextStart, "");
+    }
+  }
+  return replace(
+    replace(source, comma.offset, comma.offset + 1, ""),
+    start,
+    end,
+    "",
+  );
+}
+
+function safeToJS(doc: ReturnType<typeof parseDocument>): unknown {
+  try {
+    return doc.toJS({ maxAliasCount: 32 });
+  } catch (error) {
+    if (
+      error instanceof ReferenceError ||
+      error instanceof RangeError ||
+      error instanceof TypeError
+    ) {
+      return unsupported();
+    }
+    throw error;
+  }
+}
+
 function encode(value: unknown, flow = false) {
   return stringify(value, {
     collectionStyle: flow ? "flow" : "any",
     lineWidth: 0,
     blockQuote: false,
-    ...(typeof value === "string" && /[\r\n]/.test(value)
+    ...((
+      flow
+        ? hasNewlineRecursive(value)
+        : typeof value === "string" && /[\r\n]/.test(value)
+    )
       ? { defaultStringType: "QUOTE_DOUBLE" as const }
       : {}),
   }).replace(/\n$/, "");
@@ -350,24 +438,17 @@ function removeMappingPair(
   const token = job.srcToken;
   if (token?.type === "flow-collection") {
     const index = job.items.indexOf(pair);
-    const comma = [token.items[index], token.items[index + 1]]
-      .flatMap((entry) => entry?.start ?? [])
-      .find(({ type }) => type === "comma");
-    if (!comma) return unsupported();
-    if (
-      comma.offset < start &&
-      /^[ \t]*$/.test(source.slice(comma.offset + 1, start))
-    )
-      return replace(source, comma.offset, valueEnd, "");
     const next = job.items[index + 1];
-    if (!next || !isScalar(next.key)) return unsupported();
-    const [nextStart] = range(next.key);
-    if (
-      comma.offset >= valueEnd &&
-      /^[ \t]*,[ \t]*$/.test(source.slice(valueEnd, nextStart))
-    )
-      return replace(source, start, nextStart, "");
-    return unsupported();
+    const nextStart =
+      next && isScalar(next.key) ? range(next.key)[0] : undefined;
+    return removeFlowCollectionItem(
+      source,
+      job,
+      index,
+      start,
+      valueEnd,
+      nextStart,
+    );
   }
   if (token?.type !== "block-map") return unsupported();
   const newline = source.indexOf("\n", valueEnd);
@@ -431,7 +512,7 @@ function replaceDependency(
   if (isScalar(node) && typeof node.value === "string") {
     requireDirect(node);
     const [start, end] = range(node);
-    if (source.slice(start, end).includes("\n")) return unsupported();
+    if (/[\r\n]/.test(source.slice(start, end))) return unsupported();
     if (node.value === need)
       return add ? source : removeMappingPair(source, job, pair, end);
     if (!add) return source;
@@ -464,7 +545,7 @@ function replaceDependency(
   if (!isScalar(item)) return unsupported();
   requireDirect(item);
   const [start, end] = range(item);
-  if (source.slice(start, end).includes("\n")) return unsupported();
+  if (/[\r\n]/.test(source.slice(start, end))) return unsupported();
 
   const token = node.srcToken;
   if (token?.type === "flow-collection") {
@@ -474,39 +555,22 @@ function replaceDependency(
         return unsupported();
       return removeMappingPair(source, job, pair, sequenceEnd);
     }
-    const comma = [token.items[index], token.items[index + 1]]
-      .flatMap((entry) => entry?.start ?? [])
-      .find((part) => part.type === "comma");
-    if (comma && comma.offset < start) {
-      if (/^[ \t]*$/.test(source.slice(comma.offset + 1, start))) {
-        return replace(source, comma.offset, end, "");
-      }
-      return replace(
-        replace(source, start, end, ""),
-        comma.offset,
-        comma.offset + 1,
+    const next = node.items[index + 1];
+    const nextStart = isScalar(next) ? range(next)[0] : undefined;
+    // Handle multiline flow sequence trailing comma before the removed item cleanly.
+    const trailingAfter = token.items
+      .at(-1)
+      ?.start.find((part) => part.type === "comma" && part.offset >= end);
+    if (index === node.items.length - 1 && trailingAfter) {
+      const stripped = replace(
+        source,
+        trailingAfter.offset,
+        trailingAfter.offset + 1,
         "",
       );
+      return removeFlowCollectionItem(stripped, node, index, start, end);
     }
-    if (comma) {
-      const next = node.items[index + 1];
-      if (isScalar(next)) {
-        const [nextStart] = range(next);
-        if (
-          /^[ \t]*$/.test(source.slice(end, comma.offset)) &&
-          /^[ \t]*$/.test(source.slice(comma.offset + 1, nextStart))
-        ) {
-          return replace(source, start, nextStart, "");
-        }
-      }
-      return replace(
-        replace(source, comma.offset, comma.offset + 1, ""),
-        start,
-        end,
-        "",
-      );
-    }
-    return replace(source, start, end, "");
+    return removeFlowCollectionItem(source, node, index, start, end, nextStart);
   }
 
   if (token?.type !== "block-seq") return unsupported();
@@ -569,7 +633,7 @@ function replaceYamlScalar(
   const [start, end] = range(current);
   if (
     current.srcToken?.type === "block-scalar" ||
-    source.slice(start, end).includes("\n")
+    /[\r\n]/.test(source.slice(start, end))
   )
     return unsupported();
   if (Object.is(current.value, value)) return source;
@@ -585,10 +649,12 @@ function replaceYamlScalar(
           blockQuote: false,
           defaultStringType: current.type,
         }).slice(1, -2);
-  const before =
-    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
-  const after = start === end && source[end] === "#" ? " " : "";
-  return replace(source, start, end, before + replacement + after);
+  return replace(
+    source,
+    start,
+    end,
+    padEmptyScalar(source, start, end, replacement),
+  );
 }
 
 function fieldProblem(message: string): never {
@@ -625,14 +691,11 @@ function directFieldReplacement(
     : previous.endsWith("\n")
       ? "\n"
       : "";
-  const before =
-    start === end && /[:-]/.test(source[start - 1] ?? "") ? " " : "";
-  const after = start === end && source[end] === "#" ? " " : "";
   return replace(
     source,
     start,
     end,
-    before + encode(value, true) + newline + after,
+    padEmptyScalar(source, start, end, encode(value, true) + newline),
   );
 }
 
@@ -702,18 +765,42 @@ function fieldContext(
       const step = valueAtPath(model, path.slice(0, 4));
       if (!step || typeof step !== "object" || Array.isArray(step))
         return fieldProblem("Select an existing step.");
+      const directiveKeys = [
+        "run",
+        "uses",
+        "wait",
+        "wait-all",
+        "cancel",
+        "parallel",
+      ];
+      const targetKey = String(path[4]);
+      const existingDirective = directiveKeys.find((key) =>
+        Object.hasOwn(step, key),
+      );
       if (
-        (Object.hasOwn(step, "run") &&
-          (path[4] === "with" || path[4] === "uses")) ||
+        directiveKeys.includes(targetKey) &&
+        existingDirective &&
+        existingDirective !== targetKey
+      ) {
+        return fieldProblem(
+          "Choose a compatible step, or convert this step first.",
+        );
+      }
+      if (
+        (Object.hasOwn(step, "run") && targetKey === "with") ||
         (Object.hasOwn(step, "uses") &&
-          ["run", "shell", "working-directory"].includes(String(path[4])))
+          ["shell", "working-directory"].includes(targetKey)) ||
+        (["wait", "wait-all", "cancel", "parallel"].includes(
+          existingDirective ?? "",
+        ) &&
+          ["with", "shell", "working-directory"].includes(targetKey))
       )
         return fieldProblem(
           "Choose a compatible step, or convert this step first.",
         );
       if (
-        ["wait", "wait-all", "cancel", "parallel"].includes(String(path[4])) &&
-        !Object.hasOwn(step, path[4]!)
+        ["wait", "wait-all", "cancel", "parallel"].includes(targetKey) &&
+        existingDirective !== targetKey
       )
         return fieldProblem("This directive requires its own step in YAML.");
     }
@@ -726,9 +813,25 @@ function fieldContext(
     if (
       spec.scope === "Container" &&
       path[3] !== "image" &&
+      typeof valueAtPath(model, [...jobPath, "container"]) === "string"
+    )
+      return fieldProblem(
+        "Expand the container image in YAML to a mapping with an image key first.",
+      );
+    if (
+      spec.scope === "Container" &&
+      path[3] !== "image" &&
       !valueAtPath(model, [...jobPath, "container", "image"])
     )
       return fieldProblem("Add the job container image first.");
+    if (
+      path[2] === "environment" &&
+      path[3] === "url" &&
+      typeof valueAtPath(model, [...jobPath, "environment"]) === "string"
+    )
+      return fieldProblem(
+        "Expand the environment name in YAML to a mapping with a name key first.",
+      );
   }
   const leaf = String(path.at(-1));
   if (path.at(-2) === "concurrency" && leaf === "cancel-in-progress") {
@@ -761,17 +864,32 @@ function fieldContext(
         );
     }
     if (path[2] === "inputs" && leaf !== "type") {
-      const type = valueAtPath(model, [...path.slice(0, 4), "type"]);
-      if (type === undefined) return fieldProblem("Set the input type first.");
+      const rawType = valueAtPath(model, [...path.slice(0, 4), "type"]);
+      const type = rawType === undefined ? "string" : rawType;
       if (leaf === "options" && type !== "choice")
         return fieldProblem("Set the input type to choice first.");
-      if (
-        leaf === "default" &&
-        type !== "choice" &&
-        type !== "environment" &&
-        typeof value !== type
-      )
-        return fieldProblem("Use a default matching this input’s type.");
+      if (leaf === "default") {
+        if (type === "choice") {
+          const options = valueAtPath(model, [...path.slice(0, 4), "options"]);
+          if (typeof value !== "string")
+            return fieldProblem(
+              "Use a string default matching a choice option.",
+            );
+          if (
+            Array.isArray(options) &&
+            options.length > 0 &&
+            !options.includes(value)
+          )
+            return fieldProblem("Choose a default listed in options.");
+        } else if (type === "environment") {
+          if (typeof value !== "string")
+            return fieldProblem(
+              "Use a string default for an environment input.",
+            );
+        } else if (typeof value !== type) {
+          return fieldProblem("Use a default matching this input’s type.");
+        }
+      }
     }
   }
 }
@@ -788,10 +906,10 @@ function applyField(
   if (spec.path.startsWith("jobs.") && !cmd.jobId)
     return fieldProblem("Select a job.");
   const path = resolveFieldPath(spec, cmd);
-  const model = doc.toJS({ maxAliasCount: 32 });
+  const model = safeToJS(doc);
   fieldContext(spec, model, path, cmd.value);
   const previous = valueAtPath(model, path);
-  if (JSON.stringify(previous) === JSON.stringify(cmd.value)) return source;
+  if (cycleSafeEqual(previous, cmd.value)) return source;
   let parent: unknown = doc.contents;
   for (const [index, key] of path.entries()) {
     if (!isMap(parent) && !isSeq(parent)) return unsupported();
@@ -831,16 +949,21 @@ function applyField(
       const events = Array.isArray(old) ? old : [old];
       if (!events.every((name) => typeof name === "string"))
         return unsupported();
-      const expanded = Object.fromEntries(events.map((name) => [name, null]));
-      Object.assign(expanded, nestField(remaining, cmd.value));
+      const expanded: Record<string, unknown> = Object.create(null);
+      for (const name of events) expanded[name] = null;
+      const addition = nestField(remaining, cmd.value);
+      if (
+        addition &&
+        typeof addition === "object" &&
+        !Array.isArray(addition)
+      ) {
+        for (const [k, v] of Object.entries(addition)) {
+          if (isSafeIdentifier(k)) expanded[k] = v;
+        }
+      }
       return directFieldReplacement(source, child, expanded);
     }
-    if (
-      index === 1 &&
-      path[0] === "on" &&
-      isScalar(child) &&
-      child.value === null
-    )
+    if (isScalar(child) && child.value === null && typeof key === "string")
       return directFieldReplacement(
         source,
         child,
@@ -879,7 +1002,10 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
       throw new EditRejected("DUPLICATE_JOB", `Job "${jobId}" already exists.`);
     const needs = [...new Set(command.needs)];
     for (const need of needs) validateDependency(jobs, jobId, need);
-    if (!command.insertOn && source === BLANK_WORKFLOW)
+    if (
+      !command.insertOn &&
+      source.replace(/\r\n/g, "\n") === BLANK_WORKFLOW.replace(/\r\n/g, "\n")
+    )
       return workflowYaml("Workflow", "workflow_dispatch", [command]);
     if (!command.insertOn)
       return appendPair(source, jobs, jobId, jobValue(command));
@@ -967,14 +1093,12 @@ function applyCommand(source: string, command: WorkflowEditCommand): string {
       requireDirect(runner);
       if (runner.value === command.runsOn) return source;
       const [start, end] = range(runner);
-      if (source.slice(start, end).includes("\n")) return unsupported();
-      const before = start === end && source[start - 1] === ":" ? " " : "";
-      const after = start === end && source[end] === "#" ? " " : "";
+      if (/[\r\n]/.test(source.slice(start, end))) return unsupported();
       return replace(
         source,
         start,
         end,
-        before + encode(command.runsOn, true) + after,
+        padEmptyScalar(source, start, end, encode(command.runsOn, true)),
       );
     }
     case "step.add": {
@@ -1156,13 +1280,14 @@ function verifyStepEdit(
   // Compare the parsed source to the intended list change. Reject unexpected
   // changes to a neighboring block scalar, alias binding, or any other value.
   try {
-    const expected = document.toJS({ maxAliasCount: 32 });
+    const expected = safeToJS(document) as {
+      jobs: Record<string, { steps: unknown[] }>;
+    };
     edit(expected.jobs[jobId].steps);
     const reordered = parseDocument(next, { schema: "core" });
     if (
       reordered.errors.length ||
-      JSON.stringify(reordered.toJS({ maxAliasCount: 32 })) !==
-        JSON.stringify(expected)
+      !cycleSafeEqual(safeToJS(reordered), expected)
     ) {
       return unsupported();
     }
@@ -1221,24 +1346,17 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
   let next: string;
   if (token?.type === "flow-collection") {
     const index = currentJobs.items.indexOf(pair);
-    const comma = [token.items[index], token.items[index + 1]]
-      .flatMap((item) => item?.start ?? [])
-      .find(({ type }) => type === "comma");
-    if (!comma) return unsupported();
-    next =
-      comma.offset < keyStart
-        ? replace(
-            replace(source, keyStart, valueEnd, ""),
-            comma.offset,
-            comma.offset + 1,
-            "",
-          )
-        : replace(
-            replace(source, comma.offset, comma.offset + 1, ""),
-            keyStart,
-            valueEnd,
-            "",
-          );
+    const nextPair = currentJobs.items[index + 1];
+    const nextStart =
+      nextPair && isScalar(nextPair.key) ? range(nextPair.key)[0] : undefined;
+    next = removeFlowCollectionItem(
+      source,
+      currentJobs,
+      index,
+      keyStart,
+      valueEnd,
+      nextStart,
+    );
   } else if (token?.type === "block-map") {
     const start = keyStart - indentation(source, keyStart).length;
     let end = valueEnd;
@@ -1282,26 +1400,50 @@ function removeWorkflowJob(source: string, jobs: YAMLMap, jobId: string) {
   return next;
 }
 
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function containsJobReference(
   root: unknown,
   jobId: string,
   scope: "needs" | "needs|jobs",
 ) {
+  const escaped = escapeRegExp(jobId);
   const reference = new RegExp(
-    String.raw`(?:^|[^\w.-])(?:${scope})\s*(?:\.\s*${jobId}(?![\w-])|\[\s*["']${jobId}["']\s*\])`,
+    String.raw`(?:^|[^\w.-])(?:${scope})\s*(?:\.\s*${escaped}(?![\w-])|\[\s*["']${escaped}["']\s*\])`,
     "i",
   );
-  const values: unknown[] = [root];
+  const expressionOnly = new Set([
+    "if",
+    "run",
+    "env",
+    "with",
+    "outputs",
+    "value",
+    "url",
+    "group",
+    "matrix",
+    "run-name",
+  ]);
   const seen = new Set<object>();
-  while (values.length) {
-    const value = values.pop();
-    if (typeof value === "string" && reference.test(value)) return true;
-    if (value && typeof value === "object" && !seen.has(value)) {
-      seen.add(value);
-      for (const member of Object.values(value)) values.push(member);
+  function visit(node: unknown, key?: string): boolean {
+    if (typeof node === "string") {
+      if (key === "if") return reference.test(node);
+      if (key === "name" && !node.includes("${{")) return false;
+      const matches = node.matchAll(/\$\{\{([\s\S]*?)\}\}/g);
+      for (const m of matches) {
+        if (reference.test(m[1])) return true;
+      }
+      if (key && expressionOnly.has(key) && node.includes("${{")) return false;
+      return false;
     }
+    if (!node || typeof node !== "object" || seen.has(node)) return false;
+    seen.add(node);
+    if (Array.isArray(node)) return node.some((item) => visit(item, key));
+    return Object.entries(node).some(([k, v]) => visit(v, k));
   }
-  return false;
+  return visit(root);
 }
 
 function editableStep(job: YAMLMap, index: number) {
@@ -1336,6 +1478,7 @@ export function readWorkflowStep(
   index: number,
   field: "run" | "uses",
 ): string | undefined {
+  if (source.length > MAX_WORKFLOW_SOURCE_LENGTH) return;
   const document = parseDocument(source, { schema: "core" });
   const root = document.contents;
   const jobs = document.get("jobs", true);
@@ -1477,7 +1620,9 @@ function firstNewError(
     if (diagnostic.code === "NEEDS_CYCLE" && !removalOnly) return true;
     const index = remaining.findIndex(
       (old) =>
-        old.code === diagnostic.code && old.message === diagnostic.message,
+        old.code === diagnostic.code &&
+        old.message === diagnostic.message &&
+        old.line === diagnostic.line,
     );
     if (index === -1) return true;
     remaining.splice(index, 1);
@@ -1501,6 +1646,12 @@ export function createWorkflowDiff(
   path?: string,
 ) {
   if (before === after) return "";
+  if (
+    before.length > MAX_WORKFLOW_SOURCE_LENGTH ||
+    after.length > MAX_WORKFLOW_SOURCE_LENGTH
+  ) {
+    throw new RangeError("Workflow diff input exceeds maximum size.");
+  }
   const name = patchPath(path);
   return createTwoFilesPatch(
     `a/${name}`,
@@ -1547,7 +1698,10 @@ export function applyWorkflowEdit(
   const before = inspectWorkflow(source);
   if (
     before.kind !== "workflow" &&
-    !(source === BLANK_WORKFLOW && parsed.data[0]?.type === "job.add")
+    !(
+      source.replace(/\r\n/g, "\n") === BLANK_WORKFLOW.replace(/\r\n/g, "\n") &&
+      parsed.data[0]?.type === "job.add"
+    )
   )
     return {
       ok: false,
@@ -1555,6 +1709,7 @@ export function applyWorkflowEdit(
       message: "Fix the YAML workflow structure before editing its jobs.",
     };
 
+  let lastInspection: WorkflowInspection = before;
   for (const [commandIndex, command] of parsed.data.entries()) {
     try {
       const next = applyCommand(source, command);
@@ -1564,11 +1719,15 @@ export function applyWorkflowEdit(
           "The edit would exceed the workflow size limit.",
         );
       }
-      if (next !== source && inspectWorkflow(next).kind !== "workflow") {
-        throw new EditRejected(
-          "VALIDATION_FAILED",
-          "The edit would produce invalid workflow YAML.",
-        );
+      if (next !== source) {
+        const inspected = inspectWorkflow(next);
+        if (inspected.kind !== "workflow") {
+          throw new EditRejected(
+            "VALIDATION_FAILED",
+            "The edit would produce invalid workflow YAML.",
+          );
+        }
+        lastInspection = inspected;
       }
       source = next;
     } catch (error) {
@@ -1597,12 +1756,14 @@ export function applyWorkflowEdit(
       message: "Set both registry credential fields together.",
     };
   }
-  const inspection = changed ? inspectWorkflow(source) : before;
+  const inspection = changed ? lastInspection : before;
   const diagnostic = changed
     ? firstNewError(
         before,
         inspection,
-        parsed.data.every(({ type }) => type === "job.removeNeed"),
+        parsed.data.every(
+          ({ type }) => type === "job.removeNeed" || type === "job.remove",
+        ),
       )
     : undefined;
   if (diagnostic)
@@ -1630,6 +1791,7 @@ export function previewWorkflowRepair(
   const command = diagnostic.repair;
   if (!command) return;
   if (command.type === "yaml.removeJobKey") {
+    if (KNOWN_VALID_JOB_KEYS.has(command.key)) return;
     const indicated = actionlintJobKeyRepair(diagnostic);
     if (
       !indicated ||

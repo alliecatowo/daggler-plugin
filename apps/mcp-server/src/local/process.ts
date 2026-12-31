@@ -18,9 +18,15 @@ export function runCommand(
     timeoutMs: number;
     signal?: AbortSignal;
     onLine?: (line: string, clipped: boolean) => void;
+    onForceKill?: () => void;
   },
 ) {
   return new Promise<CommandResult>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      resolve({ code: null, output: "", truncated: false, timedOut: false });
+      return;
+    }
+
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env,
@@ -29,17 +35,39 @@ export function runCommand(
     let output = "";
     let truncated = false;
     let timedOut = false;
+    let settled = false;
+    let stopping = false;
     let forceKill: NodeJS.Timeout | undefined;
-    const stop = () => {
-      child.kill("SIGINT");
-      forceKill ??= setTimeout(() => child.kill("SIGKILL"), 8000);
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (forceKill) clearTimeout(forceKill);
+      options.signal?.removeEventListener("abort", stop);
     };
+
+    const stop = () => {
+      if (stopping || settled) return;
+      stopping = true;
+      try {
+        child.kill("SIGINT");
+      } catch {
+        // Child may already have exited.
+      }
+      forceKill = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Child may already have exited.
+        }
+        options.onForceKill?.();
+      }, 8000);
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
     }, options.timeoutMs);
     options.signal?.addEventListener("abort", stop, { once: true });
-    if (options.signal?.aborted) stop();
 
     for (const stream of [child.stdout, child.stderr]) {
       let pending = "";
@@ -72,14 +100,18 @@ export function runCommand(
         if (pending || clipped) options.onLine?.(pending, clipped);
       });
     }
-    let spawnError: unknown;
-    child.once("error", (error) => (spawnError = error));
+
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(error);
+    });
     child.once("close", (code) => {
-      clearTimeout(timer);
-      clearTimeout(forceKill);
-      options.signal?.removeEventListener("abort", stop);
-      if (spawnError) reject(spawnError);
-      else resolve({ code, output, truncated, timedOut });
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve({ code, output, truncated, timedOut });
     });
   });
 }

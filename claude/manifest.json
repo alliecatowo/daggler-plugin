@@ -1,0 +1,47 @@
+{
+  "manifest_version": "0.3",
+  "name": "daggler-claude",
+  "display_name": "Daggler for Claude",
+  "version": "0.1.0",
+  "description": "Inspect, lint, simulate, and edit GitHub Actions workflows inside Claude with interactive MCP Apps UI.",
+  "author": {
+    "name": "Daggler"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alliecatowo/daggler-plugin"
+  },
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "server/claude-stdio.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/claude-stdio.mjs"],
+      "env": {
+        "DAGGLER_LOCAL_WORKSPACE": "${user_config.workspace_path}",
+        "DAGGLER_ACT_IMAGE": "${user_config.act_image}"
+      }
+    }
+  },
+  "user_config": {
+    "workspace_path": {
+      "type": "directory",
+      "title": "Workflow repository (optional)",
+      "description": "Local Git repository containing .github/workflows files to browse and edit with Daggler.",
+      "required": false
+    },
+    "act_image": {
+      "type": "string",
+      "title": "Local act runner image (optional)",
+      "description": "Docker image used when executing reviewed workflow jobs locally via act.",
+      "required": false
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "linux", "win32"],
+    "runtimes": {
+      "node": ">=24.2.0"
+    }
+  }
+}

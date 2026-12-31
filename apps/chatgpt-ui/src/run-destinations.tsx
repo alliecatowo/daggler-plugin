@@ -26,11 +26,15 @@ export function RunDestinations({
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !node.current?.contains(event.target))
+      if (
+        event.target instanceof Node &&
+        !node.current?.contains(event.target) &&
+        !panel.current?.contains(event.target)
+      )
         setOpen(false);
     };
-    document.addEventListener("pointerdown", dismiss);
-    return () => document.removeEventListener("pointerdown", dismiss);
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [open]);
   function choose(value: Destination) {
     setOpen(false);
@@ -59,7 +63,7 @@ export function RunDestinations({
         size="sm"
         color="primary"
         aria-expanded={open}
-        aria-controls={id}
+        aria-controls={open ? id : undefined}
         onClick={() => setOpen(!open)}
       >
         Run <DotsHorizontal aria-hidden="true" />

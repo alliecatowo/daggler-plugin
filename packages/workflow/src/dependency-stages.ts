@@ -1,16 +1,26 @@
 import type { WorkflowEdge, WorkflowJob } from "./schema.ts";
 
-/** Partition jobs by their earliest dependency stage. A cycle has no complete order. */
+/** Partition jobs by their earliest dependency stage. A cycle or invalid graph returns null. */
 export function dependencyStages(
   jobs: WorkflowJob[],
   edges: WorkflowEdge[],
 ): WorkflowJob[][] | null {
-  const requests = new Map(jobs.map((job) => [job.id, 0]));
-  const dependents = new Map(jobs.map((job) => [job.id, [] as WorkflowJob[]]));
-  const byId = new Map(jobs.map((job) => [job.id, job]));
+  const requests = new Map<string, number>();
+  const dependents = new Map<string, WorkflowJob[]>();
+  const byId = new Map<string, WorkflowJob>();
+  for (const job of jobs) {
+    if (byId.has(job.id)) return null;
+    requests.set(job.id, 0);
+    dependents.set(job.id, []);
+    byId.set(job.id, job);
+  }
   for (const { source, target } of edges) {
-    requests.set(target, requests.get(target)! + 1);
-    dependents.get(source)!.push(byId.get(target)!);
+    const targetJob = byId.get(target);
+    const sourceDependents = dependents.get(source);
+    const count = requests.get(target);
+    if (!targetJob || !sourceDependents || count === undefined) return null;
+    requests.set(target, count + 1);
+    sourceDependents.push(targetJob);
   }
   const stages: WorkflowJob[][] = [];
   let ready = jobs.filter((job) => requests.get(job.id) === 0);
@@ -18,10 +28,12 @@ export function dependencyStages(
   while (ready.length) {
     stages.push(ready);
     placed += ready.length;
-    const next = [];
+    const next: WorkflowJob[] = [];
     for (const job of ready) {
-      for (const target of dependents.get(job.id)!) {
-        const count = requests.get(target.id)! - 1;
+      for (const target of dependents.get(job.id) ?? []) {
+        const current = requests.get(target.id);
+        if (current === undefined) return null;
+        const count = current - 1;
         requests.set(target.id, count);
         if (count === 0) next.push(target);
       }

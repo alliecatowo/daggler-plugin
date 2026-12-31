@@ -23,10 +23,24 @@ export async function readFileVersion(
   let source: string;
   if ("text" in file) source = file.text;
   else {
-    if (file.blob.length > Math.ceil(maxWorkflowBytes / 3) * 4)
+    const compact = file.blob.replace(/\s+/g, "");
+    if (compact.length > Math.ceil(maxWorkflowBytes / 3) * 4)
       throw new Error(largeFileMessage);
-    const bytes = Uint8Array.from(atob(file.blob), (c) => c.charCodeAt(0));
-    source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    let binary: string;
+    try {
+      binary = atob(compact);
+    } catch {
+      throw new Error("The host returned invalid base64 file content.");
+    }
+    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    try {
+      source = new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(bytes);
+    } catch {
+      throw new Error("The selected workflow file is not valid UTF-8 text.");
+    }
   }
   if (new TextEncoder().encode(source).length > maxWorkflowBytes)
     throw new Error(largeFileMessage);

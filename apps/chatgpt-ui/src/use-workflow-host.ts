@@ -1,13 +1,6 @@
 import {
   workflowHomeToolName,
   draftReviewTraceKey,
-  githubViewSchema,
-  previewSchema,
-  publishPreviewSchema,
-  publishReceiptSchema,
-  receiptSchema,
-  parseGitHubAppPath,
-  type GitHubView,
 } from "@daggler/ci-contracts";
 import {
   applyWorkflowEdit,
@@ -20,7 +13,6 @@ import {
   applyHostStyleVariables,
   type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   OpenAIExtensions,
   OpenAIFileEntrypointInputSchema,
@@ -30,15 +22,12 @@ import {
   githubReadRequestSchema,
   readPendingGitHubRead,
   savePendingGitHubRead,
-  type GitHubReadRequest,
 } from "./github-read-recovery";
 import {
   environmentSchema,
   type WorkflowEnvironment,
   type WorkflowTool,
 } from "./workflow-lint";
-import type { PublishView } from "./publish-approval";
-import type { RunActionView } from "./run-approval";
 import { validWorkflowPath, type AskChatGPT } from "./chat-follow-up";
 import { positionDialogClearOfComposer } from "./composer-layout";
 import {
@@ -46,8 +35,6 @@ import {
   isRepositorySnapshot,
   largeFileMessage,
   maxWorkflowBytes,
-  parseDraftDocument,
-  parseToolDocument,
   type DraftDecision,
   type WorkflowDocument,
 } from "./workflow-document";
@@ -56,7 +43,6 @@ import {
   fixtureSource,
   type WorkspaceFixture,
 } from "./workspace-fixtures";
-
 import {
   type FileVersion,
   pairedFileVersion,
@@ -64,9 +50,22 @@ import {
   receiveFileVersion,
   writableFile,
 } from "./host-workflow-file";
+import {
+  deepLinkTool,
+  interruptedReadView,
+  toolView,
+  updateVisibleDraft,
+  type GitHubRunList,
+  type JobLogSelection,
+  type ViewerState,
+} from "./host/tool-view-parser";
+import { useDocumentPolling } from "./host/use-document-polling";
+
+export type { JobLogSelection };
 
 const embedded = window.parent !== window;
 const themePreferenceKey = "daggler:theme";
+const MAX_HISTORY_ENTRIES = 50;
 const hostColorAliases = {
   "--color-surface": "--color-background-primary",
   "--color-surface-secondary": "--color-background-secondary",
@@ -76,9 +75,6 @@ const hostColorAliases = {
   "--color-border-subtle": "--color-border-secondary",
 } as const;
 type Theme = "light" | "dark";
-export type JobLogSelection = { jobId: number; stepNumber?: number };
-
-type GitHubRunList = Extract<GitHubView, { kind: "github-runs" }>;
 
 export type GitHubToolOptions = {
   retainPrevious?: boolean;
@@ -94,165 +90,6 @@ function initialTheme(): Theme {
     // The widget can still render when storage is unavailable.
   }
   return "dark";
-}
-
-type ViewerState =
-  | { kind: "cancelled" }
-  | { kind: "loading"; message?: string }
-  | {
-      kind: "home";
-      githubAvailable: boolean;
-      pendingWorkflow?: WorkflowDocument;
-    }
-  | { kind: "ready"; document: WorkflowDocument }
-  | {
-      kind: "github";
-      view: GitHubView;
-      logReturn?: JobLogSelection;
-      runHistory?: GitHubRunList;
-    }
-  | { kind: "run-action"; view: RunActionView }
-  | { kind: "publish"; view: PublishView }
-  | {
-      kind: "error";
-      message: string;
-      retry?: GitHubReadRequest;
-      runHistory?: GitHubRunList;
-    };
-
-function updateVisibleDraft(
-  current: ViewerState,
-  document: WorkflowDocument,
-): ViewerState {
-  if (
-    document.sourceKind !== "draft" ||
-    current.kind !== "ready" ||
-    current.document.sourceKind !== "draft" ||
-    current.document.documentId !== document.documentId ||
-    current.document.path !== document.path ||
-    current.document.revision > document.revision ||
-    (current.document.revision === document.revision &&
-      (current.document.accepted || !document.accepted))
-  )
-    return current;
-  return { kind: "ready", document };
-}
-
-function deepLinkTool(path: string): GitHubReadRequest | undefined {
-  const target = parseGitHubAppPath(path);
-  if (target)
-    return "runId" in target
-      ? { name: "get_workflow_run", arguments: target }
-      : { name: "list_workflow_runs", arguments: target };
-}
-
-function interruptedReadView(retry: GitHubReadRequest): ViewerState {
-  return {
-    kind: "error",
-    message: "Retry your previous GitHub read to check the current connection.",
-    retry,
-  };
-}
-
-function toolView(
-  result: CallToolResult,
-  retry?: GitHubReadRequest,
-): ViewerState {
-  if (result.isError) {
-    const message = result.content.find((entry) => entry.type === "text");
-    return {
-      kind: "error",
-      message: message?.text ?? "GitHub could not complete the request.",
-      retry,
-    };
-  }
-  if (result.structuredContent?.kind === "workspace-home")
-    return {
-      kind: "home",
-      githubAvailable: result._meta?.githubAvailable === true,
-    };
-  if (result.structuredContent?.kind === "workflow-builder-cancelled")
-    return { kind: "cancelled" };
-  const github = githubViewSchema.safeParse(result.structuredContent);
-  if (github.success) return { kind: "github", view: github.data };
-  const receipt = receiptSchema.safeParse(result.structuredContent);
-  if (receipt.success) return { kind: "run-action", view: receipt.data };
-  const preview = previewSchema.safeParse(result.structuredContent);
-  const approvalToken = result._meta?.approvalToken;
-  const publishReceipt = publishReceiptSchema.safeParse(
-    result.structuredContent,
-  );
-  if (publishReceipt.success)
-    return { kind: "publish", view: publishReceipt.data };
-  const publishPreview = publishPreviewSchema.safeParse(
-    result.structuredContent,
-  );
-  const diff = result._meta?.diff;
-  if (
-    publishPreview.success &&
-    typeof approvalToken === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(approvalToken) &&
-    typeof diff === "string"
-  ) {
-    return {
-      kind: "publish",
-      view: { ...publishPreview.data, approvalToken, diff },
-    };
-  }
-  if (
-    preview.success &&
-    typeof approvalToken === "string" &&
-    /^[A-Za-z0-9_-]{43}$/.test(approvalToken)
-  ) {
-    return { kind: "run-action", view: { ...preview.data, approvalToken } };
-  }
-  const draft = parseDraftDocument(result.structuredContent, result._meta);
-  if (draft) return { kind: "ready", document: draft };
-
-  const metadata = result._meta?.workflowDocument;
-  const document = parseToolDocument(
-    metadata && typeof metadata === "object"
-      ? (metadata as Record<string, unknown>)
-      : {
-          ...result.structuredContent,
-          ...(typeof result._meta?.source === "string" && {
-            source: result._meta.source,
-          }),
-          dispatch: result._meta?.dispatch,
-        },
-  );
-  if (
-    document?.localOrigin &&
-    document.localOrigin.ref === null &&
-    document.path
-  ) {
-    const version = pairedFileVersion(result, document.path);
-    if (version) {
-      document.hostFile = writableFile(version);
-      const filePath = result._meta?.filePath;
-      if (typeof filePath === "string" && !/[\r\n\0]/.test(filePath)) {
-        const normalized = filePath.replaceAll("\\", "/");
-        if (
-          (normalized.startsWith("/") || /^[a-z]:\//i.test(normalized)) &&
-          normalized.endsWith("/" + document.path)
-        ) {
-          document.pairedFilePath = filePath;
-        }
-      }
-    }
-  }
-  return document
-    ? {
-        kind: "ready",
-        document: {
-          ...document,
-          githubAvailable: result._meta?.githubAvailable === true,
-        },
-      }
-    : {
-        kind: "error",
-        message: "The host did not return a readable workflow.",
-      };
 }
 
 export function useWorkflowHost() {
@@ -271,6 +108,7 @@ export function useWorkflowHost() {
   });
   const resourceEnvironment = useRef(environment);
   const [privateDraftsAvailable, setPrivateDraftsAvailable] = useState(false);
+  const [hostReady, setHostReady] = useState(false);
   const requestId = useRef(0);
   const importAttempt = useRef(0);
   const activeHost = useRef<{ app: App; extensions: OpenAIExtensions } | null>(
@@ -319,6 +157,13 @@ export function useWorkflowHost() {
     documentId: string;
     revision: number;
   }>();
+
+  const pushHistory = useCallback((entry: ViewerState) => {
+    if (history.current.length >= MAX_HISTORY_ENTRIES) {
+      history.current.shift();
+    }
+    history.current.push(entry);
+  }, []);
 
   const setDraftStepDirty = useCallback(
     (document: WorkflowDocument, dirty: boolean) => {
@@ -452,6 +297,10 @@ export function useWorkflowHost() {
       const home = link === "/";
       if (home) refreshHomeEnvironment();
       if (home && !activeLink) {
+        if (interruptedRead?.entrypoint === "/") {
+          setState(interruptedReadView(interruptedRead.request));
+          return;
+        }
         // Native root links can open the app before delivering a tool result.
         setState((current) =>
           current.kind === "loading"
@@ -563,11 +412,24 @@ export function useWorkflowHost() {
         let active = true;
         let sequence = 0;
         const remove = resources.addUpdateHandler(async (notification) => {
-          if (!active || notification.params.uri !== resourceUri) return;
+          if (
+            !active ||
+            editInFlight.current ||
+            notification.params.uri !== resourceUri
+          )
+            return;
           const started = ++sequence;
+          const previousWrite = fileWrites.current;
           try {
             const latest = await readFileVersion(resources, resourceUri);
-            if (!active || disposed || started !== sequence) return;
+            if (
+              !active ||
+              disposed ||
+              started !== sequence ||
+              editInFlight.current ||
+              previousWrite !== fileWrites.current
+            )
+              return;
             setState((current) =>
               current.kind === "ready" &&
               current.document.documentId === doc.documentId
@@ -610,7 +472,6 @@ export function useWorkflowHost() {
         if (next.kind === "ready" && next.document.sourceKind === "draft") {
           if (deferDraftStepUpdate(next.document)) return;
           if (typeof data?.resultingRevision === "number") {
-            // Chat edits may arrive in an existing view or a newly rendered card.
             const initialDelivery = requestId.current === 0;
             if (initialDelivery) ++requestId.current;
             setState((current) =>
@@ -627,6 +488,7 @@ export function useWorkflowHost() {
               setState((current) => updateVisibleDraft(current, next.document));
               return;
             }
+            if (receivedCreations.size > 500) receivedCreations.clear();
             receivedCreations.add(creation);
           }
         }
@@ -669,6 +531,7 @@ export function useWorkflowHost() {
     const connected = app.connect().then(() => {
       if (disposed) return;
       activeHost.current = { app, extensions };
+      setHostReady(true);
       setCanExport(Boolean(app.getHostCapabilities()?.downloadFile));
       applyHostContext(app.getHostContext());
       setCanAsk(true);
@@ -689,11 +552,12 @@ export function useWorkflowHost() {
       disposed = true;
       stopWatching?.();
       activeHost.current = null;
+      setHostReady(false);
       void app.close().catch(() => {});
     };
-  }, []);
+  }, [deferDraftStepUpdate]);
 
-  async function openWorkspace() {
+  async function openWorkspace(): Promise<boolean> {
     const host = activeHost.current;
     if (host && canFullscreen) {
       try {
@@ -702,13 +566,14 @@ export function useWorkflowHost() {
         });
         if (result.mode === "fullscreen") {
           setDisplayMode(result.mode);
-          return;
+          return true;
         }
       } catch {
         // Hosts can decline individual requests after advertising fullscreen.
       }
     }
     setInlineDetails(true);
+    return false;
   }
 
   async function pinRun() {
@@ -769,6 +634,9 @@ export function useWorkflowHost() {
     try {
       if (file.size > maxWorkflowBytes) throw new Error(largeFileMessage);
       const source = await file.text();
+      if (new TextEncoder().encode(source).byteLength > maxWorkflowBytes) {
+        throw new Error(largeFileMessage);
+      }
       if (id === requestId.current && attempt === importAttempt.current) {
         const document = inspectDocument("provided", file.name, source);
         ++requestId.current;
@@ -793,7 +661,7 @@ export function useWorkflowHost() {
     setInlineDetails(true);
     const document = inspectDocument("provided", path, source);
     ++requestId.current;
-    history.current.push(state);
+    pushHistory(state);
     setState({ kind: "ready", document: { ...document, newFile: true } });
   }
 
@@ -808,7 +676,7 @@ export function useWorkflowHost() {
     )
       return;
     ++requestId.current;
-    history.current.push(state);
+    pushHistory(state);
     setInlineDetails(true);
     setState({
       kind: "ready",
@@ -854,7 +722,7 @@ export function useWorkflowHost() {
         .map((prior) => (prior.kind === "github" ? prior.view : undefined))
         .lastIndexOf(runs);
       if (index >= 0) history.current.splice(index);
-      else if (retainPrevious) history.current.push(state);
+      else if (retainPrevious) pushHistory(state);
       setState({ kind: "github", view: runs });
       return;
     }
@@ -889,9 +757,9 @@ export function useWorkflowHost() {
           log.repo === repository.name
             ? { jobId: log.jobId, stepNumber: log.stepNumber }
             : undefined;
-        history.current.push({ ...state, logReturn });
+        pushHistory({ ...state, logReturn });
       } else {
-        history.current.push(state);
+        pushHistory(state);
       }
     }
     savePendingGitHubRead(
@@ -973,58 +841,74 @@ export function useWorkflowHost() {
     const prior = history.current.pop();
     if (prior) {
       ++requestId.current;
-      setState(
+      setState((current) =>
         prior.kind === "home" &&
-          state.kind === "ready" &&
-          state.document.newFile
-          ? { ...prior, pendingWorkflow: state.document }
+        current.kind === "ready" &&
+        current.document.newFile
+          ? { ...prior, pendingWorkflow: current.document }
           : prior,
       );
     }
   }
 
   function resumeWorkflow() {
-    if (state.kind !== "home" || !state.pendingWorkflow) return;
-    const { pendingWorkflow, ...home } = state;
-    ++requestId.current;
-    history.current.push(home);
-    setState({ kind: "ready", document: pendingWorkflow });
+    setState((current) => {
+      if (current.kind !== "home" || !current.pendingWorkflow) return current;
+      const { pendingWorkflow, ...home } = current;
+      ++requestId.current;
+      pushHistory(home);
+      return { kind: "ready", document: pendingWorkflow };
+    });
   }
 
   function openGitHubLink(url: string) {
     void activeHost.current?.app.openLink({ url }).catch(() => {});
   }
 
-  function editYaml(documentId: string, source: string) {
-    setState((current) => {
-      if (current.kind !== "ready") return current;
-      const { document } = current;
-      if (
-        document.documentId !== documentId ||
-        document.sourceKind === "draft" ||
-        isRepositorySnapshot(document) ||
-        document.localOrigin?.ref ||
-        document.source === source
-      )
-        return current;
-      return {
-        kind: "ready",
-        document: {
-          ...document,
-          sourceKind: "provided",
-          source,
-          accepted: false,
-          revision: document.revision + 1,
-          inspection: inspectWorkflow(source),
-          diff: createWorkflowDiff(
-            document.base,
+  const editYaml = useCallback(
+    (
+      documentId: string,
+      source: string,
+      fromChat?: { revision: number; source: string },
+    ) => {
+      if (new TextEncoder().encode(source).byteLength > maxWorkflowBytes) {
+        return;
+      }
+      setState((current) => {
+        if (current.kind !== "ready") return current;
+        const { document } = current;
+        if (
+          document.documentId !== documentId ||
+          document.sourceKind === "draft" ||
+          isRepositorySnapshot(document) ||
+          document.localOrigin?.ref ||
+          document.source === source ||
+          (fromChat &&
+            (document.revision !== fromChat.revision ||
+              document.source !== fromChat.source))
+        )
+          return current;
+        return {
+          kind: "ready",
+          document: {
+            ...document,
+            sourceKind: "provided",
             source,
-            document.path ?? undefined,
-          ),
-        },
-      };
-    });
-  }
+            accepted: false,
+            revision: document.revision + 1,
+            chatEditRevision: fromChat ? document.revision + 1 : undefined,
+            inspection: inspectWorkflow(source),
+            diff: createWorkflowDiff(
+              document.base,
+              source,
+              document.path ?? undefined,
+            ),
+          },
+        };
+      });
+    },
+    [],
+  );
 
   async function editWorkflow(
     document: WorkflowDocument,
@@ -1050,22 +934,31 @@ export function useWorkflowHost() {
         { expectedRevision: document.revision, commands: [command] },
       );
       if (!edit.ok) return edit.message;
+      if (new TextEncoder().encode(edit.source).byteLength > maxWorkflowBytes) {
+        return largeFileMessage;
+      }
       if (edit.changed)
-        setState({
-          kind: "ready",
-          document: {
-            ...document,
-            source: edit.source,
-            accepted: false,
-            revision: edit.revision,
-            inspection: edit.inspection,
-            diff: createWorkflowDiff(
-              document.base,
-              edit.source,
-              document.path ?? undefined,
-            ),
-          },
-        });
+        setState((current) =>
+          current.kind === "ready" &&
+          current.document.documentId === document.documentId &&
+          current.document.revision === document.revision
+            ? {
+                kind: "ready",
+                document: {
+                  ...current.document,
+                  source: edit.source,
+                  accepted: false,
+                  revision: edit.revision,
+                  inspection: edit.inspection,
+                  diff: createWorkflowDiff(
+                    current.document.base,
+                    edit.source,
+                    current.document.path ?? undefined,
+                  ),
+                },
+              }
+            : current,
+        );
       return;
     }
     const host = activeHost.current;
@@ -1113,17 +1006,22 @@ export function useWorkflowHost() {
       const discard = decision === "discard";
       const source = discard ? document.base : document.source;
       const revision = discard ? document.revision + 1 : document.revision;
-      setState({
-        kind: "ready",
-        document: {
-          ...document,
-          source,
-          revision,
-          accepted: !discard,
-          diff: discard ? "" : document.diff,
-          inspection: inspectWorkflow(source),
-        },
-      });
+      setState((current) =>
+        current.kind === "ready" &&
+        current.document.documentId === document.documentId
+          ? {
+              kind: "ready",
+              document: {
+                ...current.document,
+                source,
+                revision,
+                accepted: !discard,
+                diff: discard ? "" : current.document.diff,
+                inspection: inspectWorkflow(source),
+              },
+            }
+          : current,
+      );
       return {
         message: discard
           ? `Restored the base YAML in draft revision ${revision}.`
@@ -1259,6 +1157,7 @@ export function useWorkflowHost() {
         );
       if (result.structuredContent?.path !== doc.path)
         return "The workspace did not confirm this file.";
+      const filePath = result._meta?.filePath;
       if (id === requestId.current)
         setState((current) => {
           if (
@@ -1273,6 +1172,8 @@ export function useWorkflowHost() {
               newFile: false,
               base: doc.source,
               baseRevision: doc.revision,
+              ...(typeof filePath === "string" &&
+                !/[\r\n\0]/.test(filePath) && { pairedFilePath: filePath }),
               diff: createWorkflowDiff(
                 doc.source,
                 current.document.source,
@@ -1333,7 +1234,18 @@ export function useWorkflowHost() {
           },
         });
         const version = pairedFileVersion(result, document.path);
-        if (result.structuredContent?.outcome === "conflict") latest = version;
+        if (result.structuredContent?.outcome === "conflict") {
+          latest = version;
+          if (!latest) {
+            const reread = await host.app
+              .callServerTool({
+                name: "read_local_workflow",
+                arguments: { path: document.path },
+              })
+              .catch(() => undefined);
+            if (reread) latest = pairedFileVersion(reread, document.path);
+          }
+        }
         if (
           result.structuredContent?.outcome === "saved" &&
           version?.source === document.source
@@ -1399,7 +1311,7 @@ export function useWorkflowHost() {
   }
 
   async function exportYaml(doc: WorkflowDocument) {
-    const name = doc.path?.split("/").at(-1) || "workflow.yml";
+    const name = doc.path?.split(/[\\/]/).at(-1) || "workflow.yml";
     const host = activeHost.current;
     try {
       if (host) {
@@ -1448,161 +1360,87 @@ export function useWorkflowHost() {
     );
   }
 
-  const shareSelection = useCallback(
-    function (text?: string, title = "Workflow", description?: string) {
-      const host = activeHost.current;
-      if (
-        !host ||
-        (!host.extensions.modelContext &&
-          !host.app.getHostCapabilities()?.updateModelContext?.text)
-      )
-        return;
-      const selection = text ? JSON.stringify([text, title, description]) : "";
-      if (
-        !text &&
-        previouslySharedSelection.current === undefined &&
-        !contextMayBeAttached.current
-      )
-        return;
-      if (previouslySharedSelection.current === selection) return;
-      previouslySharedSelection.current = selection;
-      const content = text
-        ? [
-            {
-              type: "text" as const,
-              text,
-              _meta: {
-                "openai/group": { title },
-                "openai/title": title,
-                "openai/description": description,
-              },
+  const shareSelection = useCallback(function (
+    text?: string,
+    title = "Workflow",
+    description?: string,
+  ) {
+    const host = activeHost.current;
+    if (
+      !host ||
+      (!host.extensions.modelContext &&
+        !host.app.getHostCapabilities()?.updateModelContext?.text)
+    )
+      return;
+    const selection = text ? JSON.stringify([text, title, description]) : "";
+    if (
+      !text &&
+      previouslySharedSelection.current === undefined &&
+      !contextMayBeAttached.current
+    )
+      return;
+    if (previouslySharedSelection.current === selection) return;
+    previouslySharedSelection.current = selection;
+    const content = text
+      ? [
+          {
+            type: "text" as const,
+            text,
+            _meta: {
+              "openai/group": { title },
+              "openai/title": title,
+              "openai/description": description,
             },
-          ]
-        : [];
-      pendingSelection.current = pendingSelection.current.then(async () => {
-        if (
-          activeHost.current !== host ||
-          previouslySharedSelection.current !== selection
-        )
-          return;
-        const update = (blocks: typeof content) =>
-          host.app.updateModelContext({ content: blocks });
-        if (text) contextMayBeAttached.current = true;
-        try {
-          await update(content);
-          contextMayBeAttached.current = Boolean(text);
-        } catch {
-          if (previouslySharedSelection.current !== selection) return;
-          previouslySharedSelection.current = undefined;
-          if (text) {
-            // A rejected replacement may leave the previous selection attached.
-            // Try to remove it so a chat turn cannot inherit old selection data.
-            try {
-              await update([]);
-              contextMayBeAttached.current = false;
-            } catch {
-              // The explicit editable handoff does not depend on model context.
-            }
+          },
+        ]
+      : [];
+    pendingSelection.current = pendingSelection.current.then(async () => {
+      if (
+        activeHost.current !== host ||
+        previouslySharedSelection.current !== selection
+      )
+        return;
+      const update = (blocks: typeof content) =>
+        host.app.updateModelContext({ content: blocks });
+      if (text) contextMayBeAttached.current = true;
+      try {
+        await update(content);
+        contextMayBeAttached.current = Boolean(text);
+      } catch {
+        if (previouslySharedSelection.current !== selection) return;
+        previouslySharedSelection.current = undefined;
+        if (text) {
+          try {
+            await update([]);
+            contextMayBeAttached.current = false;
+          } catch {
+            // The explicit editable handoff does not depend on model context.
           }
         }
-      });
-    },
-    [canAsk],
-  );
+      }
+    });
+  }, []);
 
   const callWorkflowTool: WorkflowTool = useCallback(async (name, args) => {
     const host = activeHost.current;
     if (!host) throw new Error("Open this workflow in the connected host.");
     return host.app.callServerTool({ name, arguments: args });
   }, []);
+
   const currentFile = state.kind === "ready" ? state.document : undefined;
-  const draftId =
-    currentFile?.sourceKind === "draft" ? currentFile.documentId : undefined;
-  useEffect(() => {
-    if (!draftId) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      if (
-        !editInFlight.current &&
-        window.document.visibilityState !== "hidden"
-      ) {
-        const id = requestId.current;
-        try {
-          const result = await callWorkflowTool("get_workflow_draft", {
-            draftId,
-          });
-          if (active && !editInFlight.current && id === requestId.current) {
-            const next = toolView(result);
-            if (
-              next.kind === "ready" &&
-              next.document.documentId === draftId &&
-              !deferDraftStepUpdate(next.document)
-            )
-              setState((current) => updateVisibleDraft(current, next.document));
-          }
-        } catch {
-          // Refresh diff remains available if the host cannot read in the background.
-        }
-      }
-      if (active) timer = setTimeout(refresh, 4000);
-    }
-    timer = setTimeout(refresh, 4000);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [draftId, callWorkflowTool, deferDraftStepUpdate]);
-  const pairedPath = currentFile?.hostFile?.uri.startsWith("paired:")
-    ? currentFile.path
-    : null;
-  const pairedId = pairedPath ? currentFile?.documentId : undefined;
-  useEffect(() => {
-    if (!pairedPath || !pairedId) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      if (
-        !editInFlight.current &&
-        window.document.visibilityState !== "hidden"
-      ) {
-        try {
-          const previousWrite = fileWrites.current;
-          const result = await callWorkflowTool("read_local_workflow", {
-            path: pairedPath!,
-          });
-          if (!active) return;
-          const version = pairedFileVersion(result, pairedPath!);
-          if (
-            version &&
-            !editInFlight.current &&
-            previousWrite === fileWrites.current
-          )
-            setState((current) => {
-              if (
-                current.kind !== "ready" ||
-                current.document.documentId !== pairedId ||
-                current.document.hostFile?.etag === version.etag ||
-                current.document.externalFile?.etag === version.etag
-              )
-                return current;
-              return {
-                kind: "ready",
-                document: receiveFileVersion(current.document, version),
-              };
-            });
-        } catch {
-          /* Preserve the editor buffer when the checkout cannot be read. */
-        }
-      }
-      if (active) timer = setTimeout(refresh, 1500);
-    }
-    timer = setTimeout(refresh, 1500);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [pairedPath, pairedId, callWorkflowTool]);
+  useDocumentPolling({
+    currentFile,
+    environment,
+    hostReady,
+    requestId,
+    editInFlight,
+    fileWrites,
+    callWorkflowTool,
+    deferDraftStepUpdate,
+    editYaml,
+    setState,
+  });
+
   return {
     state,
     environment,

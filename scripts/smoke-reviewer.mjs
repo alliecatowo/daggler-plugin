@@ -69,6 +69,12 @@ try {
     state,
   });
   const page = await browser.newPage();
+  const pageErrors = [];
+  const consoleErrors = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
   await page.goto(origin + "/authorize?" + query);
   await page.getByLabel("Username").fill("daggler-reviewer");
   await page.getByLabel("Password").fill(password);
@@ -76,6 +82,16 @@ try {
   await page.waitForURL(marketplace + "/", { timeout: 5000 });
   assert.equal(callback.searchParams.get("state"), state);
   assert.equal(callback.searchParams.get("iss"), origin + "/");
+  assert.deepEqual(
+    pageErrors,
+    [],
+    `Unexpected page errors: ${pageErrors.join("; ")}`,
+  );
+  assert.deepEqual(
+    consoleErrors,
+    [],
+    `Unexpected console errors: ${consoleErrors.join("; ")}`,
+  );
   const token = await fetch(origin + "/token", {
     method: "POST",
     body: new URLSearchParams({
@@ -94,7 +110,17 @@ try {
   assert.equal(await auth.githubIdentity(info), undefined);
   console.log("Reviewer callback and read-only token exchange passed");
 } finally {
-  await browser.close();
-  servers.forEach((server) => server.close());
-  auth?.close();
+  const results = await Promise.allSettled([
+    browser.close(),
+    ...servers.map((server) => {
+      server.closeAllConnections?.();
+      return new Promise((resolve) => server.close(resolve));
+    }),
+    Promise.resolve().then(() => auth?.close()),
+  ]);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed && failed.status === "rejected") {
+    console.error("Cleanup error:", failed.reason);
+    process.exitCode = 1;
+  }
 }
