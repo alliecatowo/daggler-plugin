@@ -1,12 +1,4 @@
-import {
-  githubViewSchema,
-  previewSchema,
-  publishPreviewSchema,
-  type GitHubView,
-  type PublishPreview,
-  type RunActionPreview,
-} from "@daggler/ci-contracts";
-import { WORKFLOW_EXAMPLE } from "@daggler/workflow";
+import { WORKFLOW_EXAMPLE, type WorkflowEditCommand } from "@daggler/workflow";
 import {
   applyDocumentTheme,
   type App,
@@ -26,19 +18,11 @@ import {
   maxWorkflowBytes,
   parseDraftDocument,
   parseSafeHttpsUrl,
-  parseToolDocument,
+  parseToolResult,
+  type ClaudeAppView,
   type WorkflowDocument,
   type WorkflowEnvironment,
 } from "./workflow-document";
-
-export type ClaudeAppView =
-  | { kind: "loading"; message?: string }
-  | { kind: "home"; githubAvailable: boolean }
-  | { kind: "ready"; document: WorkflowDocument }
-  | { kind: "github"; view: GitHubView }
-  | { kind: "run-action"; preview: RunActionPreview }
-  | { kind: "publish"; preview: PublishPreview }
-  | { kind: "error"; message: string };
 
 export type ClaudeHostBridge = {
   embedded: boolean;
@@ -48,10 +32,32 @@ export type ClaudeHostBridge = {
   view: ClaudeAppView;
   environment: WorkflowEnvironment | undefined;
   canToggleFullscreen: boolean;
-  callTool: (
+  canGoBack: boolean;
+  goBack: () => void;
+  readTool: (
     name: string,
     args?: Record<string, unknown>,
   ) => Promise<CallToolResult>;
+  openTool: (
+    name: string,
+    args?: Record<string, unknown>,
+  ) => Promise<CallToolResult>;
+  editDraft: (
+    draftId: string,
+    expectedRevision: number,
+    commands: WorkflowEditCommand[],
+  ) => Promise<string | undefined>;
+  saveLocalFile: (
+    path: string,
+    ifMatch: string,
+    source: string,
+  ) => Promise<{ ok: true } | { ok: false; message: string }>;
+  createLocalFile: (
+    path: string,
+    source: string,
+  ) => Promise<
+    { ok: true; filePath?: string } | { ok: false; message: string }
+  >;
   sendToClaude: (text: string) => Promise<boolean>;
   updateContext: (text: string) => Promise<void>;
   openExternal: (url: string) => Promise<void>;
@@ -62,11 +68,13 @@ export type ClaudeHostBridge = {
     updater: (doc: WorkflowDocument) => WorkflowDocument,
   ) => void;
   openExample: () => void;
+  openNewDocument: (path: string, source: string) => void;
   openLocalUpload: (file: File) => Promise<string | undefined>;
   retryLastRead: (() => void) | undefined;
 };
 
 const SESSION_RECOVERY_KEY = "daggler-claude:pendingRead";
+const MAX_HISTORY = 50;
 
 function readInitialEnvironment(): WorkflowEnvironment | undefined {
   const tag = document.querySelector<HTMLMetaElement>(
@@ -79,59 +87,6 @@ function readInitialEnvironment(): WorkflowEnvironment | undefined {
   } catch {
     return undefined;
   }
-}
-
-function parseToolResult(result: CallToolResult): ClaudeAppView {
-  const structured = result.structuredContent as
-    Record<string, unknown> | undefined;
-  const meta = result._meta as Record<string, unknown> | undefined;
-
-  if (result.isError) {
-    const text = result.content.find((c) => c.type === "text");
-    return {
-      kind: "error",
-      message:
-        text && "text" in text && text.text
-          ? text.text
-          : "The tool returned an error.",
-    };
-  }
-
-  if (structured?.kind === "workspace-home") {
-    return {
-      kind: "home",
-      githubAvailable: meta?.githubAvailable === true,
-    };
-  }
-
-  const draft = parseDraftDocument(structured, meta);
-  if (draft) return { kind: "ready", document: draft };
-
-  try {
-    const doc = parseToolDocument(structured);
-    if (doc) return { kind: "ready", document: doc };
-  } catch (error) {
-    return {
-      kind: "error",
-      message: error instanceof Error ? error.message : largeFileMessage,
-    };
-  }
-
-  const gh = githubViewSchema.safeParse(structured);
-  if (gh.success) return { kind: "github", view: gh.data };
-
-  const runPreview = previewSchema.safeParse(structured);
-  if (runPreview.success)
-    return { kind: "run-action", preview: runPreview.data };
-
-  const publishPreview = publishPreviewSchema.safeParse(structured);
-  if (publishPreview.success)
-    return { kind: "publish", preview: publishPreview.data };
-
-  return {
-    kind: "home",
-    githubAvailable: meta?.githubAvailable === true,
-  };
 }
 
 function isEmbeddedFrame(): boolean {
@@ -199,8 +154,24 @@ function triggerBrowserDownload(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
+function extractEtag(meta: Record<string, unknown> | undefined) {
+  const version = meta?.fileVersion;
+  if (typeof version === "string" && version.length > 0) return version;
+  if (version && typeof version === "object") {
+    const etag = (version as { etag?: unknown }).etag;
+    if (typeof etag === "string" && etag.length > 0) return etag;
+  }
+  return undefined;
+}
+
+function extractErrorText(result: CallToolResult, fallback: string) {
+  const text = result.content.find((c) => c.type === "text");
+  return text && "text" in text && text.text ? text.text : fallback;
+}
+
 function useSharedViewState(initialView: ClaudeAppView) {
   const [view, setView] = useState<ClaudeAppView>(initialView);
+  const [history, setHistory] = useState<ClaudeAppView[]>([]);
   const [environment, setEnvironment] = useState<
     WorkflowEnvironment | undefined
   >(() => readInitialEnvironment());
@@ -208,6 +179,24 @@ function useSharedViewState(initialView: ClaudeAppView) {
   const lastReadRef = useRef<
     { name: string; args: Record<string, unknown> } | undefined
   >(readPendingRead());
+
+  const pushView = useCallback((next: ClaudeAppView) => {
+    setView((current) => {
+      if (current.kind !== "loading") {
+        setHistory((stack) => [...stack.slice(-(MAX_HISTORY - 1)), current]);
+      }
+      return next;
+    });
+  }, []);
+
+  const goBack = useCallback(() => {
+    setHistory((stack) => {
+      if (!stack.length) return stack;
+      const previous = stack[stack.length - 1]!;
+      setView(previous);
+      return stack.slice(0, -1);
+    });
+  }, []);
 
   const updateDocument = useCallback(
     (updater: (doc: WorkflowDocument) => WorkflowDocument) => {
@@ -221,7 +210,7 @@ function useSharedViewState(initialView: ClaudeAppView) {
   );
 
   const openExample = useCallback(() => {
-    setView({
+    pushView({
       kind: "ready",
       document: inspectDocument(
         "example",
@@ -229,25 +218,40 @@ function useSharedViewState(initialView: ClaudeAppView) {
         WORKFLOW_EXAMPLE,
       ),
     });
-  }, []);
+  }, [pushView]);
 
-  const openLocalUpload = useCallback(async (file: File) => {
-    if (file.size > maxWorkflowBytes) {
-      return largeFileMessage;
-    }
-    const text = await file.text();
-    try {
-      const doc = inspectDocument("provided", file.name, text);
-      setView({ kind: "ready", document: doc });
-      return undefined;
-    } catch (error) {
-      return error instanceof Error ? error.message : largeFileMessage;
-    }
-  }, []);
+  const openNewDocument = useCallback(
+    (path: string, source: string) => {
+      const doc = inspectDocument("provided", path, source);
+      doc.newFile = true;
+      pushView({ kind: "ready", document: doc });
+    },
+    [pushView],
+  );
+
+  const openLocalUpload = useCallback(
+    async (file: File) => {
+      if (file.size > maxWorkflowBytes) {
+        return largeFileMessage;
+      }
+      const text = await file.text();
+      try {
+        const doc = inspectDocument("provided", file.name, text);
+        pushView({ kind: "ready", document: doc });
+        return undefined;
+      } catch (error) {
+        return error instanceof Error ? error.message : largeFileMessage;
+      }
+    },
+    [pushView],
+  );
 
   return {
     view,
     setView,
+    pushView,
+    canGoBack: history.length > 0,
+    goBack,
     environment,
     setEnvironment,
     displayMode,
@@ -255,6 +259,7 @@ function useSharedViewState(initialView: ClaudeAppView) {
     lastReadRef,
     updateDocument,
     openExample,
+    openNewDocument,
     openLocalUpload,
   };
 }
@@ -270,12 +275,12 @@ export function useStandaloneClaudeBridge(): ClaudeHostBridge {
     ),
   });
 
-  const callTool = useCallback(async () => {
+  const unavailable = useCallback(async (): Promise<CallToolResult> => {
     return {
       isError: true,
       content: [
         {
-          type: "text" as const,
+          type: "text",
           text: "Connect Daggler in Claude Desktop or Claude Code to run MCP server tools.",
         },
       ],
@@ -319,7 +324,19 @@ export function useStandaloneClaudeBridge(): ClaudeHostBridge {
     view: shared.view,
     environment: shared.environment,
     canToggleFullscreen: true,
-    callTool,
+    canGoBack: shared.canGoBack,
+    goBack: shared.goBack,
+    readTool: unavailable,
+    openTool: unavailable,
+    editDraft: async () => "Connect Daggler in Claude to edit private drafts.",
+    saveLocalFile: async () => ({
+      ok: false,
+      message: "Connect Daggler with a paired workspace to save files.",
+    }),
+    createLocalFile: async () => ({
+      ok: false,
+      message: "Connect Daggler with a paired workspace to create files.",
+    }),
     sendToClaude,
     updateContext,
     openExternal,
@@ -328,6 +345,7 @@ export function useStandaloneClaudeBridge(): ClaudeHostBridge {
     setView: shared.setView,
     updateDocument: shared.updateDocument,
     openExample: shared.openExample,
+    openNewDocument: shared.openNewDocument,
     openLocalUpload: shared.openLocalUpload,
     retryLastRead: undefined,
   };
@@ -354,7 +372,9 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
             current.kind === "ready" &&
             current.document.sourceKind === "draft" &&
             current.document.documentId === next.document.documentId &&
-            next.document.revision <= current.document.revision
+            (next.document.revision < current.document.revision ||
+              (next.document.revision === current.document.revision &&
+                (current.document.accepted || !next.document.accepted)))
           ) {
             return current;
           }
@@ -409,7 +429,7 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
     shared.setEnvironment,
   ]);
 
-  const callTool = useCallback(
+  const readTool = useCallback(
     async (name: string, args: Record<string, unknown> = {}) => {
       const currentApp = appRef.current;
       if (!currentApp) {
@@ -420,6 +440,13 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
           ],
         };
       }
+      return currentApp.callServerTool({ name, arguments: args });
+    },
+    [],
+  );
+
+  const openTool = useCallback(
+    async (name: string, args: Record<string, unknown> = {}) => {
       if (
         name.startsWith("list_") ||
         name.startsWith("get_") ||
@@ -428,11 +455,118 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
         savePendingRead(name, args);
         shared.lastReadRef.current = { name, args };
       }
-      const result = await currentApp.callServerTool({ name, arguments: args });
-      if (!result.isError) clearPendingRead();
+      const result = await readTool(name, args);
+      const next = parseToolResult(result);
+      if (next.kind !== "error") clearPendingRead();
+      shared.pushView(next);
       return result;
     },
-    [shared.lastReadRef],
+    [readTool, shared],
+  );
+
+  const editDraft = useCallback(
+    async (
+      draftId: string,
+      expectedRevision: number,
+      commands: WorkflowEditCommand[],
+    ) => {
+      const result = await readTool("apply_workflow_edit", {
+        draftId,
+        expectedRevision,
+        operationId: crypto.randomUUID(),
+        commands,
+      });
+      if (result.isError) {
+        return extractErrorText(result, "Could not update the private draft.");
+      }
+      const next = parseDraftDocument(
+        result.structuredContent as Record<string, unknown> | undefined,
+        result._meta as Record<string, unknown> | undefined,
+      );
+      if (!next) return "The server returned an unreadable draft revision.";
+      shared.setView({ kind: "ready", document: next });
+      return undefined;
+    },
+    [readTool, shared],
+  );
+
+  const saveLocalFile = useCallback(
+    async (path: string, ifMatch: string, source: string) => {
+      const result = await readTool("save_local_workflow", {
+        path,
+        ifMatch,
+        source,
+      });
+      const meta = result._meta as Record<string, unknown> | undefined;
+      const etag = extractEtag(meta);
+      const diskSource =
+        typeof meta?.source === "string" ? meta.source : undefined;
+      const outcome = (
+        result.structuredContent as { outcome?: unknown } | undefined
+      )?.outcome;
+      if (result.isError) {
+        return {
+          ok: false as const,
+          message: extractErrorText(
+            result,
+            "Could not save the paired workflow file.",
+          ),
+        };
+      }
+      if (outcome === "conflict" && etag && diskSource !== undefined) {
+        shared.updateDocument((doc) => ({
+          ...doc,
+          externalFile: { etag, source: diskSource },
+        }));
+        return {
+          ok: false as const,
+          message:
+            "This file changed on disk outside Daggler. Review the latest version before overwriting.",
+        };
+      }
+      if (etag) {
+        shared.updateDocument((doc) => ({
+          ...doc,
+          base: source,
+          diff: "",
+          hostFile: { etag },
+          externalFile: undefined,
+        }));
+      }
+      return { ok: true as const };
+    },
+    [readTool, shared],
+  );
+
+  const createLocalFile = useCallback(
+    async (path: string, source: string) => {
+      const result = await readTool("create_local_workflow_file", {
+        path,
+        source,
+      });
+      if (result.isError) {
+        return {
+          ok: false as const,
+          message: extractErrorText(
+            result,
+            "Could not create the workflow file.",
+          ),
+        };
+      }
+      const data = result.structuredContent as
+        { path?: string; filePath?: string } | undefined;
+      shared.updateDocument((doc) => ({
+        ...doc,
+        path: data?.path ?? path,
+        base: source,
+        diff: "",
+        newFile: false,
+        pairedFilePath: data?.filePath ?? doc.pairedFilePath,
+        localOrigin: { ref: null, branch: null, revision: "" },
+      }));
+      return { ok: true as const, filePath: data?.filePath };
+    },
+    [readTool, shared],
   );
 
   // Sync live open workflow buffer edits from Claude chat tools (PR #110 parity).
@@ -440,10 +574,16 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
     shared.view.kind === "ready" ? shared.view.document.documentId : undefined;
   const activeSourceKind =
     shared.view.kind === "ready" ? shared.view.document.sourceKind : undefined;
+  const activePath =
+    shared.view.kind === "ready" ? shared.view.document.path : undefined;
   const activeSource =
     shared.view.kind === "ready" ? shared.view.document.source : undefined;
   const activeRevision =
     shared.view.kind === "ready" ? shared.view.document.revision : undefined;
+  const activeHostEtag =
+    shared.view.kind === "ready"
+      ? shared.view.document.hostFile?.etag
+      : undefined;
 
   useEffect(() => {
     if (!app || !isConnected || activeSourceKind !== "provided" || !activeDocId)
@@ -514,7 +654,70 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
     shared.updateDocument,
   ]);
 
-  // Poll active draft revisions while visible.
+  // Poll active paired local file for external changes.
+  useEffect(() => {
+    if (
+      !app ||
+      !isConnected ||
+      activeSourceKind !== "provided" ||
+      !activePath ||
+      !activeHostEtag
+    )
+      return;
+    let cancelled = false;
+    let delay = 4000;
+    let timer: number | undefined;
+
+    async function pollFile() {
+      if (cancelled || document.visibilityState === "hidden") {
+        timer = window.setTimeout(() => void pollFile(), delay);
+        return;
+      }
+      try {
+        const res = await app!.callServerTool({
+          name: "read_local_workflow",
+          arguments: { path: activePath },
+        });
+        const meta = res._meta as Record<string, unknown> | undefined;
+        const etag = extractEtag(meta);
+        const diskSource =
+          typeof meta?.source === "string" ? meta.source : undefined;
+        if (
+          !cancelled &&
+          !res.isError &&
+          etag &&
+          diskSource !== undefined &&
+          etag !== activeHostEtag
+        ) {
+          shared.updateDocument((doc) =>
+            doc.documentId === activeDocId
+              ? { ...doc, externalFile: { etag, source: diskSource } }
+              : doc,
+          );
+        }
+        delay = 4000;
+      } catch {
+        delay = Math.min(20_000, delay * 2);
+      }
+      if (!cancelled) timer = window.setTimeout(() => void pollFile(), delay);
+    }
+
+    timer = window.setTimeout(() => void pollFile(), delay);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    app,
+    isConnected,
+    activeDocId,
+    activeSourceKind,
+    activePath,
+    activeHostEtag,
+    shared.updateDocument,
+  ]);
+
+  // Poll active private draft revisions while visible using get_workflow_draft.
   useEffect(() => {
     if (!app || !isConnected || activeSourceKind !== "draft" || !activeDocId)
       return;
@@ -529,7 +732,7 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
       }
       try {
         const res = await app!.callServerTool({
-          name: "read_workflow_draft",
+          name: "get_workflow_draft",
           arguments: { draftId: activeDocId },
         });
         const next = parseDraftDocument(
@@ -540,7 +743,8 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
           !cancelled &&
           next &&
           next.documentId === activeDocId &&
-          next.revision > (activeRevision ?? 0)
+          (next.revision > (activeRevision ?? 0) ||
+            (next.revision === (activeRevision ?? 0) && next.accepted))
         ) {
           shared.setView({ kind: "ready", document: next });
         }
@@ -652,7 +856,7 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
         const last = shared.lastReadRef.current;
         if (!last) return;
         shared.setView({ kind: "loading" });
-        void callTool(last.name, last.args).then((res) =>
+        void readTool(last.name, last.args).then((res) =>
           shared.setView(parseToolResult(res)),
         );
       }
@@ -666,7 +870,13 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
     view: shared.view,
     environment: shared.environment,
     canToggleFullscreen: true,
-    callTool,
+    canGoBack: shared.canGoBack,
+    goBack: shared.goBack,
+    readTool,
+    openTool,
+    editDraft,
+    saveLocalFile,
+    createLocalFile,
     sendToClaude,
     updateContext,
     openExternal,
@@ -675,6 +885,7 @@ export function useEmbeddedClaudeBridge(): ClaudeHostBridge {
     setView: shared.setView,
     updateDocument: shared.updateDocument,
     openExample: shared.openExample,
+    openNewDocument: shared.openNewDocument,
     openLocalUpload: shared.openLocalUpload,
     retryLastRead,
   };

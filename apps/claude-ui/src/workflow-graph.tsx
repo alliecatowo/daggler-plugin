@@ -11,28 +11,10 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { type WorkflowInspection, type WorkflowJob } from "@daggler/workflow";
+import type { WorkflowInspection, WorkflowJob } from "@daggler/workflow";
 import { useMemo } from "react";
 import { Badge } from "./ui/primitives";
-
-function computeStages(
-  jobIds: string[],
-  edges: Array<{ source: string; target: string }>,
-): Map<string, number> {
-  const stage = new Map<string, number>(jobIds.map((id) => [id, 0]));
-  for (let pass = 0; pass < jobIds.length; pass += 1) {
-    let changed = false;
-    for (const edge of edges) {
-      const next = (stage.get(edge.source) ?? 0) + 1;
-      if (next > (stage.get(edge.target) ?? 0)) {
-        stage.set(edge.target, next);
-        changed = true;
-      }
-    }
-    if (!changed) break;
-  }
-  return stage;
-}
+import type { JobEvidence } from "./workflow-graph-evidence";
 
 type JobNodeData = {
   job: WorkflowJob;
@@ -82,6 +64,25 @@ function JobNode({ data }: NodeProps<Node<JobNodeData>>) {
 
 const nodeTypes = { job: JobNode };
 
+function computeStages(
+  jobIds: string[],
+  edges: Array<{ source: string; target: string }>,
+): Map<string, number> {
+  const stage = new Map<string, number>(jobIds.map((id) => [id, 0]));
+  for (let pass = 0; pass < jobIds.length; pass += 1) {
+    let changed = false;
+    for (const edge of edges) {
+      const next = (stage.get(edge.source) ?? 0) + 1;
+      if (next > (stage.get(edge.target) ?? 0)) {
+        stage.set(edge.target, next);
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+  return stage;
+}
+
 function wouldCreateCycle(
   edges: Array<{ source: string; target: string }>,
   source: string,
@@ -104,6 +105,7 @@ function wouldCreateCycle(
 
 export function WorkflowGraph({
   inspection,
+  evidence,
   selectedJobId,
   theme,
   onSelect,
@@ -111,6 +113,7 @@ export function WorkflowGraph({
   onDisconnect,
 }: {
   inspection: WorkflowInspection;
+  evidence?: ReadonlyMap<string, JobEvidence>;
   selectedJobId: string | null;
   theme: "light" | "dark";
   onSelect: (id: string | null) => void;
@@ -127,9 +130,17 @@ export function WorkflowGraph({
       const stage = stages.get(job.id) ?? 0;
       const row = columnCounts.get(stage) ?? 0;
       columnCounts.set(stage, row + 1);
-      const count = inspection.diagnostics.filter((d) =>
-        d.message.includes(job.id),
-      ).length;
+      const jobEv = evidence?.get(job.id);
+      const tone: JobNodeData["tone"] =
+        jobEv?.tone === "success"
+          ? "success"
+          : jobEv?.tone === "failure"
+            ? "failure"
+            : jobEv?.tone === "warning"
+              ? "warning"
+              : jobEv?.tone === "pending"
+                ? "info"
+                : "neutral";
       return {
         id: job.id,
         type: "job",
@@ -137,8 +148,10 @@ export function WorkflowGraph({
         data: {
           job,
           selected: selectedJobId === job.id,
-          tone: count > 0 ? "warning" : "neutral",
-          badge: count > 0 ? `${count} lint` : `${job.steps.length} steps`,
+          tone,
+          badge:
+            jobEv?.label ??
+            `${job.steps.length} ${job.steps.length === 1 ? "step" : "steps"}`,
           onSelect: (id) => onSelect(id),
         },
       };
@@ -154,7 +167,7 @@ export function WorkflowGraph({
     }));
 
     return { nodes: nodeList, edges: edgeList };
-  }, [inspection, selectedJobId, theme, onSelect]);
+  }, [inspection, evidence, selectedJobId, theme, onSelect]);
 
   return (
     <div className="d-graph" aria-label="Workflow execution graph">

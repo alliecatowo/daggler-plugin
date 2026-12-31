@@ -12,13 +12,22 @@ import {
   PublishApprovalPanel,
   RunApprovalPanel,
 } from "./github-views";
+import { LocalCheckoutPicker } from "./local-checkout";
 import { LocalRunPanel } from "./local-run";
 import { Badge, Button, DagglerIcon } from "./ui/primitives";
 import type { ClaudeHostBridge } from "./use-claude-app";
+import { useWorkflowLint } from "./use-workflow-lint";
+import {
+  AddJobPanel,
+  JobInspectorEditor,
+  NewWorkflowModal,
+} from "./workflow-authoring";
 import { WorkflowBlocks } from "./workflow-blocks";
 import { WorkflowFields } from "./workflow-fields";
 import { WorkflowGraph } from "./workflow-graph";
+import { projectJobEvidence } from "./workflow-graph-evidence";
 import { WorkflowYamlEditor } from "./workflow-yaml-editor";
+import { WorkflowYamlOutline } from "./workflow-yaml-outline";
 import { renderHighlightedYaml } from "./yaml-highlight";
 
 type Tab =
@@ -39,6 +48,9 @@ function summarizeDiagnostics(diagnostics: WorkflowDiagnostic[]) {
 export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
   const [tab, setTab] = useState<Tab>("graph");
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
+  const [addingJob, setAddingJob] = useState(false);
+  const [newWorkflowOpen, setNewWorkflowOpen] = useState(false);
+  const [savingFile, setSavingFile] = useState(false);
   const [feedback, setFeedback] = useState<{
     text: string;
     tone: "info" | "error";
@@ -57,11 +69,43 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
 
   const activeDoc =
     bridge.view.kind === "ready" ? bridge.view.document : undefined;
-  const editable =
+  const isDraft = activeDoc?.sourceKind === "draft";
+  const localEditable =
     activeDoc !== undefined &&
-    activeDoc.sourceKind !== "draft" &&
+    !isDraft &&
     !activeDoc.githubSnapshot &&
     !activeDoc.fileOrigin;
+  const editable = localEditable || Boolean(isDraft && !activeDoc?.accepted);
+
+  const lint = useWorkflowLint(
+    activeDoc,
+    bridge.environment,
+    bridge.readTool,
+    Boolean(activeDoc && (localEditable || isDraft)),
+  );
+
+  const mergedDiagnostics = useMemo(() => {
+    if (!activeDoc) return [];
+    const seen = new Set(
+      activeDoc.inspection.diagnostics.map(
+        (d) => `${d.code}:${d.line ?? 0}:${d.column ?? 0}`,
+      ),
+    );
+    const extra = lint.diagnostics.filter(
+      (d) => !seen.has(`${d.code}:${d.line ?? 0}:${d.column ?? 0}`),
+    );
+    return [...activeDoc.inspection.diagnostics, ...extra];
+  }, [activeDoc, lint.diagnostics]);
+
+  const evidence = useMemo(() => {
+    if (!activeDoc) return undefined;
+    return projectJobEvidence(
+      activeDoc.source,
+      { ...activeDoc.inspection, diagnostics: mergedDiagnostics },
+      undefined,
+      Boolean(activeDoc.githubSnapshot),
+    );
+  }, [activeDoc, mergedDiagnostics]);
 
   const commitSource = useCallback(
     (nextSource: string) => {
@@ -81,8 +125,21 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
   );
 
   const commitEdit = useCallback(
-    (command: WorkflowEditCommand): string | undefined => {
+    async (command: WorkflowEditCommand): Promise<string | undefined> => {
       if (!activeDoc) return "No workflow open.";
+      if (activeDoc.sourceKind === "draft") {
+        const err = await bridge.editDraft(
+          activeDoc.documentId,
+          activeDoc.revision,
+          [command],
+        );
+        setFeedback(
+          err
+            ? { text: err, tone: "error" }
+            : { text: "Updated private draft revision.", tone: "info" },
+        );
+        return err;
+      }
       const result = applyWorkflowEdit(
         {
           source: activeDoc.source,
@@ -102,7 +159,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
       setFeedback({ text: "Updated workflow YAML.", tone: "info" });
       return undefined;
     },
-    [activeDoc, commitSource],
+    [activeDoc, bridge, commitSource],
   );
 
   const handleAskClaude = useCallback(
@@ -142,9 +199,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
     });
   }, [activeDoc, tab, simEvent, simBranch]);
 
-  const counts = activeDoc
-    ? summarizeDiagnostics(activeDoc.inspection.diagnostics)
-    : { errors: 0, warnings: 0, info: 0 };
+  const counts = summarizeDiagnostics(mergedDiagnostics);
 
   const selectedJob = activeDoc?.inspection.jobs.find(
     (j) => j.id === selectedJobId,
@@ -160,10 +215,29 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
     activeDoc?.inspection.name ||
     "Daggler";
 
+  const canSaveExisting = Boolean(
+    activeDoc && activeDoc.hostFile && activeDoc.path && !activeDoc.newFile,
+  );
+  const canCreateNew = Boolean(
+    activeDoc &&
+    activeDoc.newFile &&
+    activeDoc.path &&
+    bridge.environment?.localRun,
+  );
+
   return (
     <div className="d-shell" data-display-mode={bridge.displayMode}>
       <header className="d-header">
         <div className="d-identity">
+          {bridge.canGoBack && (
+            <Button
+              variant="ghost"
+              aria-label="Back"
+              onClick={() => bridge.goBack()}
+            >
+              ← Back
+            </Button>
+          )}
           <div className="d-logo">
             <DagglerIcon />
           </div>
@@ -173,10 +247,12 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
               {activeDoc
                 ? `${activeDoc.path ?? "Workflow"} · ${
                     activeDoc.sourceKind === "draft"
-                      ? `Draft rev ${activeDoc.revision}`
+                      ? `Draft rev ${activeDoc.revision}${activeDoc.accepted ? " (accepted)" : ""}`
                       : activeDoc.sourceKind === "example"
                         ? "Example workflow"
-                        : "Live buffer"
+                        : activeDoc.newFile
+                          ? "Unsaved workflow"
+                          : "Live buffer"
                   }`
                 : "GitHub Actions workflows for Claude"}
             </p>
@@ -186,6 +262,15 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
           <Badge tone={bridge.connected ? "success" : "neutral"}>
             {bridge.connected ? "Claude MCP" : "Standalone preview"}
           </Badge>
+          {bridge.connected && bridge.environment?.localRun && (
+            <LocalCheckoutPicker
+              readTool={bridge.readTool}
+              openTool={bridge.openTool}
+            />
+          )}
+          <Button variant="ghost" onClick={() => setNewWorkflowOpen(true)}>
+            New workflow
+          </Button>
           <input
             ref={fileInputRef}
             type="file"
@@ -203,6 +288,55 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
           <Button variant="ghost" onClick={() => fileInputRef.current?.click()}>
             Open file
           </Button>
+          {canSaveExisting && activeDoc?.hostFile && activeDoc.path && (
+            <Button
+              variant="primary"
+              disabled={savingFile || activeDoc.source === activeDoc.base}
+              onClick={async () => {
+                setSavingFile(true);
+                try {
+                  const res = await bridge.saveLocalFile(
+                    activeDoc.path!,
+                    activeDoc.hostFile!.etag,
+                    activeDoc.source,
+                  );
+                  setFeedback(
+                    res.ok
+                      ? { text: "Saved to paired checkout.", tone: "info" }
+                      : { text: res.message, tone: "error" },
+                  );
+                } finally {
+                  setSavingFile(false);
+                }
+              }}
+            >
+              Save file
+            </Button>
+          )}
+          {canCreateNew && activeDoc?.path && (
+            <Button
+              variant="primary"
+              disabled={savingFile}
+              onClick={async () => {
+                setSavingFile(true);
+                try {
+                  const res = await bridge.createLocalFile(
+                    activeDoc.path!,
+                    activeDoc.source,
+                  );
+                  setFeedback(
+                    res.ok
+                      ? { text: `Created ${activeDoc.path}.`, tone: "info" }
+                      : { text: res.message, tone: "error" },
+                  );
+                } finally {
+                  setSavingFile(false);
+                }
+              }}
+            >
+              Create file
+            </Button>
+          )}
           {activeDoc && (
             <Button
               variant="ghost"
@@ -241,6 +375,18 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
         </div>
       </header>
 
+      <NewWorkflowModal
+        open={newWorkflowOpen}
+        onClose={() => setNewWorkflowOpen(false)}
+        onCreate={(path, source) => {
+          bridge.openNewDocument(path, source);
+          setSelectedJobId(null);
+          setAddingJob(false);
+          setTab("graph");
+          setFeedback({ text: `Drafted ${path}.`, tone: "info" });
+        }}
+      />
+
       {feedback && (
         <p
           className="d-feedback"
@@ -251,10 +397,82 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
         </p>
       )}
 
+      {activeDoc?.externalFile && (
+        <div
+          className="d-feedback"
+          data-tone="error"
+          role="region"
+          aria-label="External file change"
+        >
+          <div className="d-row" style={{ justifyContent: "space-between" }}>
+            <span>
+              This workflow changed on disk outside Daggler. Choose which
+              version to keep.
+            </span>
+            <div className="d-row">
+              <Button
+                variant="outline"
+                onClick={() =>
+                  bridge.updateDocument((doc) => ({
+                    ...doc,
+                    hostFile: doc.externalFile
+                      ? { etag: doc.externalFile.etag }
+                      : doc.hostFile,
+                    externalFile: undefined,
+                  }))
+                }
+              >
+                Keep local edits
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() =>
+                  bridge.updateDocument((doc) =>
+                    doc.externalFile
+                      ? {
+                          ...doc,
+                          source: doc.externalFile.source,
+                          base: doc.externalFile.source,
+                          diff: "",
+                          revision: doc.revision + 1,
+                          hostFile: { etag: doc.externalFile.etag },
+                          externalFile: undefined,
+                          inspection: inspectWorkflow(doc.externalFile.source),
+                        }
+                      : doc,
+                  )
+                }
+              >
+                Load latest file
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {bridge.view.kind === "loading" && (
         <main className="d-panel">
           <div className="d-card" role="status">
             {bridge.view.message ?? "Connecting to Daggler…"}
+          </div>
+        </main>
+      )}
+
+      {bridge.view.kind === "cancelled" && (
+        <main className="d-panel">
+          <div className="d-card" role="status">
+            <h2 style={{ margin: 0 }}>Workflow builder cancelled</h2>
+            <div className="d-row">
+              <Button variant="primary" onClick={bridge.openExample}>
+                Open example workflow
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => setNewWorkflowOpen(true)}
+              >
+                New workflow
+              </Button>
+            </div>
           </div>
         </main>
       )}
@@ -286,8 +504,9 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
             <div className="d-card">
               <h2 style={{ margin: 0 }}>Explore a workflow</h2>
               <p style={{ margin: 0, color: "var(--d-text-muted)" }}>
-                Open the built-in example or choose a local YAML file to inspect
-                its graph, security rules, and simulation.
+                Open the built-in example, start from a template, or choose a
+                local YAML file to inspect its graph, security rules, and
+                simulation.
               </p>
               <div className="d-row">
                 <Button variant="primary" onClick={bridge.openExample}>
@@ -295,6 +514,12 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 </Button>
                 <Button
                   variant="outline"
+                  onClick={() => setNewWorkflowOpen(true)}
+                >
+                  New workflow
+                </Button>
+                <Button
+                  variant="ghost"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   Open local YAML
@@ -309,17 +534,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 </p>
                 <Button
                   variant="outline"
-                  onClick={() =>
-                    void bridge
-                      .callTool("list_repositories", {})
-                      .then((res) => {
-                        if (res.isError)
-                          setFeedback({
-                            text: "Could not list repositories.",
-                            tone: "error",
-                          });
-                      })
-                  }
+                  onClick={() => void bridge.openTool("list_repositories", {})}
                 >
                   Browse GitHub
                 </Button>
@@ -333,9 +548,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
         <main className="d-main">
           <GitHubViewPanel
             view={bridge.view.view}
-            onCallTool={async (name, args) => {
-              await bridge.callTool(name, args);
+            onOpenTool={async (name, args) => {
+              await bridge.openTool(name, args);
             }}
+            onReadTool={bridge.readTool}
             onOpenExternal={(url) => void bridge.openExternal(url)}
             onAskClaude={(prompt) => void handleAskClaude(prompt)}
           />
@@ -345,11 +561,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
       {bridge.view.kind === "run-action" && (
         <main className="d-main">
           <RunApprovalPanel
-            preview={bridge.view.preview}
-            onConfirm={async () => {
-              if (bridge.view.kind !== "run-action") return;
-              const res = await bridge.callTool("confirm_run_action", {
-                approvalId: bridge.view.preview.approvalId,
+            view={bridge.view.view}
+            onConfirm={async (approvalToken) => {
+              const res = await bridge.openTool("confirm_run_action", {
+                approvalToken,
               });
               if (res.isError) {
                 setFeedback({
@@ -358,7 +573,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 });
               }
             }}
-            onCancel={bridge.openExample}
+            onOpenExternal={(url) => void bridge.openExternal(url)}
+            onCancel={() =>
+              bridge.canGoBack ? bridge.goBack() : bridge.openExample()
+            }
           />
         </main>
       )}
@@ -366,11 +584,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
       {bridge.view.kind === "publish" && (
         <main className="d-main">
           <PublishApprovalPanel
-            preview={bridge.view.preview}
-            onConfirm={async () => {
-              if (bridge.view.kind !== "publish") return;
-              const res = await bridge.callTool("confirm_sandbox_publish", {
-                approvalId: bridge.view.preview.approvalId,
+            view={bridge.view.view}
+            onConfirm={async (approvalToken) => {
+              const res = await bridge.openTool("confirm_sandbox_publish", {
+                approvalToken,
               });
               if (res.isError) {
                 setFeedback({
@@ -379,7 +596,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 });
               }
             }}
-            onCancel={bridge.openExample}
+            onOpenExternal={(url) => void bridge.openExternal(url)}
+            onCancel={() =>
+              bridge.canGoBack ? bridge.goBack() : bridge.openExample()
+            }
           />
         </main>
       )}
@@ -410,6 +630,31 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
               ))}
             </div>
             <div className="d-row" aria-label="Lint summary">
+              {editable && tab === "graph" && (
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setSelectedJobId(null);
+                    setAddingJob(true);
+                  }}
+                >
+                  + Add job
+                </Button>
+              )}
+              {lint.runRemote && (
+                <Button
+                  variant="ghost"
+                  disabled={lint.pending}
+                  onClick={lint.runRemote}
+                >
+                  {lint.pending ? "Checking…" : "Run actionlint"}
+                </Button>
+              )}
+              {lint.checked && (
+                <Badge tone="info">
+                  actionlint {lint.version ?? "checked"}
+                </Badge>
+              )}
               <Badge tone={counts.errors > 0 ? "failure" : "success"}>
                 {counts.errors} {counts.errors === 1 ? "error" : "errors"}
               </Badge>
@@ -428,79 +673,60 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
           <main className="d-main">
             {tab === "graph" && (
               <div
-                className={selectedJob ? "d-split" : "d-split d-split-single"}
+                className={
+                  addingJob || selectedJob
+                    ? "d-split"
+                    : "d-split d-split-single"
+                }
               >
                 <WorkflowGraph
                   inspection={activeDoc.inspection}
+                  evidence={evidence}
                   selectedJobId={selectedJobId}
                   theme={bridge.theme}
-                  onSelect={setSelectedJobId}
+                  onSelect={(id) => {
+                    setAddingJob(false);
+                    setSelectedJobId(id);
+                  }}
                   onConnect={
                     editable
                       ? (need, jobId) =>
-                          commitEdit({ type: "job.addNeed", jobId, need })
+                          void commitEdit({ type: "job.addNeed", jobId, need })
                       : undefined
                   }
                   onDisconnect={
                     editable
                       ? (need, jobId) =>
-                          commitEdit({ type: "job.removeNeed", jobId, need })
+                          void commitEdit({
+                            type: "job.removeNeed",
+                            jobId,
+                            need,
+                          })
                       : undefined
                   }
                 />
-                {selectedJob && (
-                  <aside className="d-inspector" aria-label="Job details">
-                    <div
-                      className="d-row"
-                      style={{ justifyContent: "space-between" }}
-                    >
-                      <h2>{selectedJob.name}</h2>
-                      <Button
-                        variant="ghost"
-                        aria-label="Close job details"
-                        onClick={() => setSelectedJobId(null)}
-                      >
-                        Close
-                      </Button>
-                    </div>
-                    <div style={{ fontSize: 12, color: "var(--d-text-muted)" }}>
-                      ID: <code className="d-mono">{selectedJob.id}</code>
-                      {" · "}
-                      {selectedJob.uses
-                        ? `Uses ${selectedJob.uses}`
-                        : (selectedJob.runsOn ?? "Runner unspecified")}
-                    </div>
-                    <div>
-                      <strong style={{ fontSize: 12 }}>Steps</strong>
-                      <ol style={{ margin: "6px 0 0", paddingInlineStart: 20 }}>
-                        {selectedJob.steps.map((step, i) => (
-                          <li key={i} style={{ paddingBlock: 2 }}>
-                            {step.name}{" "}
-                            <code
-                              className="d-mono"
-                              style={{
-                                fontSize: 11,
-                                color: "var(--d-text-soft)",
-                              }}
-                            >
-                              {step.kind}
-                            </code>
-                          </li>
-                        ))}
-                      </ol>
-                    </div>
-                    <Button
-                      variant="soft"
-                      onClick={() =>
-                        void handleAskClaude(
-                          `Explain and review job "${selectedJob.name}" (${selectedJob.id}) in ${activeDoc.path ?? "workflow.yml"}.`,
-                        )
-                      }
-                    >
-                      Ask Claude about job
-                    </Button>
-                  </aside>
-                )}
+                {addingJob ? (
+                  <AddJobPanel
+                    existingJobs={activeDoc.inspection.jobs}
+                    onCommit={commitEdit}
+                    onClose={() => setAddingJob(false)}
+                  />
+                ) : selectedJob ? (
+                  <JobInspectorEditor
+                    job={selectedJob}
+                    otherJobs={activeDoc.inspection.jobs.filter(
+                      (j) => j.id !== selectedJob.id,
+                    )}
+                    editable={editable}
+                    onCommit={commitEdit}
+                    onClose={() => setSelectedJobId(null)}
+                    onAskClaude={() =>
+                      void handleAskClaude(
+                        `Explain and review job "${selectedJob.name}" (${selectedJob.id}) in ${activeDoc.path ?? "workflow.yml"}.`,
+                      )
+                    }
+                  />
+                ) : null}
               </div>
             )}
 
@@ -510,6 +736,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 selectedJobId={selectedJobId}
                 onSelect={(id) => {
                   setSelectedJobId(id);
+                  setAddingJob(false);
                   setTab("graph");
                 }}
               />
@@ -519,27 +746,35 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
               <section className="d-yaml-panel" aria-label="YAML source">
                 <div className="d-yaml-bar">
                   <span>
-                    {editable
-                      ? "Editable YAML with live POL001–010 and AGENT001–003 checks"
-                      : "Read-only YAML snapshot"}
+                    {localEditable
+                      ? "Editable YAML with live POL001–010, AGENT001–003, and actionlint checks"
+                      : isDraft
+                        ? "Private draft YAML — use Fields or Graph to submit revisioned edits"
+                        : "Read-only YAML snapshot"}
                   </span>
                   <Badge tone="neutral">Revision {activeDoc.revision}</Badge>
                 </div>
-                {editable ? (
-                  <WorkflowYamlEditor
+                <div className="d-yaml-split">
+                  <WorkflowYamlOutline
                     source={activeDoc.source}
-                    diagnostics={activeDoc.inspection.diagnostics}
-                    readOnly={false}
-                    chatEditRevision={activeDoc.chatEditRevision}
-                    jumpTo={jumpTo}
-                    onChange={commitSource}
-                    onSelectionContext={handleSelectionContext}
+                    onJump={(line) => setJumpTo({ line, nonce: Date.now() })}
                   />
-                ) : (
-                  <pre className="d-source" aria-label="Workflow YAML">
-                    <code>{renderHighlightedYaml(activeDoc.source)}</code>
-                  </pre>
-                )}
+                  {localEditable ? (
+                    <WorkflowYamlEditor
+                      source={activeDoc.source}
+                      diagnostics={mergedDiagnostics}
+                      readOnly={false}
+                      chatEditRevision={activeDoc.chatEditRevision}
+                      jumpTo={jumpTo}
+                      onChange={commitSource}
+                      onSelectionContext={handleSelectionContext}
+                    />
+                  ) : (
+                    <pre className="d-source" aria-label="Workflow YAML">
+                      <code>{renderHighlightedYaml(activeDoc.source)}</code>
+                    </pre>
+                  )}
+                </div>
               </section>
             )}
 
@@ -631,32 +866,49 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
 
             {tab === "diff" && (
               <section className="d-panel" aria-label="Workflow diff">
-                {activeDoc.sourceKind === "draft" && !activeDoc.accepted && (
+                {activeDoc.sourceKind === "draft" && (
                   <div className="d-row">
-                    <Button
-                      variant="primary"
-                      onClick={() =>
-                        void bridge.callTool("review_workflow_draft", {
-                          draftId: activeDoc.documentId,
-                          revision: activeDoc.revision,
-                          decision: "accept",
-                        })
-                      }
-                    >
-                      Accept draft
-                    </Button>
-                    <Button
-                      variant="danger"
-                      onClick={() =>
-                        void bridge.callTool("review_workflow_draft", {
-                          draftId: activeDoc.documentId,
-                          revision: activeDoc.revision,
-                          decision: "discard",
-                        })
-                      }
-                    >
-                      Discard draft
-                    </Button>
+                    {!activeDoc.accepted && (
+                      <>
+                        <Button
+                          variant="primary"
+                          onClick={() =>
+                            void bridge.openTool("review_workflow_draft", {
+                              draftId: activeDoc.documentId,
+                              expectedRevision: activeDoc.revision,
+                              decision: "accept",
+                            })
+                          }
+                        >
+                          Accept draft
+                        </Button>
+                        <Button
+                          variant="danger"
+                          onClick={() =>
+                            void bridge.openTool("review_workflow_draft", {
+                              draftId: activeDoc.documentId,
+                              expectedRevision: activeDoc.revision,
+                              decision: "discard",
+                            })
+                          }
+                        >
+                          Discard draft
+                        </Button>
+                      </>
+                    )}
+                    {activeDoc.accepted && activeDoc.revision > 0 && (
+                      <Button
+                        variant="outline"
+                        onClick={() =>
+                          void bridge.openTool("prepare_sandbox_publish", {
+                            draftId: activeDoc.documentId,
+                            expectedRevision: activeDoc.revision,
+                          })
+                        }
+                      >
+                        Prepare publish
+                      </Button>
+                    )}
                   </div>
                 )}
                 {diffLines.length > 0 ? (
@@ -687,7 +939,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
               <LocalRunPanel
                 document={activeDoc}
                 enabled={Boolean(bridge.environment?.localRun)}
-                callTool={bridge.callTool}
+                readTool={bridge.readTool}
               />
             )}
           </main>
@@ -695,10 +947,10 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
           <details
             className="d-diagnostics"
             aria-label="Diagnostics"
-            open={activeDoc.inspection.diagnostics.length > 0 && tab === "yaml"}
+            open={mergedDiagnostics.length > 0 && tab === "yaml"}
           >
             <summary>
-              Diagnostics ({activeDoc.inspection.diagnostics.length})
+              Diagnostics ({mergedDiagnostics.length})
               <span
                 style={{
                   marginInlineStart: "auto",
@@ -707,15 +959,16 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                 }}
               >
                 Static analysis · POL001–010 · AGENT001–003
+                {lint.message ? ` · ${lint.message}` : ""}
               </span>
             </summary>
-            {activeDoc.inspection.diagnostics.length === 0 ? (
+            {mergedDiagnostics.length === 0 ? (
               <p style={{ padding: "0 16px 12px", margin: 0 }}>
                 No static issues detected.
               </p>
             ) : (
               <ul className="d-diagnostics-list">
-                {activeDoc.inspection.diagnostics.map((d, i) => (
+                {mergedDiagnostics.map((d, i) => (
                   <li
                     key={`${d.code}-${d.line ?? 0}-${i}`}
                     className="d-diag-row"
@@ -765,7 +1018,7 @@ export function WorkflowWorkspace({ bridge }: { bridge: ClaudeHostBridge }) {
                       {editable && d.repair && (
                         <Button
                           variant="outline"
-                          onClick={() => commitEdit(d.repair!)}
+                          onClick={() => void commitEdit(d.repair!)}
                         >
                           Apply fix
                         </Button>
